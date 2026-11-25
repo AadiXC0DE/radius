@@ -18,7 +18,15 @@ final class RadiusSidebarDisclosureClip {
     /// The chat a collapsed folder keeps (it is moving, never clipped).
     let anchor: NSView?
     /// Every other row of the folder: chats, spacer, empty-folder row.
-    let members: [NSView]
+    let members: [Member]
+  }
+
+  struct Member {
+    let row: NSView
+    /// Views drawn for the row outside its own subtree (a live row's hover
+    /// fill sits beside it, below the shared selection glass). They get the
+    /// row's band.
+    var companions: [NSView] = []
   }
 
   private struct Installed {
@@ -53,28 +61,34 @@ final class RadiusSidebarDisclosureClip {
       func box(_ view: NSView) -> CGRect { view.convert(view.bounds, to: surface) }
       let headerBottom = folder.header.map { box($0).maxY }
       let anchor = folder.anchor.map(box)
-      for row in folder.members where row.superview != nil && row !== folder.anchor {
-        guard let layer = row.layer,
-          let band = Self.visibleBand(of: box(row), surface: surface.bounds,
-            headerBottom: headerBottom, anchor: anchor) else { continue }
-        // Rows can sit outside the surface horizontally (hover insets); only
-        // the vertical edges belong to the drawer.
-        var local = row.convert(band, from: surface)
-        local.origin.x = row.bounds.minX - 64
-        local.size.width = row.bounds.width + 128
-        let id = ObjectIdentifier(row)
-        let mask = installed[id]?.mask ?? CALayer()
-        mask.backgroundColor = NSColor.black.cgColor
-        mask.frame = row.convertToLayer(local)
-        if layer.mask !== mask { layer.mask = mask }
-        installed[id] = Installed(view: row, mask: mask)
-        touched.insert(id)
+      for member in folder.members where member.row.superview != nil && member.row !== folder.anchor {
+        guard let band = Self.visibleBand(of: box(member.row), surface: surface.bounds,
+          headerBottom: headerBottom, anchor: anchor) else { continue }
+        for view in [member.row] + member.companions where view.superview != nil {
+          clip(view, to: band, in: surface)
+          touched.insert(ObjectIdentifier(view))
+        }
       }
     }
     for (id, entry) in installed where !touched.contains(id) {
       if let layer = entry.view?.layer, layer.mask === entry.mask { layer.mask = nil }
       installed.removeValue(forKey: id)
     }
+  }
+
+  private func clip(_ view: NSView, to band: CGRect, in surface: NSView) {
+    guard let layer = view.layer else { return }
+    // Rows can sit outside the surface horizontally (hover insets); only the
+    // vertical edges belong to the drawer.
+    var local = view.convert(band, from: surface)
+    local.origin.x = view.bounds.minX - 64
+    local.size.width = view.bounds.width + 128
+    let id = ObjectIdentifier(view)
+    let mask = installed[id]?.mask ?? CALayer()
+    mask.backgroundColor = NSColor.black.cgColor
+    mask.frame = view.convertToLayer(local)
+    if layer.mask !== mask { layer.mask = mask }
+    installed[id] = Installed(view: view, mask: mask)
   }
 
   func clear() {

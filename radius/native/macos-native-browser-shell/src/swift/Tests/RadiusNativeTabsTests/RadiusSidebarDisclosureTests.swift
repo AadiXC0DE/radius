@@ -93,7 +93,7 @@ final class RadiusSidebarDisclosureTests: XCTestCase {
       canvas = NSView(frame: .init(x: 0, y: 0, width: 1000, height: 900))
       window.contentView = canvas
       let source = NSView(frame: canvas.bounds); canvas.addSubview(source)
-      var timeRef: Fixture?
+      weak var timeRef: Fixture?
       clock = RadiusRowAnimationClock(now: { timeRef?.time ?? 0 }, automaticallyDriven: false)
       defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
       controller = RadiusNativeBrowserShellController(sourceView: source, state: initial,
@@ -188,6 +188,30 @@ final class RadiusSidebarDisclosureTests: XCTestCase {
       try assertNoRowDrawsAcrossAnother(f, folder: "root")
     }
     XCTAssertTrue(f.rows.allSatisfy { $0.layer?.mask == nil })
+  }
+
+  func testARowsDetachedHoverFillIsClippedWithTheRow() throws {
+    let document = NSView(frame: .init(x: 0, y: 0, width: 300, height: 300))
+    document.wantsLayer = true
+    let surface = RadiusNativeGroupSurfaceView(frame: .init(x: 0, y: 0, width: 300, height: 100))
+    document.addSubview(surface)
+    // The document is not flipped and the surface is: this row spans surface
+    // y 80...120, across the drawer's bottom edge at 100.
+    let row = NSView(frame: .init(x: 10, y: -20, width: 280, height: 40)); row.wantsLayer = true
+    let fill = NSView(frame: row.frame); fill.wantsLayer = true
+    document.addSubview(fill); document.addSubview(row)
+    let clip = RadiusSidebarDisclosureClip()
+    clip.update([.init(surface: surface, header: nil, anchor: nil,
+      members: [.init(row: row, companions: [fill])])])
+    for view in [row, fill] {
+      let mask = try XCTUnwrap(view.layer?.mask, "the fill beside the row is clipped too")
+      let drawn = view.convert(view.convertFromLayer(mask.frame).intersection(view.bounds), to: surface)
+      XCTAssertEqual(drawn.minY, 80, accuracy: 0.5)
+      XCTAssertEqual(drawn.maxY, 100, accuracy: 0.5, "nothing draws below the drawer edge")
+    }
+    clip.clear()
+    XCTAssertNil(row.layer?.mask)
+    XCTAssertNil(fill.layer?.mask)
   }
 
   func testReducedMotionNeverClips() throws {

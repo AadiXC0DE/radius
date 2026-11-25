@@ -1112,6 +1112,9 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     super.viewWillMove(toWindow: newWindow)
   }
 
+  /// The hover/pinned fill when it is drawn beside the row rather than inside it.
+  var detachedBackgroundView: NSView? { backgroundView.superview !== self ? backgroundView : nil }
+
   private func placeBackground() {
     let parent = selectionManagedExternally ? superview ?? self : self
     if backgroundView.superview !== parent {
@@ -9404,7 +9407,9 @@ final class RadiusNativeBrowserShellController: NSObject {
         $0.item.kind == .tab && $0.item.active && !rowTransitions.isRemoving($0, id: $0.item.id)
       }
       return .init(surface: surface, header: rows.first { $0.item.kind == .groupHeader }, anchor: anchor,
-        members: rows.filter { $0.item.kind != .groupHeader && $0 !== anchor })
+        members: rows.filter { $0.item.kind != .groupHeader && $0 !== anchor }.map {
+          .init(row: $0, companions: $0.detachedBackgroundView.map { [$0] } ?? [])
+        })
     })
   }
 
