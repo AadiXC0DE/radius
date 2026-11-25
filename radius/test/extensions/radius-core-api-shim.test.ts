@@ -32,7 +32,7 @@ type FakeContentViewPage = {
   dispatch(channel: string, payload: unknown): void
 }
 
-type ShimWindow = Window & {
+type ShimWindow = Omit<Window, 'contentViewPage' | 'browserShell' | 'chrome'> & {
   contentViewPage?: FakeContentViewPage
   browserShell?: Record<string, unknown>
   chrome?: Record<string, unknown>

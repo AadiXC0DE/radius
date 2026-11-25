@@ -223,6 +223,7 @@
         "agent.dismissResumeWarning",
         "agent.connectAuth",
         "agent.getSubagents",
+        "agent.sendSubagentMessage",
         "agent.getBackgroundTasks",
         "agent.stopBackgroundTask",
         "agent.replyToPermission",

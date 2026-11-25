@@ -946,6 +946,8 @@ import {
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
   CHAT_SUBAGENTS_GET_CHANNEL,
+  CHAT_SUBAGENT_MESSAGE_SEND_CHANNEL,
+  type BrowserShellSubagentMessageRequest,
   type BrowserShellChatSubagentsGetRequest,
   type SubagentsResponse,
   CHAT_BACKGROUND_TASKS_GET_CHANNEL,
@@ -8165,7 +8167,8 @@ app.whenReady().then(async () => {
       }
       try {
         const { SubagentStore } = await import('./lib/chat/subagent-store.ts')
-        return await new SubagentStore().readWithFallback(request.conversationId, request.threadId, async (threadId) => {
+        const store = new SubagentStore()
+        const response = await store.readWithFallback(request.conversationId, request.threadId, async (threadId) => {
           if (threadId.startsWith('claude:')) {
             const { getClaudeCodeSessionStore } = await import('./lib/claude-code/session-map.ts')
             const parentId = getClaudeCodeSessionStore().getClaudeSessionId(request.conversationId)
@@ -8186,11 +8189,39 @@ app.whenReady().then(async () => {
             return await readExistingSubagent(client, parentId, threadId)
           } finally { client.close() }
         })
+        if (response.detail) {
+          const parentBusy = chatTurnService.activeTurnForConversation({ conversationId: request.conversationId }).turnId
+          if (parentBusy || response.detail.status === 'running') response.detail.messaging = { supported: false, reason: 'Wait for the parent and child turns to finish before sending.' }
+          else if (response.detail.threadId.startsWith('claude:')) response.detail.messaging = claudeCodeSessionManager.subagentMessagingCapability(request.conversationId, response.detail.threadId)
+          else {
+            const { getCodexBridgeThreadStore } = await import('./lib/codex/thread-map.ts')
+            const { codexSubagentMessagingCapability } = await import('./lib/codex/subagent-messaging.ts')
+            response.detail.messaging = codexSubagentMessagingCapability(store, request.conversationId, getCodexBridgeThreadStore().getCodexThreadId(request.conversationId))
+          }
+        }
+        return response
       } catch (error) {
         return { ok: false, agents: [], error: error instanceof Error ? error.message : 'Could not load subagents.' }
       }
     },
   )
+  ipcMain.handle(CHAT_SUBAGENT_MESSAGE_SEND_CHANNEL, async (_event, request: BrowserShellSubagentMessageRequest) => {
+    try {
+      if (!request || ['conversationId', 'threadId', 'text', 'clientMessageId'].some(key =>
+        typeof request[key as keyof BrowserShellSubagentMessageRequest] !== 'string' || !request[key as keyof BrowserShellSubagentMessageRequest].trim())) {
+        return { ok: false, error: 'Invalid subagent message.' }
+      }
+      const { SubagentStore } = await import('./lib/chat/subagent-store.ts')
+      const store = new SubagentStore()
+      const committed = store.read(request.conversationId, request.threadId).detail?.userMessages?.find(message => message.id === request.clientMessageId)
+      if (committed) return committed.text === request.text ? { ok: true } : { ok: false, error: 'This message id was already used for different text.' }
+      if (chatTurnService.activeTurnForConversation({ conversationId: request.conversationId }).turnId) return { ok: false, error: 'Wait for the parent turn to finish before sending.' }
+      if (request.threadId.startsWith('claude:')) return await claudeCodeSessionManager.sendSubagentMessage(request)
+      const { getCodexBridgeThreadStore } = await import('./lib/codex/thread-map.ts')
+      const { sendCodexSubagentMessage } = await import('./lib/codex/subagent-messaging.ts')
+      return await sendCodexSubagentMessage(request, getCodexBridgeThreadStore().getCodexThreadId(request.conversationId), store)
+    } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) } }
+  })
   ipcMain.handle(
     CHAT_BACKGROUND_TASKS_GET_CHANNEL,
     async (_event, request: BrowserShellChatBackgroundTasksGetRequest): Promise<BrowserShellChatBackgroundTasksGetResponse> => {
@@ -8313,9 +8344,11 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     CHAT_PERMISSION_REPLY_CHANNEL,
-    (_event, payload: BrowserShellPermissionReplyPayload): Promise<BrowserShellPermissionReplyResponse> => (
-      replyToChatPermission(payload)
-    ),
+    async (_event, payload: BrowserShellPermissionReplyPayload): Promise<BrowserShellPermissionReplyResponse> => {
+      const { replyToSubagentPermission } = await import('./lib/chat/subagent-store.ts')
+      const child = replyToSubagentPermission(payload)
+      return child ? child.ok ? { ok: true } : { ok: false, error: child.error ?? 'Child permission was not accepted.' } : replyToChatPermission(payload)
+    },
   )
   ipcMain.handle(CHAT_QUESTION_RESOLVE_CHANNEL, (_event, payload: BrowserShellQuestionResolvePayload) => {
     return chatTurnService.resolveAsyncQuestion(payload)

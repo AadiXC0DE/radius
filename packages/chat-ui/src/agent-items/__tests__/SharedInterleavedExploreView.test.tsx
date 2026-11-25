@@ -91,6 +91,21 @@ function liveEditTool(linesAdded: number, linesRemoved: number, status: ToolItem
 }
 
 describe('SharedInterleavedExploreView', () => {
+  it('shows a Claude fetch as soon as its URL is known and constrains the text itself', async () => {
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    const fetch = commandTool({toolName:'WebFetch',label:'Fetching page',tool:{kind:'browser',protocol:'native',isExploreLike:true},payload:{args:{url:'https://public-documentation-reference.example.org/reference'}}})
+    try {
+      await act(async () => root.render(<SharedInterleavedExploreView item={activeExploreItem(fetch)} isStreaming />))
+      const title = container.querySelector('[data-streaming-style-part="interleaved-title"]')
+      expect(title?.textContent).toBe('Fetching public-documentation-reference.example.org/reference')
+      expect(title?.classList.contains('truncate')).toBe(true)
+      expect(title?.classList.contains('min-w-0')).toBe(true)
+      expect(container.querySelector('[data-streaming-style-part="interleaved-header"]')?.className).not.toContain('100vw')
+      await act(async () => root.render(<SharedInterleavedExploreView item={activeExploreItem({...fetch,payload:{args:{}}})} isStreaming />))
+      expect(container.textContent).toBe('')
+    } finally { await act(async () => root.unmount()) }
+  })
   it('renders cua_repl as described computer activity with its application target', async () => {
     const computerUseTool = commandTool({
       callId: 'computer-use-preview',

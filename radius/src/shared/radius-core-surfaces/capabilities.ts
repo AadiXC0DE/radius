@@ -194,6 +194,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'agent.dismissResumeWarning',
   'agent.connectAuth',
   'agent.getSubagents',
+  'agent.sendSubagentMessage',
   'agent.getBackgroundTasks',
   'agent.stopBackgroundTask',
   'agent.replyToPermission',

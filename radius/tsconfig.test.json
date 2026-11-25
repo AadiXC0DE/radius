@@ -10,6 +10,7 @@
     "jsx": "react-jsx",
     "types": ["node", "react", "react-dom"],
     "paths": {
+      "vitest": ["../website/node_modules/vitest"],
       "@main/*": ["src/main/*"],
       "@preload/*": ["src/preload/*"],
       "@renderer/*": ["src/renderer/*"],

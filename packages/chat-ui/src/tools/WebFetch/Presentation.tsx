@@ -53,9 +53,9 @@ export function WebFetchToolPresentation({
           )}
 
           {active ? (
-            <span className="font-medium" style={shimmerStyle}>
-              <span className="text-neutral-500 dark:text-neutral-400">Fetching</span>
-              <span className="ml-1 truncate text-neutral-400 dark:text-neutral-500">{domain}</span>
+            <span className="flex min-w-0 items-center font-medium" style={shimmerStyle}>
+              <span className="shrink-0 text-neutral-500 dark:text-neutral-400">Fetching</span>
+              <span className="ml-1 min-w-0 truncate text-neutral-400 dark:text-neutral-500" title={domain}>{domain}</span>
             </span>
           ) : (
             <span className="flex min-w-0 items-center gap-2">

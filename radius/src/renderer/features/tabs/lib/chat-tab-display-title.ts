@@ -25,6 +25,7 @@ import type {
 import {
   getChatPageConversationFaviconDataUri,
   getRadiusInternalPageFaviconDataUri,
+  SUBAGENT_PAGE_FAVICON_DATA_URI,
 } from './chat-page-favicon.ts'
 
 export type ChatTabDisplayConversation = ChatTabConversation
@@ -221,7 +222,11 @@ export function deriveChatTabDisplayMetadata(
   if (!isChatPageUrl(rawUrl)) return null
 
   const subagent = parseSubagentPageUrl(rawUrl)
-  if (subagent) return { displayTitle: subagent.name, displayTitleSource: 'chat' }
+  if (subagent) return {
+    displayTitle: subagent.threadId ? `Subagent — ${subagent.name}` : 'Subagents',
+    displayTitleSource: 'chat',
+    faviconOverride: SUBAGENT_PAGE_FAVICON_DATA_URI,
+  }
 
   const chatId = parseChatPageUrl(rawUrl)
   const faviconTheme = state.faviconTheme === 'dark' ? 'dark' : null

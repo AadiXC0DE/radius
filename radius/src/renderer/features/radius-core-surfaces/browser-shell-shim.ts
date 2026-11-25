@@ -451,7 +451,7 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
       })
       lastError = serializeError(error)
       reject(error)
-    }, CORONA_REQUEST_TIMEOUT_MS)
+    }, path === 'agent.sendSubagentMessage' ? 330_000 : CORONA_REQUEST_TIMEOUT_MS)
     const retryTimeoutIds: number[] = []
     pendingRequests.set(requestId, {
       requestId,
@@ -742,6 +742,7 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     dismissResumeWarning: (request: unknown) => requestOne(client, 'agent.dismissResumeWarning', request),
     connectAuth: (request: unknown) => requestOne(client, 'agent.connectAuth', request),
     getSubagents: (request: unknown) => requestOne(client, 'agent.getSubagents', request),
+    sendSubagentMessage: (request: unknown) => requestOne(client, 'agent.sendSubagentMessage', request),
     getBackgroundTasks: (request: unknown) => requestOne(client, 'agent.getBackgroundTasks', request),
     stopBackgroundTask: (request: unknown) => requestOne(client, 'agent.stopBackgroundTask', request),
     replyToPermission: (request: unknown) => requestOne(client, 'agent.replyToPermission', request),

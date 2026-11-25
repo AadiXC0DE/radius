@@ -368,6 +368,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       dismissResumeWarning: 'agent.dismissResumeWarning',
       connectAuth: 'agent.connectAuth',
       getSubagents: 'agent.getSubagents',
+      sendSubagentMessage: 'agent.sendSubagentMessage',
       getBackgroundTasks: 'agent.getBackgroundTasks',
       stopBackgroundTask: 'agent.stopBackgroundTask',
       replyToPermission: 'agent.replyToPermission',

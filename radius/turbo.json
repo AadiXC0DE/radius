@@ -60,6 +60,7 @@
         "$TURBO_ROOT$/packages/ghostty-terminal/vendor/**",
         "$TURBO_ROOT$/release-kit/packages/desktop-updates/src/**",
         "$TURBO_ROOT$/tools/agent-harness/braintrust-custom-views/**",
+        "$TURBO_ROOT$/website/package.json",
         "$TURBO_ROOT$/website/src/lib/browser-sync-store.ts"
       ]
     }

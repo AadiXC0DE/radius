@@ -2,7 +2,8 @@ import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
 import { recordChatCreationSeedCheck } from './creation-monitoring'
 import { chatCreationSeed } from './creation-bootstrap'
 import { creationBranchLabel, chatCreationScopeKey } from '@shared/chat/chat-creation-seed'
-import type { ReadSubagents } from '@inspector/chat-core'
+import type { ReadSubagents, SendSubagentMessage } from '@inspector/chat-core'
+import { SubagentChatSurface } from './subagent-chat-surface'
 import { useComposerKeybindings } from '@renderer/features/chat/runtime/use-composer-keybindings'
 import { useChatModelFavorites } from '@renderer/features/chat/runtime/use-chat-model-favorites'
 import { useAsyncQuestionFlow } from '@renderer/features/chat/components/use-async-question-flow'
@@ -618,6 +619,7 @@ type RadiusCoreChatApi = {
     request: BrowserShellAgentHarnessConnectRequest,
   ): Promise<BrowserShellAgentHarnessConnectResponse>
   getSubagents?: ReadSubagents
+  sendSubagentMessage?: SendSubagentMessage
   getBackgroundTasks?(
     request: BrowserShellChatBackgroundTasksGetRequest,
   ): Promise<BrowserShellChatBackgroundTasksGetResponse>
@@ -633,6 +635,12 @@ const readInternalPageSubagents: ReadSubagents = async request => {
   const api = getRadiusCoreChatApi()
   if (!api?.getSubagents) return { ok: false, agents: [], error: 'Subagent history is unavailable.' }
   return api.getSubagents(request)
+}
+
+const sendInternalPageSubagentMessage: SendSubagentMessage = async request => {
+  const api = getRadiusCoreChatApi()
+  if (!api?.sendSubagentMessage) return { ok: false, error: 'Subagent messaging is unavailable.' }
+  return api.sendSubagentMessage(request)
 }
 
 type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
@@ -4825,10 +4833,12 @@ function SubagentInternalPage({ route }: { route: SubagentPageRoute }) {
     if (api) api.sendCommand(command)
     else post('chat:command', command)
   }, [post])
-  React.useEffect(() => { document.title = route.name }, [route.name])
+  React.useEffect(() => { document.title = route.threadId ? `Subagent — ${route.name}` : 'Subagents' }, [route.name, route.threadId])
   return <BrowserShellToolHostProvider conversationId={route.conversationId} isStreaming={false} onOpenLink={openLink}>
     <SubagentWorkspace conversationId={route.conversationId} runs={emptySubagentRuns} read={readInternalPageSubagents}
       isStreaming={false} page={route}
+      renderDetail={detail => <SubagentChatSurface key={`${route.conversationId}:${detail.threadId}`}
+        conversationId={route.conversationId} detail={detail} send={sendInternalPageSubagentMessage} />}
       onOpen={(threadId, name) => openLink({ kind: 'internal-split', url: buildSubagentPageUrl(route.conversationId, threadId, name) })}
       onBack={() => { window.location.href = buildSubagentPageUrl(route.conversationId, null) }} />
   </BrowserShellToolHostProvider>

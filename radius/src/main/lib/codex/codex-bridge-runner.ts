@@ -75,6 +75,8 @@ import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
 import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
 import { getCodexBridgeThreadStore, type CodexContextRecoveryReason, type CodexThreadLocation } from './thread-map.ts'
 import { CodexSubagentTracker } from './subagent-tracker.ts'
+import { SubagentStore } from '../chat/subagent-store.ts'
+
 import { classifyCodexFailure, CODEX_RECOVERY_NOTICE, CODEX_IMAGE_RECOVERY_NOTICE, codexContextRecoveryReason, readCodexRecoveryHistory, readCodexStagedRecoveryHistory, recoveryHistoryInput } from './thread-recovery.ts'
 import {
   CodexAppServerClient,
@@ -754,7 +756,7 @@ export async function handleCodexUserInputRequest(args: {
   return { answers }
 }
 
-async function handleApprovalRequest(args: {
+export async function handleApprovalRequest(args: {
   method: string
   params: Record<string, unknown>
   requestId: string
@@ -956,6 +958,16 @@ function codexAppServerEnvWithDiagnostics(env: NodeJS.ProcessEnv): NodeJS.Proces
 }
 
 export async function runCodexBridgeChat(opts: RunOptions, continuation?: ContinuationOptions): Promise<void> {
+  let release: (() => void) | undefined
+  try {
+    release = new SubagentStore().acquireConversation(opts.request.conversationId)
+    await runCodexBridgeChatWithLease(opts, continuation)
+  } catch (error) {
+    opts.sink.end({ ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) })
+  } finally { release?.() }
+}
+
+async function runCodexBridgeChatWithLease(opts: RunOptions, continuation?: ContinuationOptions): Promise<void> {
   const { requestId, cwd, request, sink } = opts
   const runId = opts.runId ?? `codex-run-${randomUUID()}`
   const mark = firstTurnPhaseTimer('codex-bridge', { requestId, conversationId: request.conversationId })
@@ -1429,6 +1441,12 @@ export async function runCodexBridgeChat(opts: RunOptions, continuation?: Contin
       hasPreview: Boolean(stringFromUnknown(thread.thread?.preview)),
     })
     emitCodexThreadTitleFromThread(sink, thread.thread, thread)
+    // Codex runs in a harness worker. Publish only non-secret routing context
+    // for main-process child sends, never an in-memory map or credentials.
+    new SubagentStore().writeCodexContext(request.conversationId, {
+      parentThreadId: thread.threadId, cwd: workCwd, homePath: nativeConfig.homePath,
+      configMode: nativeConfig.configMode, remote: !!remote,
+    })
 
     const codexConfiguration = createCodexRuntimeConfiguration({
       request,
@@ -1597,7 +1615,7 @@ async function moveCodexThreadAndContinue(args: {
     return
   }
   let arrived = false
-  await runCodexBridgeChat({
+  await runCodexBridgeChatWithLease({
     ...opts,
     runId: args.runId,
     request: {

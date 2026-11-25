@@ -414,6 +414,8 @@ import {
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_BACKGROUND_TASKS_CHANGED_EVENT,
   CHAT_SUBAGENTS_GET_CHANNEL,
+  CHAT_SUBAGENT_MESSAGE_SEND_CHANNEL,
+  type SendSubagentMessage,
   type BrowserShellChatSubagentsGetRequest,
   type SubagentsResponse,
   CHAT_BACKGROUND_TASKS_GET_CHANNEL,
@@ -3082,6 +3084,7 @@ export const browserShell = {
   chatSubagentsGet: (request: BrowserShellChatSubagentsGetRequest) => {
     return ipcRenderer.invoke(CHAT_SUBAGENTS_GET_CHANNEL, request) as Promise<SubagentsResponse>
   },
+  chatSubagentMessageSend: ((request) => ipcRenderer.invoke(CHAT_SUBAGENT_MESSAGE_SEND_CHANNEL, request)) as SendSubagentMessage,
   chatBackgroundTasksGet: (request: BrowserShellChatBackgroundTasksGetRequest) => {
     return ipcRenderer.invoke(CHAT_BACKGROUND_TASKS_GET_CHANNEL, request) as Promise<BrowserShellChatBackgroundTasksGetResponse>
   },

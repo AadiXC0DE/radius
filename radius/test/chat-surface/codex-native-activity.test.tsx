@@ -84,7 +84,7 @@ it.each([
   const payload = { args: event.payload.args as Record<string, unknown>,
     result: { success: { stdout: 'hello\n', outputArchive: { path: archivePath, bytes: 100_000 } } } }
   try {
-    await act(async () => root.render(<ToolHostProvider value={{ isGlobalStreaming: false, pendingMcpToolCalls: [], openInEditor }}>
+    await act(async () => root.render(<ToolHostProvider value={{ isGlobalStreaming: false, approvalMode: 'run_everything', pendingMcpToolCalls: [], openInEditor }}>
       <View item={tool} payload={payload} /><CommandOutputArchive payload={payload} />
     </ToolHostProvider>))
     const button = [...container.querySelectorAll('button')].find((entry) => entry.textContent?.includes('Open saved output'))!

@@ -34,6 +34,10 @@ function isToolVisible(tool) {
             return true;
         const payload = tool.payload;
         const args = payload?.args;
+        // WebFetch has no shell command and may produce no incremental output.
+        // Its URL is already enough to render the real fetching target.
+        if (toolName === 'webfetch' && typeof args?.url === 'string' && args.url.trim())
+            return true;
         const command = args?.command || args?.cmd || '';
         const streamingOutput = payload?.streamingOutput || '';
         if (!command && !streamingOutput)
@@ -1197,10 +1201,10 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
       <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target"/>
       {typeof fileChangeTitleDetail.plus === 'number' || typeof fileChangeTitleDetail.minus === 'number' ? (<RollingDiffStats linesAdded={fileChangeTitleDetail.plus ?? 0} linesRemoved={fileChangeTitleDetail.minus ?? 0}/>) : null}
-    </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);
+    </>) : (<span data-streaming-style-part="interleaved-title" className="min-w-0 truncate font-normal text-current">{displayedTitlePrefix}</span>);
     const summaryContent = (<>
       {isBrowserActivity ? (<BrowserActivityIcon target={browserActivityTarget} className="size-3.5 shrink-0 text-current opacity-75" computerUse={isComputerUseDetail(latestDetail)}/>) : (<ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>)}
-      <span data-streaming-style-part="interleaved-header" className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5" style={isActive && (!fileChangeTitleDetail || fileChangeTitleIsRunning) ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
+      <span data-streaming-style-part="interleaved-header" className="flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden text-sm leading-5" style={isActive && (!fileChangeTitleDetail || fileChangeTitleIsRunning) ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
         {summaryTitleContent}
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}
       </span>

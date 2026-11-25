@@ -45,6 +45,7 @@ export default {
     'radius/test/chat-surface/codex-model-dropdown.test.tsx',
     'radius/test/chat-surface/codex-native-activity.test.tsx',
     'radius/test/chat-surface/codex-subagent-workspace.test.tsx',
+    'radius/test/chat-surface/subagent-chat-surface.test.tsx',
     'radius/test/chat-surface/model-catalog-delivery.test.tsx',
     'radius/test/chat-surface/agent-auth-model-availability.test.tsx',
     'radius/test/chat-surface/agent-connect-gate.test.tsx',

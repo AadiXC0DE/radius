@@ -38,7 +38,7 @@ function ageLabel(timestamp) {
     return `${Math.floor(seconds / 86400)}d ago`;
 }
 /** Surface-local selection; the parent and its composer stay mounted in both views. */
-export function SubagentWorkspace({ conversationId, runs, isStreaming, read, children, page, onOpen, onBack }) {
+export function SubagentWorkspace({ conversationId, runs, isStreaming, read, children, page, onOpen, onBack, renderDetail }) {
     const fallback = React.useMemo(() => collectSubagents(runs), [runs]);
     const [selection, setSelection] = React.useState(null);
     const selected = conversationId ? page ?? (selection?.conversationId === conversationId ? selection : null) : null;
@@ -99,14 +99,23 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
                 const result = await read({ conversationId, ...(selectedId ? { threadId: selectedId } : {}) });
                 if (cancelled)
                     return;
-                setSnapshot({ conversationId, agents: result.agents, detail: result.detail,
-                    error: result.ok ? selectedId && !result.detail ? 'This subagent transcript has not been captured yet.' : undefined : result.error ?? 'Could not load subagents.' });
+                const error = result.ok ? selectedId && !result.detail ? 'This subagent transcript has not been captured yet.' : undefined : result.error ?? 'Could not load subagents.';
+                setSnapshot(previous => ({ conversationId, agents: result.agents,
+                    detail: result.detail ?? (previous?.detail && previous.conversationId === conversationId && previous.detail.threadId === selectedId
+                        ? { ...previous.detail, messaging: { supported: false, reason: error } } : undefined), error }));
                 keepRefreshing ||= result.agents.some(child => child.status === 'running');
             }
             catch (error) {
                 if (!cancelled)
-                    setSnapshot(previous => ({ conversationId, agents: previous?.conversationId === conversationId ? previous.agents : [],
-                        error: error instanceof Error ? error.message : 'Could not load subagents.' }));
+                    setSnapshot(previous => {
+                        const message = error instanceof Error ? error.message : 'Could not load subagents.';
+                        return { conversationId, agents: previous?.conversationId === conversationId ? previous.agents : [],
+                            // Poll failures must not unmount the selected child's composer or
+                            // reset its focus/draft. Disable send until the next good read.
+                            detail: previous?.detail && previous.conversationId === conversationId && previous.detail.threadId === selectedId
+                                ? { ...previous.detail, messaging: { supported: false, reason: message } } : undefined,
+                            error: message };
+                    });
             }
             finally {
                 if (!cancelled && keepRefreshing)
@@ -126,18 +135,19 @@ export function SubagentWorkspace({ conversationId, runs, isStreaming, read, chi
   </button>);
     return <SubagentContext.Provider value={open}>
     <div className="codex-subagent-workspace" data-subagent-page={page ? 'true' : undefined} data-subagents-open={selected ? 'true' : 'false'}>
-      {selected ? <section className="codex-subagent-pane" aria-label="Subagents">
-        <header className="codex-subagent-pane-header"><span>Subagents</span>{!page ? <button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16}/></button> : null}</header>
+      {selected ? <section className={page && selectedId && renderDetail
+                ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'codex-subagent-pane'} aria-label="Subagents">
+        {!selectedId || !renderDetail ? <header className="codex-subagent-pane-header"><span>Subagents</span>{!page ? <button type="button" aria-label="Close Subagents" onClick={() => setSelection(null)}><X size={16}/></button> : null}</header> : null}
         {selectedId ? <>
-          <header className="codex-subagent-detail-header">
+          {!renderDetail ? <header className="codex-subagent-detail-header">
             <button type="button" aria-label="Back to subagents" onClick={() => onBack ? onBack() : conversationId && setSelection({ conversationId, threadId: null })}><ArrowLeft size={16}/></button>
             <SubagentAvatar threadId={selectedId} size={20}/><span>{agent?.name ?? 'Subagent'}</span>
             <span className="codex-subagent-model">{[agent?.agentType, formatSubagentModel(agent?.model, agent?.reasoningEffort)].filter(Boolean).join(' · ')}</span>
-          </header>
-          {detail?.runs.length ? <ChildTranscript key={selectedId} detail={detail}/> : null}
+          </header> : null}
+          {detail ? renderDetail ? renderDetail(detail) : detail.runs.length ? <ChildTranscript key={selectedId} detail={detail}/> : null : null}
           {snapshotForConversation?.error || detail?.error ? <div className="codex-subagent-notice" role="status">
             {snapshotForConversation?.error ?? detail?.error}<button type="button" onClick={() => setRetry(value => value + 1)}>Retry</button>
-          </div> : !detail?.runs.length ? <div className="codex-subagent-notice" role="status">{agent?.status === 'running' ? 'Working' : detail ? 'No messages' : 'Loading subagent…'}</div> : null}
+          </div> : !detail?.runs.length && !renderDetail ? <div className="codex-subagent-notice" role="status">{agent?.status === 'running' ? 'Working' : detail ? 'No messages' : 'Loading subagent…'}</div> : !detail ? <div className="codex-subagent-notice" role="status">Loading subagent…</div> : null}
         </> : <div className="codex-subagent-list">
           <h2>Active · {active.length}</h2>{active.length ? list(active) : <p>No active subagents</p>}
           <h2>Done · {done.length}</h2>{list(done)}

@@ -1,5 +1,6 @@
 export { ToolEventRenderer } from './ToolEventRenderer'
 export { SubagentWorkspace, type SubagentWorkspaceProps } from './Subagent/SubagentWorkspace'
+export { SubagentAvatar } from './Subagent/SubagentContext'
 export { PermissionApprovalCard } from './PermissionApproval'
 export { QuestionPromptCard, QuestionPrompt } from './QuestionPrompt'
 export type { QuestionPromptDrafts } from './QuestionPrompt'
