@@ -391,10 +391,11 @@ test('a chat in a project on another Mac starts its thread there, once', (t) => 
   assert.equal(store.getLocation(local), null)
 })
 
-test('the folder of a project on another Mac is written one way, and looked for again when it was written with ".."', async () => {
+test('the folder of a project on another Mac is written one way, and a path with ".." in it is not taken', async () => {
   const host: RemoteHost = { name: 'mini', target: 'mini' }
   const asked: string[] = []
-  const there = new Set(['/Users/dev', '/Users/dev/code/app', '/Users/dev/code/app/sub', '/Users/dev/link/../app'])
+  // A link: /Users/dev/link is /Volumes/work/code, so /Users/dev/link/../app is /Volumes/work/app, not /Users/dev/app. Both exist.
+  const there = new Set(['/Users/dev', '/Users/dev/app', '/Users/dev/code/app', '/Users/dev/code/./app', '/Users/dev//code/app', '/Users/dev/link/../app'])
   const lookups = {
     folderExists: async (_place: unknown, folder: string) => { asked.push(folder); return there.has(folder) },
     foldersNear: async (_place: unknown, _folder: string, home: string) => ({ folder: home, names: ['code'] }),
@@ -403,19 +404,23 @@ test('the folder of a project on another Mac is written one way, and looked for 
 
   assert.deepEqual(await resolve(null), { ok: true, cwd: '/Users/dev' })
   assert.deepEqual(await resolve('~/code/app/'), { ok: true, cwd: '/Users/dev/code/app' })
-  // A "." or a doubled slash names the same folder: it is filed as that folder, with no second look.
-  there.add('/Users/dev/code/./app')
-  there.add('/Users/dev//code/app')
-  asked.length = 0
+  // A "." or a doubled slash names the same folder: it is filed as that folder.
   assert.deepEqual(await resolve('~/code/./app'), { ok: true, cwd: '/Users/dev/code/app' })
   assert.deepEqual(await resolve('/Users/dev//code/app'), { ok: true, cwd: '/Users/dev/code/app' })
-  assert.deepEqual(asked, ['/Users/dev/code/./app', '/Users/dev//code/app'])
-  // ".." through a link can name another folder than the path reads: what it reads as is looked for.
-  there.add('/Users/dev/code/app/sub/..')
-  assert.deepEqual(await resolve('~/code/app/sub/..'), { ok: true, cwd: '/Users/dev/code/app' })
-  assert.deepEqual(await resolve('~/link/../app'), { ok: false, message: 'There is no folder /Users/dev/app on mini. Write the folder without "..".' })
-  // Every answer can be filed: none has a "." or ".." left in it.
-  for (const cwd of ['/Users/dev/code/app', '/Users/dev']) assert.doesNotThrow(() => remoteProjectPath({ host: 'mini', cwd }, { RADIUS_HOME: '/tmp/radius-home' }))
+
+  // ".." is refused before that Mac is asked anything: worked out here it would name /Users/dev/app, which
+  // exists and is the wrong folder.
+  asked.length = 0
+  for (const path of ['~/link/../app', '/Users/dev/link/../app', '~/code/app/..', '..', '../m6']) {
+    assert.deepEqual(await resolve(path), { ok: false, message: `"${path}" has ".." in it. Write the folder's own path on mini.` }, path)
+  }
+  assert.deepEqual(asked, [])
+  // A name that only has dots in it is a name.
+  there.add('/Users/dev/code/..app')
+  assert.deepEqual(await resolve('~/code/..app'), { ok: true, cwd: '/Users/dev/code/..app' })
+
+  // Every answer can be filed.
+  for (const cwd of ['/Users/dev/code/app', '/Users/dev', '/Users/dev/code/..app']) assert.doesNotThrow(() => remoteProjectPath({ host: 'mini', cwd }, { RADIUS_HOME: '/tmp/radius-home' }))
   // A folder that is not there is still answered with what is.
   const missing = await resolve('~/nope')
   assert.equal(missing.ok, false)
