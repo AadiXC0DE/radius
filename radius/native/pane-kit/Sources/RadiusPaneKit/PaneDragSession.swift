@@ -56,10 +56,45 @@ public struct PaneDragSession: Sendable {
     return target
   }
 
+  /// Top/bottom must be this many times closer (in normalized terms) than
+  /// left/right to win a split sector: side-by-side splits own most of a page,
+  /// and stacked splits stay reachable along its top and bottom edges.
+  public static let verticalEdgeBias: CGFloat = 2
+
+  /// The split side for a drop that has no centre target. Every point of the
+  /// pane is a split target (nearest edge, with `verticalEdgeBias`). A shown
+  /// side is kept until another beats it by `margin` points, so a corner does
+  /// not depend on which side was entered first and a still pointer never
+  /// flickers between sides.
+  public static func edgeZone(at point: CGPoint, in frame: CGRect, previous: PaneDropZone?,
+                              margin: CGFloat = 12) -> PaneDropZone? {
+    guard point.x.isFinite, point.y.isFinite, frame.width > 0, frame.height > 0,
+      frame.contains(point) else { return nil }
+    let x = (point.x - frame.minX) / frame.width, y = (point.y - frame.minY) / frame.height
+    let scores: [(PaneDropZone, CGFloat)] = [(.left, x), (.right, 1 - x),
+      (.top, y * verticalEdgeBias), (.bottom, (1 - y) * verticalEdgeBias)]
+    let nearest = scores.min { $0.1 < $1.1 }!
+    if let previous, let score = scores.first(where: { $0.0 == previous })?.1,
+      score - nearest.1 <= margin / min(frame.width, frame.height) { return previous }
+    return nearest.0
+  }
+
   /// Shared frozen-geometry resolver for pane-title and sidebar-origin drags.
+  /// Pane-title drags can swap onto a pane's centre. Without `allowsCenter`
+  /// (a tab dragged in from the sidebar), the whole pane is split sectors.
   public static func resolveTarget(at point: CGPoint, geometry: PaneGeometry,
-    excluding sourceID: String?, previous: PaneDropTarget?, hysteresis: CGFloat = 6) -> PaneDropTarget? {
+    excluding sourceID: String?, previous: PaneDropTarget?, hysteresis: CGFloat = 6,
+    allowsCenter: Bool = true) -> PaneDropTarget? {
     guard point.x.isFinite, point.y.isFinite else { return nil }
+    if !allowsCenter {
+      for id in geometry.order where id != sourceID {
+        guard let frame = geometry.frames[id], frame.contains(point),
+          let zone = edgeZone(at: point, in: frame,
+            previous: previous?.paneID == id ? previous?.zone : nil) else { continue }
+        return .init(paneID: id, zone: zone, indicator: indicator(zone, in: frame))
+      }
+      return nil
+    }
     // Retain a target only inside its original pane and its expanded zone.
     if let target = previous, target.paneID != sourceID,
       let frame = geometry.frames[target.paneID], frame.contains(point),

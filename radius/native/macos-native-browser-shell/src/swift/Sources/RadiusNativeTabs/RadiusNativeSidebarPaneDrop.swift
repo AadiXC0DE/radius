@@ -48,7 +48,7 @@ struct RadiusNativeSidebarPanePlacement {
     }
     guard let hit = PaneDragSession.resolveTarget(at: point,
       geometry: .init(frames: frames, order: projection.snapshot.root.paneIDs),
-      excluding: sourceID, previous: oldTarget),
+      excluding: sourceID, previous: oldTarget, allowsCenter: false),
       let target = projection.tabIDsByPaneID[hit.paneID],
       let targetTab = state.tabs.first(where: { $0.tabId == target }),
       sourceTab.pinned == targetTab.pinned,
