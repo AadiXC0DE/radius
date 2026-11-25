@@ -805,8 +805,12 @@ test('application controller owns source subscriptions, snapshot publication, an
     },
   })
   const source = new NativeBrowserShellTabsSource(initialSourceSnapshot)
+  let holdSidebar!: () => () => void
   const controller = new NativeBrowserShellApplicationController(
-    () => services,
+    (_getBinding, hold) => {
+      holdSidebar = hold
+      return services
+    },
     {
       flush: async () => true,
       stop: () => calls.push('stop-session'),
@@ -874,6 +878,19 @@ test('application controller owns source subscriptions, snapshot publication, an
   environment.bookmarks.updateTargets = originalBookmarkUpdate
   controller.update(binding(source))
   assert.equal(sessionUpdates.at(-1)?.state.nativeRevision, 2, 'an exception must not wedge future refreshes')
+
+  // Add Project creates an ungrouped tab, then attaches it to a new project
+  // group. A hold withholds both intermediate snapshots and publishes once.
+  const publicationsBeforeHold = sessionUpdates.length
+  const release = holdSidebar()
+  source.publish({ ...initialSourceSnapshot, nativeRevision: 5 })
+  source.publish({ ...initialSourceSnapshot, nativeRevision: 6 })
+  assert.equal(sessionUpdates.length, publicationsBeforeHold, 'held snapshots are not published')
+  release()
+  release()
+  assert.equal(sessionUpdates.length - publicationsBeforeHold, 1, 'release publishes the settled state once')
+  assert.equal(sessionUpdates.at(-1)?.state.nativeRevision, 6)
+  source.publish(initialSourceSnapshot)
 
   assert.equal(sessionUpdates.at(-1)?.state.profileName, 'Profile')
   assert.equal(sessionUpdates.at(-1)?.state.nativeRevision, 2)

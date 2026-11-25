@@ -2072,7 +2072,7 @@ test('codex runtime extension sends model overrides with sandbox config but with
 })
 
 test('configured Codex model leaves model, reasoning, service tier, and collaboration mode to config.toml', () => {
-  const config = createCodexRuntimeConfiguration({
+  const options: Parameters<typeof createCodexRuntimeConfiguration>[0] = {
     cwd: '/tmp/project',
     nativeConfig: { credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE },
     request: {
@@ -2105,13 +2105,37 @@ test('configured Codex model leaves model, reasoning, service tier, and collabor
         messages: [],
       },
     },
-  })
+  }
+  const config = createCodexRuntimeConfiguration(options)
 
   assert.equal('model' in config.thread, false)
   assert.equal('serviceTier' in config.thread, false)
   assert.equal('model' in config.turn, false)
   assert.equal('effort' in config.turn, false)
   assert.equal('collaborationMode' in config.turn, false)
+
+  // On another Mac there is no config.toml of the person's: what theirs names here is said outright.
+  const away = createCodexRuntimeConfiguration({ ...options, configuredDefaults: { model: 'gpt-6-sol', reasoningEffort: 'high' } })
+  assert.equal(away.thread.model, 'gpt-6-sol')
+  assert.equal(away.turn.model, 'gpt-6-sol')
+  assert.equal(away.turn.effort, 'high')
+  assert.deepEqual(away.turn.collaborationMode, {
+    mode: 'plan',
+    settings: { model: 'gpt-6-sol', reasoning_effort: 'high', developer_instructions: null },
+  })
+  assert.equal('serviceTier' in away.thread, false)
+  // An effort Codex does not know, or one with no model beside it, is left out.
+  assert.equal('effort' in createCodexRuntimeConfiguration({ ...options, configuredDefaults: { model: 'gpt-6-sol', reasoningEffort: 'maximum' } }).turn, false)
+  const effortOnly = createCodexRuntimeConfiguration({ ...options, configuredDefaults: { reasoningEffort: 'high' } })
+  assert.equal('model' in effortOnly.turn, false)
+  assert.equal('effort' in effortOnly.turn, false)
+  // A chat that names its model is not touched by them.
+  const named = createCodexRuntimeConfiguration({
+    ...options,
+    request: { ...options.request, context: { ...options.request.context, runtime: { ...options.request.context.runtime, model: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID } } },
+    configuredDefaults: { model: 'gpt-6-sol', reasoningEffort: 'high' },
+  })
+  assert.notEqual(named.turn.model, 'gpt-6-sol')
 })
 
 test('codex runtime extension includes prepared attachment roots', () => {

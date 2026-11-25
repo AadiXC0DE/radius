@@ -271,11 +271,20 @@ function clearCachedCodexAuthStatus(homeMode?: CodexHomeMode): void {
   else cachedCodexAuthStatuses.clear()
 }
 
+/** The values Codex takes for `model_reasoning_effort` in config.toml and for a turn's effort alike. */
+const CODEX_CONFIG_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh'])
+
 export function createCodexRuntimeConfiguration(args: {
   request: BrowserShellChatStartRequest
   cwd: string
   nativeConfig?: Pick<CodexBridgeResolvedNativeConfig, 'credentialSource'>
   extraWorkspaceRoots?: readonly string[]
+  /**
+   * What `config.toml` on this Mac names, for a chat that leaves the model to
+   * that file while it runs on another Mac: Codex there has no such file and
+   * would choose a model of its own. Not passed for a turn on this Mac.
+   */
+  configuredDefaults?: { model?: string; reasoningEffort?: string }
 }): CodexRuntimeConfiguration {
   const { request, cwd } = args
   const approvalConfiguration = codexApprovalConfigurationForPermissionMode(
@@ -283,13 +292,17 @@ export function createCodexRuntimeConfiguration(args: {
   )
   const workspaceRoots = runtimeWorkspaceRoots(request, cwd, args.extraWorkspaceRoots)
   const configuredModel = codexUsesNativeConfigurationDefaults(request.context.runtime.model)
+  const defaults = configuredModel ? args.configuredDefaults : undefined
   const model = configuredModel
-    ? undefined
+    ? defaults?.model
     : codexModelFromRuntimeModel(
         request.context.runtime.model,
         request.context.runtime.credentialSource ?? args.nativeConfig?.credentialSource,
       ) ?? CODEX_BRIDGE_DEFAULT_MODEL_ID
-  const effort = configuredModel ? null : codexReasoningEffortFromIntelligenceLevel(request.context.runtime.intelligenceLevel)
+  const effort = configuredModel
+    // An effort without the model it was written for is left to Codex.
+    ? (defaults?.model && defaults.reasoningEffort && CODEX_CONFIG_REASONING_EFFORTS.has(defaults.reasoningEffort) ? defaults.reasoningEffort : null)
+    : codexReasoningEffortFromIntelligenceLevel(request.context.runtime.intelligenceLevel)
   const collaborationMode = model ? collaborationModeForRequest(request, { model, effort }) : undefined
   const serviceTier = configuredModel ? undefined : codexServiceTierFromSpeed(request.context.runtime.speed)
   const bypass = request.context.runtime.permissionMode === 'bypass'

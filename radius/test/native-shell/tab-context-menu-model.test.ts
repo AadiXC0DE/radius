@@ -167,7 +167,6 @@ test('sidebar background and project section menus preserve their existing polic
   assert.deepEqual(section.items.map((item) => item.kind === 'separator' ? '-' : item.label), [
     'New Worktree',
     'Settings',
-    'Expand Section',
     '-',
     'Close Project',
   ])

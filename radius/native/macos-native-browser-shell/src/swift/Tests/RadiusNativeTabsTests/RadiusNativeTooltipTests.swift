@@ -25,6 +25,27 @@ struct RadiusNativeTooltipTests {
       }
     }
   }
+  @Test @MainActor func anchorsToTheControlNotTheRowAroundIt() {
+    // The sidebar's Projects row: a 22 pt button at the right edge of a row
+    // that clips, while the button itself does not (the AppKit default).
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 200),
+      styleMask: [.borderless], backing: .buffered, defer: true)
+    window.isReleasedWhenClosed = false
+    let row = NSView(frame: .init(x: 0, y: 100, width: 357, height: 30))
+    row.clipsToBounds = true
+    let button = NSButton(frame: .init(x: 326, y: 4, width: 22, height: 22))
+    row.addSubview(button)
+    window.contentView?.addSubview(row)
+    // What made the tooltip land under the middle of the row: AppKit reports
+    // the whole row as the button's visible rect.
+    #expect(button.visibleRect.width > button.bounds.width)
+    #expect(RadiusNativeTooltip.visibleBounds(of: button) == button.bounds)
+    #expect(button.convert(RadiusNativeTooltip.visibleBounds(of: button), to: nil)
+      == NSRect(x: 326, y: 104, width: 22, height: 22))
+    // A control cut off by the row is anchored to the part that shows.
+    button.frame.origin.x = 345
+    #expect(RadiusNativeTooltip.visibleBounds(of: button) == NSRect(x: 0, y: 0, width: 12, height: 22))
+  }
   @Test @MainActor func reinstallReusesTrackingAndRemoveCleansUp() {
     let button = NSButton()
     let original = button.trackingAreas.count

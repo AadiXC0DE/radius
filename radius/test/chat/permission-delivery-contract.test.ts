@@ -15,9 +15,16 @@ test('permission replies are acknowledged and routed by the active turn provider
   ])
 
   assert.match(preloadSource, /ipcRenderer\.invoke\(\s*CHAT_PERMISSION_REPLY_CHANNEL/)
-  // Every way of answering a prompt (the chat surface over IPC, the CLI over the
-  // automation socket) goes through the one function that delivers and journals it.
-  assert.match(mainSource, /CHAT_PERMISSION_REPLY_CHANNEL,[\s\S]{0,240}replyToChatPermission\(payload\)/)
+  // Every way of answering a chat's own prompt (the chat surface over IPC, the
+  // CLI over the automation socket) goes through the one function that delivers
+  // and journals it. The IPC handler first offers the reply to a subagent that
+  // is waiting on it, so look at the whole handler, not a fixed number of
+  // characters after the channel name.
+  const handlerStart = mainSource.search(/ipcMain\.handle\(\s*CHAT_PERMISSION_REPLY_CHANNEL,/)
+  assert.ok(handlerStart > 0, 'main registers a handler for permission replies')
+  const handlerEnd = mainSource.indexOf('ipcMain.handle(', handlerStart + 1)
+  const handlerSource = mainSource.slice(handlerStart, handlerEnd === -1 ? undefined : handlerEnd)
+  assert.match(handlerSource, /replyToChatPermission\(payload\)/)
   assert.match(automationSource, /replyToPermission: replyToChatPermission|replyToChatPermission/)
   assert.match(replySource, /const provider = chatTurnService\.pendingPermissionProvider\(/)
   assert.match(

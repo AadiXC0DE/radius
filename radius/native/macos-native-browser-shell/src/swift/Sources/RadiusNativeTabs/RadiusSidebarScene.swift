@@ -5,7 +5,6 @@ public enum RadiusSidebarChromeKind: String, Codable, Equatable, Sendable {
   case projectsEmpty
   case projectsBoundary
   case tabsHeader
-  case sectionHeader
   case newTab
 }
 
@@ -56,9 +55,6 @@ public enum RadiusSidebarSceneBuilder {
   ) -> RadiusSidebarScene {
     let metrics = style.metrics(sidebarWidth: state.sidebarWidth)
     let contentWidth = CGFloat(metrics.sidebarWidth)
-    // Without a group header, the retained selection needs a complete inset
-    // container rather than the expanded tree's deep leading indentation.
-    let compactGroupInset = CGFloat(metrics.groupBackgroundBottomPadding)
     // The sidebar supplies its own section geometry and group surfaces. Avoid
     // constructing the intermediate scene's unused primitives and surfaces.
     let baseRows = RadiusTabLayoutEngine.presentationItems(
@@ -139,12 +135,11 @@ public enum RadiusSidebarSceneBuilder {
     }
 
     func appendRows(_ source: [RadiusTabPresentationItem]) {
-      var emittedSections = Set<String>()
-      var retainedCollapsedGroupIds = Set<String>()
-      let hasActiveTab = state.activeTabId.map { id in state.tabs.contains { $0.tabId == id } } ?? false
       // A newly attached worktree can follow another project's group in the
-      // native strip. Lay out the complete space under its one header, keeping
-      // group order within each space and leaving native membership untouched.
+      // native strip. Keep a project's groups together, preserving group order
+      // within each project and leaving native membership untouched. Projects
+      // have no header row of their own: the root group's folder row carries
+      // the project menu.
       var rowsBySection: [String: [RadiusTabPresentationItem]] = [:]
       for item in source {
         if let groupId = item.groupId, let section = sectionsByGroupId[groupId] {
@@ -161,34 +156,6 @@ public enum RadiusSidebarSceneBuilder {
       }
       for item in sectionRows {
         var frame = item.frame
-        if let groupId = item.groupId, let section = sectionsByGroupId[groupId] {
-          if !emittedSections.contains(section.id) {
-            emittedSections.insert(section.id)
-            appendChrome(
-              id: "section:\(section.id)",
-              kind: .sectionHeader,
-              height: metrics.sectionHeaderHeight,
-              title: section.title,
-              sectionId: section.id,
-              collapsed: section.collapsed
-            )
-          }
-          if section.collapsed {
-            // A space hides its nested group headers and siblings, not the
-            // current page. Preserve the actual row (including every split
-            // pane) and its bottom spacing without changing native membership.
-            if item.kind == .tab && item.active && hasActiveTab {
-              retainedCollapsedGroupIds.insert(groupId)
-              y += compactGroupInset
-              frame.origin.x = CGFloat(metrics.normalLeftInset) + compactGroupInset
-              frame.size.width = max(0, contentWidth
-                - CGFloat(metrics.normalLeftInset + metrics.groupHeaderRightInset)
-                - 2 * compactGroupInset)
-            } else if item.kind != .groupSpacer || !retainedCollapsedGroupIds.contains(groupId) {
-              continue
-            }
-          }
-        }
         frame.origin.y = y
         rows.append(item.withFrame(frame))
         y += item.frame.height + CGFloat(metrics.rowSpacing)
@@ -250,7 +217,6 @@ public enum RadiusSidebarSceneBuilder {
       guard groupsById[group.id] != nil else { return nil }
       let groupRows = rowsByGroupID[group.id] ?? []
       guard let first = groupRows.first, let last = groupRows.last else { return nil }
-      let topPadding = sectionsByGroupId[group.id]?.collapsed == true ? compactGroupInset : 0
       let bottomPadding =
         last.kind == .groupHeader
         ? 0
@@ -260,14 +226,14 @@ public enum RadiusSidebarSceneBuilder {
         groupId: group.id,
         frame: CGRect(
           x: CGFloat(metrics.normalLeftInset),
-          y: first.frame.minY - topPadding,
+          y: first.frame.minY,
           width: max(
             0,
             contentWidth
               - CGFloat(metrics.normalLeftInset)
               - CGFloat(metrics.groupHeaderRightInset)
           ),
-          height: last.frame.maxY - first.frame.minY + topPadding + bottomPadding
+          height: last.frame.maxY - first.frame.minY + bottomPadding
         ),
         active: group.tabIds.contains(state.activeTabId ?? -1)
       )
@@ -314,5 +280,26 @@ extension RadiusTabPresentationItem {
       groupFaviconPreview: groupFaviconPreview,
       frame: frame
     )
+  }
+}
+
+// Lives here, not beside the chrome type: the NUX preview compiles the
+// group header files without RadiusNativeBrowserShellState.
+extension RadiusNativeGroupHeaderChrome {
+  /// The folder row that carries each project's menu: the project's own
+  /// checkout when it is open, otherwise its first open group (a worktree).
+  static func projectMenuSectionIDs(state: RadiusNativeBrowserShellState) -> [String: String] {
+    let groupsByID = state.tabGroups.reduce(into: [String: RadiusNativeTabGroup]()) {
+      if $0[$1.id] == nil { $0[$1.id] = $1 }
+    }
+    var result: [String: String] = [:]
+    for section in state.tabSections {
+      let groups = section.groupIds.compactMap { groupsByID[$0] }
+        .filter { $0.projectId?.isEmpty == false && result[$0.id] == nil }
+      guard let owner = groups.first(where: { $0.workspaceKind != "worktree" }) ?? groups.first
+      else { continue }
+      result[owner.id] = section.id
+    }
+    return result
   }
 }

@@ -53,11 +53,24 @@ final class RadiusNativeTooltip: NSResponder {
     view.addTrackingArea(area)
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-  override func mouseEntered(with event: NSEvent) { if !suspended { Self.presenter.schedule(self) } }
-  override func mouseMoved(with event: NSEvent) { if !suspended { Self.presenter.schedule(self) } }
+  override func mouseEntered(with event: NSEvent) { pointerMoved(event) }
+  override func mouseMoved(with event: NSEvent) { pointerMoved(event) }
+  private func pointerMoved(_ event: NSEvent) {
+    // The tracking area follows `visibleRect`, which can reach past the view.
+    guard !suspended, let view,
+      Self.visibleBounds(of: view).contains(view.convert(event.locationInWindow, from: nil)) else { return }
+    Self.presenter.schedule(self)
+  }
   override func mouseExited(with event: NSEvent) {
     if Self.presenter.current === self { Self.presenter.hide() }
   }
+
+  /// The part of `view` that is on screen, in its own coordinates. A view does
+  /// not clip its subviews by default (macOS 14 and later), and `visibleRect`
+  /// then reaches out to the nearest clipping ancestor: for a 22 pt button in a
+  /// sidebar row it is the whole row. Anchoring to that centred the tooltip
+  /// under the row and showed it for the row's other controls too.
+  static func visibleBounds(of view: NSView) -> NSRect { view.bounds.intersection(view.visibleRect) }
 
   // Treat modifier glyphs as individual caps, but preserve named keys and
   // composed characters. The native Space contract also accepts ASCII ^.
@@ -126,7 +139,7 @@ final class RadiusNativeTooltip: NSResponder {
       hide()
       guard let view = entry.view, let window = view.window else { return }
       current = entry
-      anchor = window.convertToScreen(view.convert(view.visibleRect, to: nil))
+      anchor = window.convertToScreen(view.convert(RadiusNativeTooltip.visibleBounds(of: view), to: nil))
       deadline = ProcessInfo.processInfo.systemUptime + 0.5
       let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
         MainActor.assumeIsolated { self?.tick() }
@@ -138,10 +151,11 @@ final class RadiusNativeTooltip: NSResponder {
     private func tick() {
       guard let entry = current, !entry.suspended, let view = entry.view,
         let window = view.window, window.isVisible, window.isKeyWindow,
-        !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty,
-        NSEvent.pressedMouseButtons == 0,
-        view.visibleRect.contains(view.convert(window.mouseLocationOutsideOfEventStream, from: nil)),
-        window.convertToScreen(view.convert(view.visibleRect, to: nil)) == anchor else { hide(); return }
+        !view.isHiddenOrHasHiddenAncestor, NSEvent.pressedMouseButtons == 0 else { hide(); return }
+      let visible = RadiusNativeTooltip.visibleBounds(of: view)
+      guard !visible.isEmpty,
+        visible.contains(view.convert(window.mouseLocationOutsideOfEventStream, from: nil)),
+        window.convertToScreen(view.convert(visible, to: nil)) == anchor else { hide(); return }
       if panel == nil, ProcessInfo.processInfo.systemUptime >= deadline { show(entry, window: window) }
     }
 

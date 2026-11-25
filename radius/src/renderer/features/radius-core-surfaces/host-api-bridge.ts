@@ -445,6 +445,7 @@ function installElectronContentViewPlatformApiBridge(
       args,
       emit,
       getRadiusCoreSurfaceScope(wc, context.surfaceName),
+      () => getRadiusCoreSurfaceScope(wc, context.surfaceName),
     ),
     isContextCurrent: (context) => Boolean(
       context.surfaceName &&
@@ -613,6 +614,7 @@ function attachRadiusCoreSurfaceHostApiBridgeHandlers(
           })
         },
         getRadiusCoreSurfaceScope(wc, surfaceName),
+        () => getRadiusCoreSurfaceScope(wc, surfaceName),
       )
       if (unsubscribe) subscriptions.set(request.subscriptionId, { surfaceName, unsubscribe })
     } catch (error) {
