@@ -97,7 +97,7 @@ const rows = [
     "P1",
     "A | B | C; C visible",
     "Tear inactive sidebar B out without first clicking it.",
-    "C stays source focus; destination B; no snapshot of C in B preview.",
+    "Press selects B; leaving the sidebar restores C, which is the source focus at release; destination B; no snapshot of C in B preview.",
     "partial"
   ],
   [
@@ -181,7 +181,7 @@ const rows = [
     "P0",
     "A | [B C] | D; B active",
     "Extract inactive C after D.",
-    "A | B | D | C; B remains active; C is unsplit.",
+    "A | B | D | C; C becomes active and focused in its standalone slot; hover/Escape preserve B.",
     "partial"
   ],
   [
@@ -220,16 +220,16 @@ const rows = [
     "C11",
     "P1",
     "A | B | C | D; B active",
-    "Drag C onto center of standalone B.",
-    "A | C | B | D; swap, not split; B remains native active in its new slot.",
+    "Drag C from the sidebar onto the middle of standalone B, left of its midline.",
+    "A | [C B] | D; a split, not a swap; the cue is B's left half; B remains native active.",
     "partial"
   ],
   [
     "C12",
     "P0",
     "A | [B C] | D; B active",
-    "Drag standalone D onto center of C.",
-    "A | [B D] | C; one C and one D; B remains active; swap preview matches result.",
+    "Drag standalone D from the sidebar onto the middle of C, right of its midline.",
+    "A | [B C D]; one C and one D; B remains active; split preview matches result.",
     "partial"
   ],
   [
@@ -604,8 +604,8 @@ const rows = [
     "V05",
     "P1",
     "16-pane slot plus standalone X",
-    "Insert X into an edge; then swap X onto a center.",
-    "17th pane edge invalid; center swap allowed; exactly 16 panes remain; X and replaced leaf occur once.",
+    "Drag X from the sidebar onto every edge and the middle of each pane.",
+    "No destination is offered (a sidebar drop always splits, and a 17th pane is invalid); exactly 16 panes remain; X stays standalone.",
     "partial"
   ],
   [

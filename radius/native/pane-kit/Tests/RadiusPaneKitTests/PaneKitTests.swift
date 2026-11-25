@@ -268,4 +268,32 @@ final class PaneKitTests: XCTestCase {
     XCTAssertFalse(motion.isAnimating)
     XCTAssertEqual(motion.sample(at: 1).mapValues(\.frame), geometry.frames)
   }
+
+  func testEdgeZoneCoversThePaneFavoursSidesAndKeepsAShownSide() {
+    let frame = CGRect(x: 0, y: 0, width: 1000, height: 600)
+    XCTAssertEqual(PaneDragSession.edgeZone(at: .init(x: 10, y: 300), in: frame, previous: nil), .left)
+    XCTAssertEqual(PaneDragSession.edgeZone(at: .init(x: 990, y: 300), in: frame, previous: nil), .right)
+    XCTAssertEqual(PaneDragSession.edgeZone(at: .init(x: 490, y: 300), in: frame, previous: nil), .left)
+    XCTAssertEqual(PaneDragSession.edgeZone(at: .init(x: 490, y: 100), in: frame, previous: nil), .top)
+    XCTAssertEqual(PaneDragSession.edgeZone(at: .init(x: 490, y: 200), in: frame, previous: nil), .left)
+    XCTAssertEqual(PaneDragSession.edgeZone(at: .init(x: 490, y: 560), in: frame, previous: nil), .bottom)
+    // A shown side survives a small overshoot (12 pt) and yields after it.
+    XCTAssertEqual(PaneDragSession.edgeZone(at: .init(x: 505, y: 300), in: frame, previous: .left), .left)
+    XCTAssertEqual(PaneDragSession.edgeZone(at: .init(x: 520, y: 300), in: frame, previous: .left), .right)
+    XCTAssertNil(PaneDragSession.edgeZone(at: .init(x: 1001, y: 300), in: frame, previous: nil))
+    XCTAssertNil(PaneDragSession.edgeZone(at: .init(x: CGFloat.nan, y: 300), in: frame, previous: nil))
+  }
+
+  func testSidebarOriginTargetsNeverSwapButPaneTitleDragsStillCanSwap() {
+    let geometry = PaneGeometry(frames: ["a": .init(x: 0, y: 0, width: 500, height: 600),
+      "b": .init(x: 500, y: 0, width: 500, height: 600)], order: ["a", "b"])
+    let middle = CGPoint(x: 750, y: 300)
+    XCTAssertEqual(PaneDragSession.resolveTarget(at: middle, geometry: geometry, excluding: nil,
+      previous: nil)?.zone, .center)
+    let split = PaneDragSession.resolveTarget(at: middle, geometry: geometry, excluding: nil,
+      previous: nil, allowsCenter: false)
+    XCTAssertEqual(split?.paneID, "b")
+    XCTAssertEqual(split?.zone, .left)
+    XCTAssertEqual(split?.indicator, .init(x: 500, y: 0, width: 250, height: 600))
+  }
 }

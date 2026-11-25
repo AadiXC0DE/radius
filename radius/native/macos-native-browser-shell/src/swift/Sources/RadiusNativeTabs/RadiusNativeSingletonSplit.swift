@@ -56,17 +56,9 @@ struct RadiusNativeSingletonSplit: Equatable {
     guard case .pane(let id) = projection.snapshot.root,
       projection.tabIDsByPaneID[id] == source, point.x.isFinite, point.y.isFinite,
       bounds.contains(point) else { return nil }
-    // Nearest-edge sectors cover the full content area. Compare normalized
-    // distances so tall/wide windows retain useful vertical/horizontal targets.
-    let x = (point.x - bounds.minX) / bounds.width
-    let y = (point.y - bounds.minY) / bounds.height
-    let scores: [(PaneDropZone, CGFloat)] = [(.left, x), (.right, 1-x), (.top, y), (.bottom, 1-y)]
-    let nearest = scores.min { $0.1 < $1.1 }!
-    let zone: PaneDropZone
-    if let previous, previous.bounds == bounds,
-      let score = scores.first(where: { $0.0 == previous.zone })?.1,
-      score - nearest.1 <= 12 / min(bounds.width, bounds.height) { zone = previous.zone }
-    else { zone = nearest.0 }
+    // The same split sectors as a sidebar tab dropped on another page.
+    guard let zone = PaneDragSession.edgeZone(at: point, in: bounds,
+      previous: previous?.bounds == bounds ? previous?.zone : nil) else { return nil }
     let opposite: PaneDropZone = zone == .left ? .right : zone == .right ? .left : zone == .top ? .bottom : .top
     let companion = "new-tab-companion-\(id)"
     guard let snapshot = try? PanePreview.inserting(companion, beside: id,
