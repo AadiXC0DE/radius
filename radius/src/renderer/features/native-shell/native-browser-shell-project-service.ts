@@ -1,5 +1,5 @@
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
-import type { BrowserShellPickProjectDirectoryResponse } from '@shared/chat/contracts'
+import type { BrowserShellChooseProjectResponse } from '@shared/workspaces/add-project'
 import type { NativeBrowserShellState } from '@shared/native-shell/contracts'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import {
@@ -30,12 +30,13 @@ export interface NativeBrowserShellProjectActions {
 }
 
 export interface NativeBrowserShellProjectHost {
-  pickProjectDirectory: () => Promise<BrowserShellPickProjectDirectoryResponse>
+  /** Asks where the project is: a folder on this Mac, or one standing for a folder on another Mac. */
+  chooseProject: () => Promise<BrowserShellChooseProjectResponse>
 }
 
 export function createWindowNativeBrowserShellProjectHost(): NativeBrowserShellProjectHost {
   return {
-    pickProjectDirectory: () => window.browserShell.pickAgentProjectDirectory(),
+    chooseProject: () => window.browserShell.chooseProject(),
   }
 }
 
@@ -57,11 +58,12 @@ export class NativeBrowserShellProjectService {
     tabId: number
   }>> {
     return this.runExclusive(async () => {
-      const result = await this.host.pickProjectDirectory()
+      const result = await this.host.chooseProject()
       if (!result.success) return { status: 'cancelled' }
 
       const normalizedPath = result.path.replace(/[\\/]+$/, '')
-      const projectLabel = normalizedPath.split(/[\\/]/).pop() || result.path
+      // A project on another Mac says how it is named: its folder here is only a stand-in.
+      const projectLabel = result.label || normalizedPath.split(/[\\/]/).pop() || result.path
       const actions = this.getActions()
       // The folder is already chosen. An unspecified destination means an
       // interactive New Tab command and opens the tab selector/address bar.

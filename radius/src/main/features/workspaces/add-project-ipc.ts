@@ -1,0 +1,88 @@
+import { BrowserWindow, dialog, ipcMain, nativeTheme, type WebContents } from 'electron'
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { addRemoteMachine, listRemoteMachines, listSshHosts } from '@sandbox-technologies/radius-cli/machines'
+
+import { resolveBundledRadiusCliLauncherPath } from '@main/features/cli/radius-cli-paths'
+import { getNativeBrowserShellIdForWebContents } from '@main/features/native-shell/native-browser-shell'
+import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-browser-shell-bridge'
+import { profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
+import { resolveFolderOnHost } from '@main/lib/remote-macs/destination.ts'
+import { findRemoteHost, homeFolderOn, shellQuote } from '@main/lib/remote-macs/host.ts'
+import { ensureRemoteProjectFolder, remoteProjectLabel } from '@main/lib/remote-macs/remote-project.ts'
+import type { BrowserShellPickProjectDirectoryResponse } from '@shared/chat/contracts'
+import { ADD_PROJECT_CHOOSE_CHANNEL, parseAddProjectDialogEvent, type BrowserShellChooseProjectResponse } from '@shared/workspaces/add-project'
+
+import { runAddProjectDialog, type AddProjectChoice, type AddProjectDialogDependencies } from './add-project-dialog'
+
+/** The macOS folder picker, as a sheet on the window that asked. */
+export async function pickProjectDirectory(sender: WebContents): Promise<BrowserShellPickProjectDirectoryResponse> {
+  const sourceWindow = BrowserWindow.fromWebContents(sender) ?? BrowserWindow.getFocusedWindow()
+  // Sheets belong to the visible host, not the retained Space runtime.
+  const window = sourceWindow ? profileSpaceHost(sourceWindow) : null
+  const options = {
+    title: 'Choose Project for Chat',
+    buttonLabel: 'Open',
+    properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'>,
+  }
+  const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
+  if (result.canceled || result.filePaths.length === 0) return { success: false, path: null }
+  return { success: true, path: result.filePaths[0] }
+}
+
+/**
+ * `radius` as a person can type it in a terminal: the bare word where it is on
+ * their PATH (Radius links it there), else the copy inside this app.
+ */
+function radiusCommandForTerminal(): string {
+  const linked = ['/usr/local/bin/radius', join(homedir(), '.local', 'bin', 'radius')].some((path) => existsSync(path))
+  return linked ? 'radius' : shellQuote(resolveBundledRadiusCliLauncherPath())
+}
+
+function addProjectDialogDependencies(): AddProjectDialogDependencies {
+  return {
+    listMachines: listRemoteMachines,
+    listSshHosts,
+    addMachine: addRemoteMachine,
+    resolveFolder: async (machine, folder) => {
+      const host = findRemoteHost(machine)
+      if (!host) return { ok: false, message: `"${machine}" is no longer one of this Mac's other Macs.` }
+      return await resolveFolderOnHost(host, { host: machine, cwd: folder || null }, await homeFolderOn(host))
+    },
+    radiusCommand: radiusCommandForTerminal,
+    dark: () => nativeTheme.shouldUseDarkColors,
+    // For driving the app in tests: the card's own menu cannot be opened in a window that is not on screen.
+    initialSource: () => (process.env.RADIUS_ADD_PROJECT_SOURCE === 'other-mac' ? 'other-mac' : 'this-mac'),
+  }
+}
+
+/** Asks where the project is with the card in the window's sidebar shell; without one, it is a folder on this Mac. */
+async function chooseProjectPlace(sender: WebContents): Promise<AddProjectChoice> {
+  const bridge = getNativeBrowserShellBridge()
+  const shellId = getNativeBrowserShellIdForWebContents(sender)
+  if (!shellId || !bridge.isAddProjectDialogAvailable() || process.env.RADIUS_ADD_PROJECT_DIALOG === '0') return { kind: 'local' }
+  const promptId = `add-project-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const gone = new AbortController()
+  const onGone = (): void => gone.abort()
+  sender.once('destroyed', onGone)
+  try {
+    return await runAddProjectDialog({
+      show: (request, onEvent) => bridge.showAddProjectDialog(shellId, promptId, request, (json) => onEvent(parseAddProjectDialogEvent(json))),
+      update: (request) => bridge.updateAddProjectDialog(shellId, promptId, request),
+      hide: () => { bridge.hideAddProjectDialog(shellId, promptId) },
+    }, addProjectDialogDependencies(), gone.signal)
+  } finally {
+    if (!sender.isDestroyed()) sender.removeListener('destroyed', onGone)
+  }
+}
+
+export function registerAddProjectHandlers(): void {
+  ipcMain.handle(ADD_PROJECT_CHOOSE_CHANNEL, async (event): Promise<BrowserShellChooseProjectResponse> => {
+    const choice = await chooseProjectPlace(event.sender)
+    if (choice.kind === 'cancel' || event.sender.isDestroyed()) return { success: false, path: null }
+    if (choice.kind === 'local') return await pickProjectDirectory(event.sender)
+    const project = { host: choice.host, cwd: choice.cwd }
+    return { success: true, path: ensureRemoteProjectFolder(project), label: remoteProjectLabel(project) }
+  })
+}
