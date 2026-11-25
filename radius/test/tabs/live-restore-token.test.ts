@@ -5,6 +5,7 @@ import test from 'node:test'
 
 import {
   normalizeBrowserShellRecentlyClosedTabsSnapshot,
+  normalizeBrowserShellRecentlyClosedTabGroupEntry,
   tabSessionSnapshotForRecentlyClosedTab,
   tabSessionSnapshotForRecentlyClosedTabGroup,
 } from '../../src/shared/tabs/recently-closed.ts'
@@ -18,6 +19,40 @@ const closeServiceSourcePath = resolve(
   import.meta.dirname,
   '../../src/renderer/features/tabs/runtime/renderer-tab-close-service.ts',
 )
+
+test('a closed final member retains its durable group identity through the existing native group schema', () => {
+  const entry = normalizeBrowserShellRecentlyClosedTabGroupEntry({
+    id: 'closed', closedAt: 10, groupId: 'research', title: 'Research', color: 'blue', collapsed: true,
+    tabs: [{ id: 'closed-tab', closedAt: 10, url: 'https://example.test', groupId: 'research' }],
+  })
+  assert.ok(entry)
+  const roundTrip = normalizeBrowserShellRecentlyClosedTabGroupEntry(JSON.parse(JSON.stringify(entry)))
+  assert.deepEqual(roundTrip, entry)
+  const restored = tabSessionSnapshotForRecentlyClosedTabGroup(roundTrip!)
+  assert.equal(restored.groups[0]?.name, 'Research')
+  assert.equal(restored.groups[0]?.collapsed, true)
+  assert.equal(restored.groups[0]?.color, 'blue')
+  assert.equal(restored.groups[0]?.nativeGroupId, undefined)
+  assert.deepEqual(restored.groups[0]?.metadata, { radius: { group: { id: 'research', name: 'Research', createdAt: 10 } } })
+})
+
+test('single-tab restore ignores a mismatched current group', () => {
+  const snapshot = tabSessionSnapshotForRecentlyClosedTab({
+    id: 'closed', closedAt: 1, url: 'https://example.test', groupId: 'original',
+  }, { id: 'other', name: 'Wrong', collapsed: false, createdAt: 1, tabIds: [] })
+  assert.deepEqual(snapshot.groups, [])
+})
+
+test('ungrouped and pinned restore snapshots do not invent a group when both ids are absent', () => {
+  for (const pinned of [true, false]) {
+    const session = tabSessionSnapshotForRecentlyClosedTab({
+      id: 'closed', closedAt: 1, url: 'https://example.test', pinned,
+    })
+    assert.deepEqual(session.groups, [])
+    assert.equal(session.tabs[0]?.groupId, undefined)
+    assert.equal(session.tabs[0]?.pinned, pinned || undefined)
+  }
+})
 
 test('tab session normalization preserves opaque live restore tokens', () => {
   const snapshot = normalizeBrowserShellTabSessionSnapshot({

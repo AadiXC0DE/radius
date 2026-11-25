@@ -607,6 +607,29 @@ export class RendererTabCloseService {
       }
 
       const closedTabIds = outcome.closedTabIds.filter((tabId) => reservedTabIdSet.has(tabId))
+      const acceptedIds = new Set(closedTabIds)
+      const liveIdsBeforeClose = new Set(workspaceBeforeClose.orderedTabIds)
+      // Preparation precedes the native transaction, so every member of a
+      // bulk close sees the original group. When no member survives (including
+      // canceled closes), each accepted record needs the definition: history
+      // can reopen any member first, and batch timestamps can tie.
+      for (const group of workspaceBeforeClose.groups) {
+        const members = group.tabIds.filter(id => liveIdsBeforeClose.has(id))
+        if (members.length === 0 || members.some(id => !acceptedIds.has(id))) continue
+        for (const memberId of members) {
+          const request = recentlyClosedRequestsByTabId.get(memberId)
+          if (!request) continue
+          recentlyClosedRequestsByTabId.set(memberId, {
+            ...request,
+            closingGroup: {
+              groupId: group.id,
+              title: group.name,
+              collapsed: group.collapsed,
+              ...(group.color ? { color: group.color } : {}),
+            },
+          })
+        }
+      }
       this.diagnostics.finish(diagnostic,
         liveClosingTabIds.every((tabId) => closedTabIds.includes(tabId)) ? 'closed' : 'native-blocked')
       diagnostic.phase = 'after-native-commit'
