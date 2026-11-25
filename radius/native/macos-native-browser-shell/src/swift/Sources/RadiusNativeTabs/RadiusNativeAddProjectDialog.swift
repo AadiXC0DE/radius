@@ -1159,6 +1159,8 @@ final class RadiusNativeAddProjectMenuView: NSView {
   private var rows: [(icon: NSImageView, label: RadiusNativeTextField, check: NSImageView)] = []
   private var elements: [RadiusNativeAddProjectMenuElement] = []
   private var trackingArea: NSTrackingArea?
+  /// What is lit was last moved by the keyboard, not the pointer.
+  private var walkedByKeyboard = false
 
   override var isFlipped: Bool { true }
 
@@ -1323,9 +1325,12 @@ final class RadiusNativeAddProjectMenuView: NSView {
     }
   }
 
-  private func choice(at event: NSEvent) -> Int? {
-    let point = content.convert(event.locationInWindow, from: nil)
-    guard scroll.frame.contains(convert(event.locationInWindow, from: nil)) else { return nil }
+  private func choice(at event: NSEvent) -> Int? { choice(atWindowPoint: event.locationInWindow) }
+
+  /// The choice at a place in the window, as the menu is scrolled now; nil off the menu and on the words over a group.
+  private func choice(atWindowPoint windowPoint: CGPoint) -> Int? {
+    guard scroll.frame.contains(convert(windowPoint, from: nil)) else { return nil }
+    let point = content.convert(windowPoint, from: nil)
     return items.indices.first { items[$0].role == .choice && frame(of: $0).contains(point) }
   }
 
@@ -1342,8 +1347,15 @@ final class RadiusNativeAddProjectMenuView: NSView {
     trackingArea = area
   }
 
-  override func mouseMoved(with event: NSEvent) { highlighted = choice(at: event) }
-  override func mouseEntered(with event: NSEvent) { highlighted = choice(at: event) }
+  override func mouseMoved(with event: NSEvent) {
+    walkedByKeyboard = false
+    highlighted = choice(at: event)
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    walkedByKeyboard = false
+    highlighted = choice(at: event)
+  }
   override func mouseExited(with event: NSEvent) { highlighted = nil }
   override func mouseDown(with event: NSEvent) { highlighted = choice(at: event) }
 
@@ -1354,6 +1366,17 @@ final class RadiusNativeAddProjectMenuView: NSView {
 
   @objc private func scrolled() {
     placeElements()
+    syncHighlight()
+  }
+
+  /// After the menu has moved under the pointer: what is lit is what the pointer is over now.
+  /// Not while the keyboard is walking the menu: there the scrolling follows what is lit.
+  private func syncHighlight(pointer: CGPoint? = nil) {
+    guard !walkedByKeyboard, let window else { return }
+    let at = pointer ?? window.mouseLocationOutsideOfEventStream
+    // A pointer that is somewhere else has nothing to say about the menu.
+    guard bounds.contains(convert(at, from: nil)) else { return }
+    highlighted = choice(atWindowPoint: at)
   }
 
   /// Moves the highlight to the next thing that can be chosen, down or up, going round at the ends,
@@ -1361,6 +1384,7 @@ final class RadiusNativeAddProjectMenuView: NSView {
   func move(by step: Int) {
     let choices = items.indices.filter { items[$0].role == .choice }
     guard !choices.isEmpty else { return }
+    walkedByKeyboard = true
     if let highlighted, let at = choices.firstIndex(of: highlighted) {
       self.highlighted = choices[(at + step + choices.count) % choices.count]
     } else {
@@ -1375,6 +1399,7 @@ final class RadiusNativeAddProjectMenuView: NSView {
   }
 
   func highlight(id: String) {
+    walkedByKeyboard = true
     highlighted = items.firstIndex { $0.id == id && $0.role == .choice }
     reveal()
   }
@@ -1401,6 +1426,23 @@ final class RadiusNativeAddProjectMenuView: NSView {
   func debugPressAccessible(_ index: Int) -> Bool { elements[index].accessibilityPerformPress() }
   /// The part of everything in the menu that is in sight.
   var debugVisible: CGRect { scroll.contentView.bounds }
+  /// Scrolls the menu with the pointer held at a place in the window.
+  func debugScroll(to y: CGFloat, pointer: CGPoint) {
+    scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    placeElements()
+    syncHighlight(pointer: pointer)
+  }
+  /// As if the pointer had moved to a place in the window.
+  func debugPoint(at pointer: CGPoint) {
+    walkedByKeyboard = false
+    highlighted = choice(atWindowPoint: pointer)
+  }
+  /// Where a line of the menu is in the window now, at its middle.
+  func debugCentre(of index: Int) -> CGPoint {
+    let frame = frame(of: index)
+    return content.convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
+  }
   func debugFrame(of index: Int) -> CGRect { frame(of: index) }
 }
 

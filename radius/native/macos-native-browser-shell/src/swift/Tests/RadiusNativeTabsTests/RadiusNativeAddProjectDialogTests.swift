@@ -467,6 +467,27 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertTrue(overlay.debugKey(125))
     XCTAssertTrue(menu.debugVisible.contains(menu.debugFrame(of: 1)))
 
+    // The menu moves under a pointer that stays put: what is lit is the choice under the pointer now,
+    // not the one that was there before. While the keyboard walks the menu, what is lit is the keyboard's.
+    menu.debugScroll(to: 0, pointer: CGPoint(x: -50, y: -50))
+    let pointer = menu.debugCentre(of: 3)
+    menu.debugPoint(at: pointer)
+    XCTAssertEqual(menu.highlighted, 3)
+    menu.debugScroll(to: RadiusNativeAddProjectMenuView.rowHeight * 2, pointer: pointer)
+    XCTAssertEqual(menu.highlighted, 5)
+    XCTAssertTrue(overlay.debugKey(125))
+    XCTAssertEqual(menu.highlighted, 6)
+    menu.debugScroll(to: 0, pointer: pointer)
+    XCTAssertEqual(menu.highlighted, 6, "the keyboard's choice is not taken from it by the menu scrolling")
+    // A pointer that is off the menu changes nothing.
+    menu.debugPoint(at: pointer)
+    menu.debugScroll(to: 0, pointer: CGPoint(x: -50, y: -50))
+    XCTAssertEqual(menu.highlighted, 3)
+    XCTAssertTrue(overlay.debugKey(126))
+    XCTAssertTrue(overlay.debugKey(126))
+    XCTAssertTrue(overlay.debugKey(126))
+    XCTAssertEqual(menu.highlighted, last)
+
     // Each choice is there for assistive software by its name, with which one is in force; the words over a group are words.
     XCTAssertEqual(Array(menu.debugAccessibleLines.prefix(3)), ["item:This Mac ✓", "words:Other Macs", "item:mac-0"])
     XCTAssertEqual(menu.debugAccessibleLines.last, "item:Add a Mac…")
