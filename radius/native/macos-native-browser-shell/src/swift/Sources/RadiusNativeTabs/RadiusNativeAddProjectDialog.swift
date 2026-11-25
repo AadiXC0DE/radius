@@ -43,20 +43,62 @@ enum RadiusNativeAddProjectFace: Equatable, Sendable {
 enum RadiusNativeAddProjectComputerKind: String, Decodable, Equatable, Sendable {
   case laptop, mini, studio, imac, pro, desktop
 
-  var symbol: String {
-    switch self {
-    case .laptop: return "laptopcomputer"
-    case .mini: return "macmini"
-    case .studio: return "macstudio"
-    case .pro: return "macpro.gen3"
-    case .imac, .desktop: return "desktopcomputer"
-    }
-  }
+  /// What its picture is called where pictures go by name (the menu's items).
+  var pictureName: String { "computer:\(rawValue)" }
 
-  /// Its picture; one this system has no picture of is drawn as a desktop.
-  var image: NSImage? {
-    NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-      ?? NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
+  /// Its picture. Drawn here, in the line weight of the card's other pictures: the system's own
+  /// pictures of Macs mix outlines with filled shapes and do not read as one set side by side.
+  var image: NSImage {
+    let kind = self
+    let image = NSImage(size: CGSize(width: 18, height: 16), flipped: false) { _ in
+      NSColor.black.setStroke()
+      NSColor.black.setFill()
+      func stroke(_ path: NSBezierPath) {
+        path.lineWidth = 1.2
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.stroke()
+      }
+      func box(_ rect: CGRect, _ radius: CGFloat) { stroke(NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)) }
+      func line(_ from: CGPoint, _ to: CGPoint) {
+        let path = NSBezierPath()
+        path.move(to: from)
+        path.line(to: to)
+        stroke(path)
+      }
+      func dot(_ centre: CGPoint) {
+        NSBezierPath(ovalIn: CGRect(x: centre.x - 0.85, y: centre.y - 0.85, width: 1.7, height: 1.7)).fill()
+      }
+      switch kind {
+      case .laptop:
+        // A screen on a base wider than it.
+        box(CGRect(x: 3.6, y: 5.4, width: 10.8, height: 8), 1.5)
+        line(CGPoint(x: 1.6, y: 3), CGPoint(x: 16.4, y: 3))
+      case .imac, .desktop:
+        // A screen on a stand.
+        box(CGRect(x: 2.1, y: 5.6, width: 13.8, height: 8.8), 1.6)
+        line(CGPoint(x: 9, y: 5.6), CGPoint(x: 9, y: 2.6))
+        line(CGPoint(x: 6.2, y: 2.2), CGPoint(x: 11.8, y: 2.2))
+      case .mini:
+        // A low box with its light.
+        box(CGRect(x: 2.1, y: 5, width: 13.8, height: 6), 1.8)
+        dot(CGPoint(x: 12.8, y: 8))
+      case .studio:
+        // A taller box with a slot and its light.
+        box(CGRect(x: 3.1, y: 3, width: 11.8, height: 10), 2.3)
+        line(CGPoint(x: 6, y: 6.2), CGPoint(x: 8.6, y: 6.2))
+        dot(CGPoint(x: 11.9, y: 6.2))
+      case .pro:
+        // A tower.
+        box(CGRect(x: 5.1, y: 1.6, width: 7.8, height: 12.8), 2)
+        line(CGPoint(x: 7.6, y: 11.4), CGPoint(x: 10.4, y: 11.4))
+        dot(CGPoint(x: 9, y: 5))
+      }
+      return true
+    }
+    // Coloured by whoever shows it, as the system's own are.
+    image.isTemplate = true
+    return image
   }
 }
 
@@ -445,6 +487,16 @@ enum RadiusNativeAddProjectDialogPresentation {
   /// The folder with this name in one.
   static func child(of path: String, named name: String) -> String {
     path.hasSuffix("/") ? path + name : path + "/" + name
+  }
+
+  /// A picture by the name it goes by: one of a kind of Mac, or one of the system's.
+  static func picture(named name: String) -> NSImage? {
+    if name.hasPrefix("computer:"),
+      let kind = RadiusNativeAddProjectComputerKind(rawValue: String(name.dropFirst("computer:".count)))
+    {
+      return kind.image
+    }
+    return NSImage(systemSymbolName: name, accessibilityDescription: nil)
   }
 
   /// Whether the pointer is over a view, as far as that view is on show.
@@ -1115,10 +1167,7 @@ final class RadiusNativeAddProjectMenuView: NSView {
     addSubview(highlight)
     rows = items.map { item in
       let icon = NSImageView(frame: .zero)
-      if let symbol = item.symbol {
-        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-          ?? NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
-      }
+      icon.image = item.symbol.flatMap(RadiusNativeAddProjectDialogPresentation.picture(named:))
       icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
       icon.contentTintColor = Style.detail(dark)
       let label = RadiusNativeTextField(labelWithString: item.title)
@@ -1319,6 +1368,14 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   private var folderSelection: Int?
   /// What went wrong is about what was asked for: typing again clears it here.
   private var problemDismissed = false
+  /// A reading or a check has gone on long enough to be worth showing. One that is over
+  /// sooner changes nothing on the card: no dimming and no "checking" for a blink.
+  private var waitShown = false
+  private var waitTimer: DispatchWorkItem?
+  /// The Macs whose home folder was read ahead while the card has been up: once each.
+  private var readAheadMacs = Set<String>()
+  /// How long a reading or a check goes on before the card shows that it is waiting.
+  static let showsWaitAfter: TimeInterval = 0.3
 
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
@@ -1352,6 +1409,44 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
 
   deinit {
     NotificationCenter.default.removeObserver(self)
+  }
+
+  /// The card is up: what the person is likeliest to ask for next is asked for now.
+  func didAppear() {
+    readAhead()
+  }
+
+  /// Reads the home folder of the Mac that is picked before it is asked for, so its folders are there when it is.
+  private func readAhead() {
+    guard case let .machine(machine) = place, request.chosen == nil, folders == nil,
+      readAheadMacs.insert(machine).inserted
+    else { return }
+    emit(.listFolders(machine: machine, path: ""))
+  }
+
+  /// Something is being read or checked, and the card is waiting on it.
+  private var waiting: Bool {
+    request.busy || (face == .folders && (folders?.loading ?? true))
+  }
+
+  /// Starts and stops the clock on a wait. Only one that outlasts it is shown.
+  private func trackWait() {
+    guard waiting else {
+      waitTimer?.cancel()
+      waitTimer = nil
+      waitShown = false
+      return
+    }
+    guard waitTimer == nil, !waitShown else { return }
+    let timer = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.waitTimer = nil
+      guard self.waiting else { return }
+      self.waitShown = true
+      self.refresh()
+    }
+    waitTimer = timer
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.showsWaitAfter, execute: timer)
   }
 
   /// What is known of the folders on the Mac that is picked.
@@ -1405,6 +1500,9 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     typealias Style = RadiusNativeAddProjectDialogStyle
     typealias Presentation = RadiusNativeAddProjectDialogPresentation
     let dark = request.dark
+    trackWait()
+    // A check that has only just begun is not shown: what it would grey out stays as it is.
+    let checking = request.busy && waitShown
     layer?.backgroundColor = Style.scrim(dark).cgColor
     card.layer?.backgroundColor = Style.background(dark).cgColor
     card.layer?.borderColor = Style.border(dark).cgColor
@@ -1424,7 +1522,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     nameField.dark = dark
     // What the project is called when nothing is typed: the folder's own name.
     nameField.placeholder = chosen.map(\.name) ?? Presentation.namePlaceholder
-    nameField.field.isEnabled = !request.busy
+    nameField.field.isEnabled = !checking
     sourceHeader.stringValue = Presentation.sourceHeader
     sourceHeader.textColor = Style.title(dark)
     chosenPlaceLabel.stringValue = chosen?.machine ?? ""
@@ -1460,14 +1558,14 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     targetField.dark = dark
     targetField.placeholder = Presentation.targetPlaceholder
     targetButton.dark = dark
-    targetButton.isEnabled = !request.busy
+    targetButton.isEnabled = !checking
 
     upButton.dark = dark
     pathField.dark = dark
     cancelButton.dark = dark
     cancelButton.title = face == .project ? Presentation.cancel : Presentation.back
     // Going back in the middle of a check would leave it to finish behind the person's back.
-    cancelButton.isEnabled = face == .project || !request.busy
+    cancelButton.isEnabled = face == .project || !checking
     useButton.dark = dark
 
     refreshFolders()
@@ -1497,11 +1595,13 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
       shownPath = folders.path
       pathField.field.stringValue = folders.path
     }
-    let reading = folders?.loading ?? true
+    // A reading or a check is shown once it has gone on a while; until then the card is as it was.
+    let reading = (folders?.loading ?? true) && waitShown
+    let checking = request.busy && waitShown
     let path = folders?.path ?? ""
-    pathField.field.isEnabled = !request.busy
-    upButton.isEnabled = !request.busy && !reading && Presentation.parent(of: path) != nil
-    useButton.isEnabled = !request.busy && !reading
+    pathField.field.isEnabled = !checking
+    upButton.isEnabled = !checking && Presentation.parent(of: path) != nil
+    useButton.isEnabled = !checking
       && (!path.isEmpty || !pathField.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
     if builtFolders?.path != folders?.path || builtFolders?.names != folders?.names {
@@ -1517,23 +1617,26 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
       folderScroll.contentView.scroll(to: .zero)
     }
     for (index, row) in folderRows.enumerated() { row.selected = index == folderSelection }
-    // While another folder is read, the last one's stay put, dimmed: nothing jumps.
-    folderContent.alphaValue = reading || request.busy ? 0.45 : 1
-    if folderRows.isEmpty {
-      folderNote.stringValue = reading ? Presentation.readingFolders(machine: machine) : Presentation.noFolders
-    } else {
+    // While another folder is read, the last one's stay put: nothing jumps. They dim only if it takes a while.
+    folderContent.alphaValue = reading || checking ? 0.45 : 1
+    if !folderRows.isEmpty {
       folderNote.stringValue = ""
+    } else if folders?.loading ?? true {
+      folderNote.stringValue = reading ? Presentation.readingFolders(machine: machine) : ""
+    } else {
+      folderNote.stringValue = Presentation.noFolders
     }
     folderNote.textColor = Style.faint(dark)
 
     let problem = [folders?.error ?? "", request.folderError].first { !$0.isEmpty } ?? ""
-    if request.busy {
+    if checking {
       noteLabel.stringValue = Presentation.checkingFolder
       noteLabel.textColor = Style.detail(dark)
-    } else {
+    } else if !request.busy {
       noteLabel.stringValue = problemDismissed ? "" : problem
       noteLabel.textColor = Style.problem(dark)
     }
+    // During a check that is not shown yet, what was said before stays said: nothing comes and goes for a blink.
   }
 
   private func rebuildRows() {
@@ -1856,7 +1959,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     typealias Item = RadiusNativeAddProjectMenuView.Item
     var items = [Item(
       id: "this-mac", role: .choice, title: Presentation.thisMacMenu,
-      symbol: request.thisMacKind.symbol, checked: place == .thisMac
+      symbol: request.thisMacKind.pictureName, checked: place == .thisMac
     )]
     let machines = Presentation.addedMachines(request.machines)
     if !machines.isEmpty {
@@ -1866,7 +1969,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
       let kind = request.machines.first { $0.state == .added && $0.machine == machine }?.kind ?? .desktop
       items.append(Item(
         id: "machine:\(machine)", role: .choice, title: machine,
-        symbol: kind.symbol, checked: place == .machine(machine)
+        symbol: kind.pictureName, checked: place == .machine(machine)
       ))
     }
     items.append(Item(id: "add-mac", role: .choice, title: Presentation.addMacMenu, symbol: "plus", checked: false))
@@ -2050,6 +2153,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     face = .project
     refresh()
     if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+    readAhead()
   }
 
   func showAddMac() {
@@ -2066,11 +2170,12 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
     shownPath = nil
     pathField.field.stringValue = ""
     refresh()
+    // Read again, also when it was read ahead: folders change, and what is known is shown meanwhile.
     emit(.listFolders(machine: machine, path: folders?.path ?? ""))
   }
 
   private func open(folder name: String) {
-    guard case let .machine(machine) = place, let folders, !folders.loading, !request.busy else { return }
+    guard case let .machine(machine) = place, let folders, !folders.path.isEmpty, !request.busy else { return }
     emit(.listFolders(
       machine: machine,
       path: RadiusNativeAddProjectDialogPresentation.child(of: folders.path, named: name)
@@ -2120,14 +2225,14 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   }
 
   @objc private func upPressed() {
-    guard case let .machine(machine) = place, let folders, !folders.loading, !request.busy,
+    guard case let .machine(machine) = place, let folders, !request.busy,
       let above = RadiusNativeAddProjectDialogPresentation.parent(of: folders.path)
     else { return }
     emit(.listFolders(machine: machine, path: above))
   }
 
   @objc private func usePressed() {
-    guard face == .folders, useButton.isEnabled, case let .machine(machine) = place else { return }
+    guard face == .folders, useButton.isEnabled, !request.busy, case let .machine(machine) = place else { return }
     // What is in the field is what is meant, read or only typed; the main process checks it either way.
     let typed = pathField.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     emit(.chooseRemoteFolder(machine: machine, folder: typed.isEmpty ? (folders?.path ?? "") : typed))
@@ -2199,6 +2304,16 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   func debugPressClose() { closePressed() }
   func debugPressUp() { upPressed() }
   func debugKey(_ code: UInt16) -> Bool { handleKey(code) }
+  /// As if a reading or a check had gone on long enough to be shown.
+  func debugLetWaitShow() {
+    guard waiting else { return }
+    waitTimer?.cancel()
+    waitTimer = nil
+    waitShown = true
+    refresh()
+  }
+  var debugWaitShown: Bool { waitShown }
+  var debugFoldersDimmed: Bool { folderContent.alphaValue < 1 }
   func debugOpenFolder(_ index: Int) { _ = folderRows[index].accessibilityPerformPress() }
   func debugTypePath(_ text: String, go: Bool = false) {
     pathField.field.stringValue = text
@@ -2256,6 +2371,7 @@ final class RadiusNativeAddProjectDialogSession {
     rootView.window?.makeFirstResponder(overlay)
     NSAccessibility.post(element: overlay, notification: .created)
     RadiusNativeAddProjectPickerWarmup.begin()
+    overlay.didAppear()
     return true
   }
 

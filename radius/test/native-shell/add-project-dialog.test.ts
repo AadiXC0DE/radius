@@ -249,6 +249,43 @@ test('the folders on another Mac are read for the card, and only the last one as
   assert.deepEqual(unreachable.requests.at(-1)?.folders, { machine: 'mini', path: '', names: [], loading: false, error: 'Could not reach mini: Operation timed out' })
 })
 
+test('a folder that was read before is shown at once, and read again behind what is shown', async () => {
+  const answers: Array<{ path: string; answer: (names: string[]) => void }> = []
+  const { requests, send, settle } = harness({
+    listFolders: (_machine, path) => new Promise((resolve) => {
+      answers.push({ path, answer: (names) => resolve({ ok: true, path: path || '/Users/devrunner', names }) })
+    }),
+  })
+  send({ action: 'list-folders', machine: 'mini', path: '' })
+  answers[0].answer(['code', 'Desktop'])
+  await settle()
+  send({ action: 'list-folders', machine: 'mini', path: '/Users/devrunner/code' })
+  answers[1].answer(['app'])
+  await settle()
+
+  // Back up: nothing to wait for. Known by the path it was asked for and by the path it was answered as.
+  send({ action: 'list-folders', machine: 'mini', path: '/Users/devrunner' })
+  assert.deepEqual(requests.at(-1)?.folders, { machine: 'mini', path: '/Users/devrunner', names: ['code', 'Desktop'], loading: false, error: '' })
+  // It is read again all the same. Found as it was, nothing is drawn again.
+  assert.equal(answers.length, 3)
+  const drawn = requests.length
+  answers[2].answer(['code', 'Desktop'])
+  await settle()
+  assert.equal(requests.length, drawn)
+
+  // Found changed, it is drawn as it is now, and that is what is known from then on.
+  send({ action: 'list-folders', machine: 'mini', path: '' })
+  assert.equal(requests.at(-1)?.folders?.loading, false)
+  answers[3].answer(['code', 'Desktop', 'new'])
+  await settle()
+  assert.deepEqual(requests.at(-1)?.folders?.names, ['code', 'Desktop', 'new'])
+  send({ action: 'list-folders', machine: 'mini', path: '/Users/devrunner' })
+  assert.deepEqual(requests.at(-1)?.folders?.names, ['code', 'Desktop', 'new'])
+  // Another Mac's folders are another Mac's: nothing of mini's is shown for it.
+  send({ action: 'list-folders', machine: 'studio', path: '/Users/devrunner' })
+  assert.deepEqual(requests.at(-1)?.folders, { machine: 'studio', path: '', names: [], loading: true, error: '' })
+})
+
 test('cancelling, a window that went away, and a card that cannot be shown', async () => {
   const cancelled = harness()
   cancelled.send({ action: 'cancel' })

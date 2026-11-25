@@ -10,8 +10,9 @@ import { getNativeBrowserShellBridge } from '@main/features/native-shell/native-
 import { profileSpaceHost } from '@main/features/profiles/window-manager/profile-space-presentation'
 import { createFolderForNewProject } from '@main/lib/chat/chat-folder-name.ts'
 import { readComputerKind } from '@main/lib/remote-macs/computer-kind.ts'
-import { listFoldersOnHost, resolveProjectFolderOnHost } from '@main/lib/remote-macs/destination.ts'
-import { findRemoteHost, homeFolderOn, shellQuote } from '@main/lib/remote-macs/host.ts'
+import { listFoldersOnHost } from '@main/lib/remote-macs/destination.ts'
+import { FolderBrowser } from '@main/lib/remote-macs/folder-browser.ts'
+import { findRemoteHost, shellQuote } from '@main/lib/remote-macs/host.ts'
 import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectPath } from '@main/lib/remote-macs/remote-project.ts'
 import type { BrowserShellPickProjectDirectoryResponse } from '@shared/chat/contracts'
 import { ADD_PROJECT_CHOOSE_CHANNEL, parseAddProjectDialogEvent, type AddProjectDialogComputerKind, type BrowserShellChooseProjectResponse } from '@shared/workspaces/add-project'
@@ -68,39 +69,62 @@ function learnComputerKinds(machines: RemoteMachine[], onLearned: () => void): v
   }
 }
 
-function addProjectDialogDependencies(sender: WebContents): AddProjectDialogDependencies {
-  return {
+/**
+ * What one showing of the card needs. `close` ends the connections it kept
+ * open to the person's other Macs.
+ */
+function addProjectDialogDependencies(sender: WebContents): { dependencies: AddProjectDialogDependencies; close: () => void } {
+  // One connection to each Mac whose folders are looked at, kept while the card is up:
+  // walking folders is then a few milliseconds a step, where a new ssh connection each time is a wait each time.
+  const browsers = new Map<string, FolderBrowser>()
+  const foldersOn = async (machine: string, path: string): ReturnType<AddProjectDialogDependencies['listFolders']> => {
+    const host = findRemoteHost(machine)
+    if (!host) return { ok: false, message: `"${machine}" is no longer one of this Mac's other Macs.` }
+    // Keyed by the Mac that was added, so a name that comes to mean another Mac gets a connection of its own.
+    const key = `${host.name}\0${host.target}\0${host.machineId ?? ''}`
+    let browser = browsers.get(key)
+    if (!browser) {
+      browser = new FolderBrowser(host)
+      browsers.set(key, browser)
+    }
+    const kept = browser
+    return listFoldersOnHost(host, path, { foldersIn: (_place, folder) => kept.list(folder) })
+  }
+  const dependencies: AddProjectDialogDependencies = {
     thisMacKind: () => computerKinds.get('') ?? null,
     machineKind: (machine) => computerKinds.get(machine.machineId) ?? null,
     learnComputerKinds,
     // A sheet on the window the card is in: the card stays behind it.
     pickLocalFolder: async () => (sender.isDestroyed() ? null : (await pickProjectDirectory(sender)).path),
-    listFolders: async (machine, path) => {
-      const host = findRemoteHost(machine)
-      if (!host) return { ok: false, message: `"${machine}" is no longer one of this Mac's other Macs.` }
-      return listFoldersOnHost(host, path)
-    },
+    listFolders: foldersOn,
     listMachines: listRemoteMachines,
     listSshHosts,
     addMachine: addRemoteMachine,
     savedTargetFor,
+    // A folder that can be read can be used. It is answered as it is really named there, so a path
+    // through a link or with ".." in it is filed under the folder it leads to.
     resolveFolder: async (machine, folder) => {
-      const host = findRemoteHost(machine)
-      if (!host) return { ok: false, message: `"${machine}" is no longer one of this Mac's other Macs.` }
-      const resolved = await resolveProjectFolderOnHost(host, { host: machine, cwd: folder || null }, await homeFolderOn(host))
-      if (!resolved.ok) return resolved
+      const listed = await foldersOn(machine, folder)
+      if (!listed.ok) return listed
       try {
         // Whatever keeps the project from being filed here is said on the card, while it can still be put right.
-        remoteProjectPath({ host: machine, cwd: resolved.cwd })
+        remoteProjectPath({ host: machine, cwd: listed.path })
       } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : String(error) }
       }
-      return resolved
+      return { ok: true, cwd: listed.path }
     },
     radiusCommand: radiusCommandForTerminal,
     dark: () => nativeTheme.shouldUseDarkColors,
     // For driving the app in tests: the card's own menu cannot be opened in a window that is not on screen.
     initialSource: () => (process.env.RADIUS_ADD_PROJECT_SOURCE === 'other-mac' ? 'other-mac' : 'this-mac'),
+  }
+  return {
+    dependencies,
+    close: () => {
+      for (const browser of browsers.values()) browser.close()
+      browsers.clear()
+    },
   }
 }
 
@@ -113,13 +137,15 @@ async function chooseProjectPlace(sender: WebContents): Promise<AddProjectChoice
   const gone = new AbortController()
   const onGone = (): void => gone.abort()
   sender.once('destroyed', onGone)
+  const card = addProjectDialogDependencies(sender)
   try {
     return await runAddProjectDialog({
       show: (request, onEvent) => bridge.showAddProjectDialog(shellId, promptId, request, (json) => onEvent(parseAddProjectDialogEvent(json))),
       update: (request) => bridge.updateAddProjectDialog(shellId, promptId, request),
       hide: () => { bridge.hideAddProjectDialog(shellId, promptId) },
-    }, addProjectDialogDependencies(sender), gone.signal)
+    }, card.dependencies, gone.signal)
   } finally {
+    card.close()
     if (!sender.isDestroyed()) sender.removeListener('destroyed', onGone)
   }
 }

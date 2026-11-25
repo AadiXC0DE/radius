@@ -157,6 +157,8 @@ export function runAddProjectDialog(
   let folders: AddProjectDialogFolders | null = null
   /** Counts the folder readings asked for: only the last one's answer is shown. */
   let listing = 0
+  /** What has been read of each folder while the card is up, by Mac and by every path it was asked for or answered as. */
+  const read = new Map<string, { path: string; names: string[] }>()
   /** The folder picker for this Mac is open. */
   let picking = false
   /** The folder that has been chosen for the project. */
@@ -343,7 +345,11 @@ export function runAddProjectDialog(
     const listFolders = async (machine: string, path: string): Promise<void> => {
       const turn = ++listing
       const shown = folders?.machine === machine ? folders : null
-      folders = { machine, path: shown?.path ?? '', names: shown?.names ?? [], loading: true, error: '' }
+      // A folder that was read before is shown at once, and read again behind it: going back up is not a wait.
+      const known = read.get(`${machine}\0${path}`)
+      folders = known
+        ? { machine, path: known.path, names: known.names, loading: false, error: '' }
+        : { machine, path: shown?.path ?? '', names: shown?.names ?? [], loading: true, error: '' }
       folderError = ''
       refresh()
       let listed: Awaited<ReturnType<AddProjectDialogDependencies['listFolders']>>
@@ -352,12 +358,24 @@ export function runAddProjectDialog(
       } catch (error) {
         listed = { ok: false, message: error instanceof Error ? error.message : String(error) }
       }
+      if (finished) return
+      if (listed.ok) {
+        const answer = { path: listed.path, names: listed.names }
+        read.set(`${machine}\0${path}`, answer)
+        read.set(`${machine}\0${listed.path}`, answer)
+      } else {
+        read.delete(`${machine}\0${path}`)
+      }
       // A slower answer to an earlier question is not shown over a later one.
-      if (finished || turn !== listing) return
+      if (turn !== listing) return
+      const same = known && listed.ok && known.path === listed.path
+        && known.names.length === listed.names.length && known.names.every((name, index) => name === listed.names[index])
+      // Read again and found as it was: nothing to draw again.
+      if (same) return
       folders = listed.ok
         ? { machine, path: listed.path, names: listed.names, loading: false, error: '' }
         // What was shown stays, with why the folder asked for is not.
-        : { machine, path: shown?.path ?? '', names: shown?.names ?? [], loading: false, error: listed.message }
+        : { machine, path: (known ? shown?.path : folders?.path) ?? '', names: (known ? shown?.names : folders?.names) ?? [], loading: false, error: listed.message }
       refresh()
     }
 
