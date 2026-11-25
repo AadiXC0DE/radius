@@ -1,0 +1,86 @@
+import AppKit
+import XCTest
+@testable import RadiusNativeTabs
+
+/// Composited color checks, not a replacement for live material/video review.
+final class RadiusNativeGroupContrastTests: XCTestCase {
+  private func over(_ foreground: RadiusNativeRGBA, _ background: RadiusNativeRGBA) -> RadiusNativeRGBA {
+    let a = foreground.alpha
+    return .init(red: foreground.red*a + background.red*(1-a),
+      green: foreground.green*a + background.green*(1-a),
+      blue: foreground.blue*a + background.blue*(1-a))
+  }
+
+  private func luminance(_ color: RadiusNativeRGBA) -> Double {
+    func linear(_ c: Double) -> Double { c <= 0.04045 ? c/12.92 : pow((c+0.055)/1.055, 2.4) }
+    return 0.2126*linear(color.red) + 0.7152*linear(color.green) + 0.0722*linear(color.blue)
+  }
+
+  private func contrast(_ a: RadiusNativeRGBA, _ b: RadiusNativeRGBA) -> Double {
+    let first = luminance(a), second = luminance(b)
+    return (max(first, second)+0.05)/(min(first, second)+0.05)
+  }
+
+  func testGroupShadingRecedesWithoutReplacingProfileHue() {
+    let samples: [(Bool, [RadiusNativeRGBA])] = [
+      (false, [.rgb255(236,236,240), .rgb255(233,224,249), .rgb255(220,240,235), .rgb255(248,231,218)]),
+      (true, [.rgb255(42,42,46), .rgb255(48,42,60), .rgb255(35,53,49), .rgb255(57,43,36)]),
+    ]
+    for (dark, backgrounds) in samples {
+      let fill = RadiusNativeGroupHeaderPalette.container(dark: dark)
+      for background in backgrounds {
+        let group = over(fill, background)
+        XCTAssertLessThan(luminance(group), luminance(background))
+        // Equal attenuation preserves the underlying RGB proportions instead
+        // of washing out or replacing a profile's accent with a fixed tint.
+        XCTAssertEqual(group.red/background.red, 1-fill.alpha, accuracy: 1e-12)
+        XCTAssertEqual(group.green/background.green, 1-fill.alpha, accuracy: 1e-12)
+        XCTAssertEqual(group.blue/background.blue, 1-fill.alpha, accuracy: 1e-12)
+        XCTAssertGreaterThan(contrast(group, background), dark ? 1.08 : 1.15)
+        let foreground = RadiusNativeGroupHeaderPalette.foreground(dark: dark)
+        XCTAssertGreaterThan(contrast(foreground, group), 4.5)
+        let tab = RadiusNativeTabAppearance.radiusDefaults.inactiveText(dark: dark)
+        XCTAssertGreaterThan(contrast(over(tab, group), group), 4.5)
+      }
+    }
+  }
+
+  func testOpaqueAccessibilityGroundRemainsRecessedAndReadable() {
+    for dark in [false, true] {
+      let group = RadiusNativeGroupHeaderPalette.container(dark: dark, opaque: true)
+      XCTAssertEqual(group.alpha, 1)
+      let sidebar = dark ? RadiusNativeRGBA.rgb255(30,30,32) : .rgb255(246,246,248)
+      XCTAssertLessThan(luminance(group), luminance(sidebar))
+      XCTAssertGreaterThan(contrast(RadiusNativeGroupHeaderPalette.foreground(dark: dark), group), 4.5)
+      XCTAssertNotEqual(group, RadiusNativeTabAppearance.radiusDefaults.activeSurface(dark: dark))
+      XCTAssertGreaterThan(contrast(RadiusNativeTabAppearance.radiusDefaults.activeSurface(dark: dark), group), 1.3)
+    }
+  }
+
+  func testSelectedTabRetainsIndependentRaisedSurface() {
+    for dark in [false, true] {
+      let selected = RadiusNativeTabVisualResolver.resolve(active: true, hovered: false,
+        focused: false, dark: dark, supportsClose: true, loading: false)
+      XCTAssertEqual(selected.backgroundColor, RadiusNativeTabAppearance.radiusDefaults.activeSurface(dark: dark))
+      XCTAssertNotEqual(selected.backgroundColor, RadiusNativeGroupHeaderPalette.container(dark: dark))
+    }
+  }
+
+  func testLiveLayerUsesOpaqueFallbackAndReturnsToProfileShading() async {
+    await MainActor.run {
+      let view = RadiusNativeGroupSurfaceView(frame: .init(x: 0, y: 0, width: 240, height: 140))
+      for dark in [false, true] {
+        view.configure(dark: dark, appearance: .radiusDefaults, cornerRadius: 16)
+        for (reduceTransparency, increaseContrast) in [(false,false), (true,false), (false,true), (true,true), (false,false)] {
+          view.applyEnvironment(reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
+          XCTAssertEqual(view.layer?.backgroundColor, RadiusNativeGroupHeaderPalette.container(
+            dark: dark, opaque: reduceTransparency || increaseContrast).chromeCGColor)
+          XCTAssertEqual(view.layer?.borderWidth, increaseContrast ? 1 : 0.5)
+          XCTAssertEqual(view.layer?.cornerRadius, 16)
+          XCTAssertEqual(view.layer?.shadowOpacity, 0)
+        }
+      }
+      XCTAssertNil(view.window, "Layer checks must not open a window or affect user focus")
+    }
+  }
+}

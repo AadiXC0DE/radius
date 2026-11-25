@@ -285,8 +285,8 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
   }
 
   func testGroupContainerColorsRetainNativeDragVisibilityOwnership() {
-    XCTAssertEqual(RadiusNativeGroupHeaderPalette.container(dark: false, appearance: .radiusDefaults), .white.withAlpha(0.20))
-    XCTAssertEqual(RadiusNativeGroupHeaderPalette.container(dark: true, appearance: .radiusDefaults).alpha, 0.042, accuracy: 1e-12)
+    XCTAssertEqual(RadiusNativeGroupHeaderPalette.container(dark: false), .black.withAlpha(0.08))
+    XCTAssertEqual(RadiusNativeGroupHeaderPalette.container(dark: true), .black.withAlpha(0.22))
     XCTAssertEqual(RadiusNativeGroupHeaderPalette.border(dark: false), .white.withAlpha(0.28))
     XCTAssertEqual(RadiusNativeGroupHeaderPalette.border(dark: true), .white.withAlpha(0.10))
   }

@@ -129,9 +129,12 @@ enum RadiusNativeGroupHeaderPalette {
   static func foreground(dark: Bool) -> RadiusNativeRGBA { .rgb255(dark ? 212 : 64, dark ? 212 : 64, dark ? 212 : 64) }
   static func muted(dark: Bool) -> RadiusNativeRGBA { .rgb255(dark ? 163 : 115, dark ? 163 : 115, dark ? 163 : 115) }
   static func primary(dark: Bool) -> RadiusNativeRGBA { .rgb255(dark ? 245 : 23, dark ? 245 : 23, dark ? 245 : 23) }
-  static func container(dark: Bool, appearance: RadiusNativeTabAppearance) -> RadiusNativeRGBA {
-    let hover = appearance.hoverSurface(dark: dark)
-    return hover.withAlpha(hover.alpha * 0.4)
+  static func container(dark: Bool, opaque: Bool = false) -> RadiusNativeRGBA {
+    // Groups are recessed, not another white hover/selection surface. A neutral
+    // shade retains the live sidebar's profile hue in both appearances.
+    // Accessibility's opaque ground must stay distinct from selected tabs too.
+    if opaque { return dark ? .rgb255(24, 24, 26) : .rgb255(224, 224, 226) }
+    return .black.withAlpha(dark ? 0.22 : 0.08)
   }
   static func border(dark: Bool) -> RadiusNativeRGBA { .white.withAlpha(dark ? 0.10 : 0.28) }
 }
@@ -142,7 +145,6 @@ enum RadiusNativeGroupHeaderPalette {
 @MainActor
 final class RadiusNativeGroupSurfaceView: NSView {
   private var dark = false
-  private var appearanceTokens = RadiusNativeTabAppearance.radiusDefaults
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -157,9 +159,8 @@ final class RadiusNativeGroupSurfaceView: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  func configure(dark: Bool, appearance: RadiusNativeTabAppearance, cornerRadius: CGFloat) {
+  func configure(dark: Bool, appearance _: RadiusNativeTabAppearance, cornerRadius: CGFloat) {
     self.dark = dark
-    appearanceTokens = appearance
     layer?.cornerRadius = cornerRadius
     refreshEnvironment()
   }
@@ -172,8 +173,7 @@ final class RadiusNativeGroupSurfaceView: NSView {
   func applyEnvironment(reduceTransparency: Bool, increaseContrast: Bool) {
     let opaque = reduceTransparency || increaseContrast
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    layer?.backgroundColor = (opaque ? appearanceTokens.activeSurface(dark: dark).withAlpha(1)
-      : RadiusNativeGroupHeaderPalette.container(dark: dark, appearance: appearanceTokens)).chromeCGColor
+    layer?.backgroundColor = RadiusNativeGroupHeaderPalette.container(dark: dark, opaque: opaque).chromeCGColor
     layer?.borderColor = (increaseContrast
       ? RadiusNativeGroupHeaderPalette.primary(dark: dark).withAlpha(0.45)
       : RadiusNativeGroupHeaderPalette.border(dark: dark)).chromeCGColor
