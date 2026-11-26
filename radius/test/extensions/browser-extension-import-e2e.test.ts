@@ -169,8 +169,10 @@ app.whenReady().then(async () => {
           }
         }
       }
-      rmSync(appDir, { recursive: true, force: true })
-      rmSync(userDataDir, { recursive: true, force: true })
+      // The processes that were just killed can still be writing here for a moment: a folder that
+      // is not empty yet is tried again, not failed on.
+      rmSync(appDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
     }
 
     function finish(error: Error | null, result?: ElectronLoadResult): void {
