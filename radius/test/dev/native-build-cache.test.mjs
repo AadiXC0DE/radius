@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -132,6 +132,35 @@ test('native warm builds ignore Swift test/build artifacts and retain incrementa
   assert.match(await succeeds(f), /Swift library missing/)
   const stamp = JSON.parse(readFileSync(path.join(f.root, f.addon, 'build/.radius-stamp.json')))
   assert.ok(Object.keys(stamp.inputs).every(file => !file.includes('/.build/') && !file.includes('/Tests/')))
+})
+
+test('a fresh checkout or restored cache with the same sources keeps the build', macOnly, async t => {
+  const f = fixture(t)
+  await succeeds(f)
+  const built = f.calls().length
+  // A new checkout gives every source a new mtime but the same content.
+  const later = new Date(Date.now() + 60_000)
+  const touch = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.name === 'build') continue
+      if (entry.isDirectory()) touch(full)
+      else utimesSync(full, later, later)
+    }
+  }
+  touch(path.join(f.root, 'native'))
+  assert.match(await succeeds(f), /up-to-date/)
+  assert.equal(f.calls().length, built, 'same content under new mtimes must not run node-gyp')
+  const stamp = JSON.parse(readFileSync(path.join(f.root, f.addon, 'build/.radius-stamp.json')))
+  assert.equal(stamp.inputs['src/swift/Sources/App.swift'], later.getTime(), 'the stamp records the new mtimes')
+
+  f.write(`${f.addon}/src/swift/Sources/App.swift`, '// different content')
+  assert.match(await succeeds(f), /inputs changed/)
+  assert.equal(f.calls().at(-1)[0], 'configure')
+
+  rmSync(path.join(f.root, f.addon, 'build/Release/fixture.node'))
+  touch(path.join(f.root, 'native'))
+  assert.match(await succeeds(f), /native binary missing/)
 })
 
 test('native configuration changes clean the build and failed builds cannot leave a valid stamp', macOnly, async t => {
