@@ -18,6 +18,7 @@ import {
 } from './cdp-utils.ts'
 import { HelperWorld, type EvaluatePageFunctionOptions } from './helper-world.ts'
 import { announceSyntheticKeyInput } from './synthetic-input-announcer.ts'
+import { recordSyntheticKey } from './synthetic-key-log.ts'
 import { BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS } from '@shared/browser-harness/synthetic-input-contracts'
 import {
   dispatchDoubleClick,
@@ -834,6 +835,12 @@ export class BrowserPageSession {
     // key, so a slow renderer cannot outlive a fixed window — and settled at
     // the cap regardless, so a dispatch that never acknowledges cannot leave
     // the tab's in-flight count raised.
+    recordSyntheticKey({
+      at: Date.now(),
+      webContentsId: this.wc.id,
+      key: input.key,
+      modifiers: [...(input.modifiers ?? [])],
+    })
     announceSyntheticKeyInput(this.wc)
     let settled = false
     const settle = () => {

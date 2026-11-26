@@ -1,4 +1,4 @@
-import { Menu, app } from 'electron'
+import { Menu, app, webContents } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 
 import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
@@ -9,6 +9,7 @@ import {
   type BrowserShortcutMenuId,
 } from '@shared/shortcuts/contracts'
 import { runBrowserShortcut } from '@main/lib/browser-shortcuts'
+import { recentSyntheticKeys } from '@main/features/browser-harness/page-session/synthetic-key-log'
 import { getEffectiveShortcutEntries } from '@main/lib/keybindings/keybindings-store'
 import { buildReplayMenuItems } from '@main/lib/replay/replay-menu'
 import { groupChatHistoryEntriesByCreatedDate } from '@main/lib/chat/chat-history-menu-groups'
@@ -260,7 +261,20 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
     template.push({
       label: app.getName() || app.name,
       submenu: [
-        { role: 'about' },
+        {
+          // Not `role: 'about'`: a plain item lets us log what opened the
+          // panel. Agent key presses on background tabs used to open it (see
+          // synthetic-key-log.ts); the log names the keys sent just before.
+          label: `About ${app.getName() || app.name}`,
+          click: (_item, _window, event) => {
+            console.info('[about-panel] opened', JSON.stringify({
+              triggeredByAccelerator: event.triggeredByAccelerator ?? false,
+              focusedWebContentsId: webContents.getFocusedWebContents()?.id ?? null,
+              recentAgentKeys: recentSyntheticKeys(2_000),
+            }))
+            app.showAboutPanel()
+          },
+        },
         updateMenuItem,
         { type: 'separator' },
         // `app.open-settings` is in the registry (`menuId: 'app'`), which

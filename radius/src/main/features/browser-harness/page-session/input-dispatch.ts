@@ -283,7 +283,43 @@ const EDITING_COMMANDS: Record<string, string[]> = {
   'shift+z': ['redo'],
 }
 
+// macOS text navigation is AppKit key bindings (StandardKeyBinding.dict), not
+// page behavior, so a CDP Cmd+ArrowLeft reaches the page but never moves the
+// caret unless the event names the command. Keyed by modifiers + DOM key.
+const MAC_NAVIGATION_COMMANDS: Record<string, string[]> = {
+  'meta+ArrowLeft': ['moveToBeginningOfLine'],
+  'meta+ArrowRight': ['moveToEndOfLine'],
+  'meta+ArrowUp': ['moveToBeginningOfDocument'],
+  'meta+ArrowDown': ['moveToEndOfDocument'],
+  'meta+shift+ArrowLeft': ['moveToBeginningOfLineAndModifySelection'],
+  'meta+shift+ArrowRight': ['moveToEndOfLineAndModifySelection'],
+  'meta+shift+ArrowUp': ['moveToBeginningOfDocumentAndModifySelection'],
+  'meta+shift+ArrowDown': ['moveToEndOfDocumentAndModifySelection'],
+  'alt+ArrowLeft': ['moveWordLeft'],
+  'alt+ArrowRight': ['moveWordRight'],
+  'alt+ArrowUp': ['moveToBeginningOfParagraph'],
+  'alt+ArrowDown': ['moveToEndOfParagraph'],
+  'alt+shift+ArrowLeft': ['moveWordLeftAndModifySelection'],
+  'alt+shift+ArrowRight': ['moveWordRightAndModifySelection'],
+  'meta+Backspace': ['deleteToBeginningOfLine'],
+  'alt+Backspace': ['deleteWordBackward'],
+  'alt+Delete': ['deleteWordForward'],
+}
+
+function modifierPrefix(modifiers: number): string {
+  return [
+    (modifiers & 2) !== 0 ? 'ctrl+' : '',
+    (modifiers & 1) !== 0 ? 'alt+' : '',
+    (modifiers & 4) !== 0 ? 'meta+' : '',
+    (modifiers & 8) !== 0 ? 'shift+' : '',
+  ].join('')
+}
+
 export function editingCommandsFor(key: string, modifiers: number, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === 'darwin') {
+    const navigation = MAC_NAVIGATION_COMMANDS[`${modifierPrefix(modifiers)}${key}`]
+    if (navigation) return navigation
+  }
   const primary = platform === 'darwin' ? (modifiers & 4) !== 0 : (modifiers & 2) !== 0
   if (!primary || (modifiers & 1) !== 0) return []
   const lower = key.toLowerCase()
@@ -291,6 +327,14 @@ export function editingCommandsFor(key: string, modifiers: number, platform: Nod
   return EDITING_COMMANDS[lower] ?? []
 }
 
+// No `nativeVirtualKeyCode`: when CDP gets one it builds an NSEvent and hands
+// a key the page leaves unhandled to the browser, where Electron runs it
+// through the main menu. A Cmd+<key> without `text` has empty characters and
+// matches the first item with no key equivalent, About, so agent shortcuts
+// such as Cmd+Enter or Cmd+K on a background tab opened the About panel while
+// Radius was frontmost (even when the page acted on the key). Without it CDP
+// marks the event skip_if_unhandled and it stays in the page; editing
+// shortcuts still work through `commands`.
 export async function dispatchKeypress(sendJson: SendJson, input: BrowserPageKeypressInput): Promise<void> {
   const modifiers = modifierMask(input.modifiers)
   const definition = keyDefinition(input.key)
@@ -304,7 +348,6 @@ export async function dispatchKeypress(sendJson: SendJson, input: BrowserPageKey
     key: definition.key,
     code: definition.code,
     windowsVirtualKeyCode: definition.keyCode,
-    nativeVirtualKeyCode: definition.keyCode,
     modifiers,
     ...(text ? { text, unmodifiedText: text } : {}),
     ...(commands.length > 0 ? { commands } : {}),
@@ -314,7 +357,6 @@ export async function dispatchKeypress(sendJson: SendJson, input: BrowserPageKey
     key: definition.key,
     code: definition.code,
     windowsVirtualKeyCode: definition.keyCode,
-    nativeVirtualKeyCode: definition.keyCode,
     modifiers,
   })
 }
