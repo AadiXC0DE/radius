@@ -4,6 +4,7 @@ import type {
   NativeBrowserShellState,
 } from '@shared/native-shell/contracts'
 import type { NativeBrowserShellIntentDispatchOutcome } from './native-browser-shell-intents'
+import { nativeCommandFailureEvent, type NativeCommandFailureEvent } from './native-command-failure'
 import {
   closeDiagnosticError,
   readNativeCloseDiagnostics,
@@ -49,6 +50,7 @@ export interface NativeBrowserShellTransport {
   show: (state: NativeBrowserShellState) => Promise<boolean>
   update: (state: NativeBrowserShellState) => Promise<boolean>
   reportCloseFailure?: (failure: NativeTabCloseFailure) => void
+  reportCommandFailure?: (event: NativeCommandFailureEvent) => void
 }
 
 export interface NativeBrowserShellSessionOptions {
@@ -242,9 +244,13 @@ export class NativeBrowserShellSession {
       }
     }
     void this.transport.acknowledgeCommand(result).then((acknowledged) => {
-      // AppKit returns false for an obsolete shell or unknown command; those
-      // acknowledgements do not display this popup and must not create events.
-      if (acknowledged && failure) this.transport.reportCloseFailure?.(failure)
+      // Unknown/obsolete acknowledgements must not create incidents. Preserve
+      // the richer existing close report without sending a duplicate event.
+      if (!acknowledged) return
+      if (failure) this.transport.reportCloseFailure?.(failure)
+      else if (status !== 'accepted') {
+        this.transport.reportCommandFailure?.(nativeCommandFailureEvent(intent, result))
+      }
     }).catch((error: unknown) => {
       console.warn('[native-shell] command acknowledgement/reporting failed', error)
     })
@@ -252,6 +258,14 @@ export class NativeBrowserShellSession {
 
   private handleIntent(intent: NativeBrowserShellIntent): void {
     if (!this.active || intent.shellId !== this.options.shellId) return
+    if (this.handledIntentIds.seen.has(intent.commandId)) return
+    this.handledIntentIds.seen.add(intent.commandId)
+    this.handledIntentIds.ordered.push(intent.commandId)
+    if (this.handledIntentIds.ordered.length > MAX_REMEMBERED_COMMAND_IDS) {
+      for (const commandId of this.handledIntentIds.ordered.splice(0, COMMAND_ID_TRIM_COUNT)) {
+        this.handledIntentIds.seen.delete(commandId)
+      }
+    }
     const latestState = this.currentState()
     const command: NativeTabCloseCommandTrace = {
       ...summarizeNativeCommand(intent), receivedAt: Date.now(), status: 'pending',
@@ -281,17 +295,9 @@ export class NativeBrowserShellSession {
       return
     }
 
-    if (this.handledIntentIds.seen.has(intent.commandId)) return
     if (intent.action !== 'hover-tab' && intent.action !== 'leave-tab') {
       this.recentCommands.push(command)
       if (this.recentCommands.length > 30) this.recentCommands.shift()
-    }
-    this.handledIntentIds.seen.add(intent.commandId)
-    this.handledIntentIds.ordered.push(intent.commandId)
-    if (this.handledIntentIds.ordered.length > MAX_REMEMBERED_COMMAND_IDS) {
-      for (const commandId of this.handledIntentIds.ordered.splice(0, COMMAND_ID_TRIM_COUNT)) {
-        this.handledIntentIds.seen.delete(commandId)
-      }
     }
 
     // Keep dispatch synchronous, while routing synchronous throws through the
@@ -308,6 +314,9 @@ export class NativeBrowserShellSession {
         publishNativeCommandResultForTests({
           action: intent.action,
           commandId: intent.commandId,
+          sourceRevision: intent.sourceRevision,
+          sourceNativeRevision: intent.sourceNativeRevision,
+          sourceNativeLayoutRevision: intent.sourceNativeLayoutRevision,
           ...outcome,
         })
         this.acknowledge(
@@ -404,6 +413,13 @@ export function getWindowNativeBrowserShellSessionController(): NativeBrowserShe
 
 export function createWindowNativeBrowserShellTransport(): NativeBrowserShellTransport {
   return {
+    reportCommandFailure: (event) => {
+      void import('@renderer/lib/observability/native-command-failure')
+        .then(({ reportNativeCommandFailure }) => reportNativeCommandFailure(event))
+        .catch((error: unknown) => {
+          console.warn('[native-shell] could not report command failure', error)
+        })
+    },
     reportCloseFailure: (failure) => {
       // Read native authority only after AppKit has acknowledged the failure.
       // It is deliberately separate from the possibly stale renderer snapshot.

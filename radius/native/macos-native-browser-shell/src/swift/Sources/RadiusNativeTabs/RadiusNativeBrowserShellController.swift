@@ -129,43 +129,6 @@ private class RadiusNativeDecorativeView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-private final class RadiusNativeCommandStatusView: RadiusNativeDecorativeView {
-  private let label = RadiusNativeTextField(labelWithString: "")
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    wantsLayer = true
-    layer?.cornerRadius = 7
-    layer?.masksToBounds = true
-    label.alignment = .center
-    label.font = .systemFont(ofSize: 11, weight: .medium)
-    label.lineBreakMode = .byTruncatingTail
-    addSubview(label)
-    setAccessibilityElement(true)
-    setAccessibilityRole(.staticText)
-    isHidden = true
-  }
-
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  override var isFlipped: Bool { true }
-
-  override func layout() {
-    super.layout()
-    label.frame = bounds.insetBy(dx: 8, dy: 2)
-  }
-
-  func showFailure(_ message: String, dark: Bool) {
-    label.stringValue = message
-    label.textColor = .white
-    layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(dark ? 0.82 : 0.88).cgColor
-    setAccessibilityLabel(message)
-    isHidden = false
-  }
-}
-
 private final class RadiusNativeGroupDragOverlayView: RadiusNativeDecorativeView {
   override var isFlipped: Bool { true }
 }
@@ -2191,7 +2154,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       overlayVisible: collapsedSidebarOverlayVisible)
   }
   private(set) var spaceLayoutReuseCount = 0
-  private let style = RadiusNativeTabStyle.sidebarBrowser
+  private var style: RadiusNativeTabStyle { .sidebarBrowser }
   private var creationHeaderTranslation: CGFloat = 0
   private let sidebarSearchView = RadiusNativeOmniboxActivationView(frame: .zero)
   private let sidebarCopyButton = RadiusNativeCopyLinkButton(frame: .zero)
@@ -2284,7 +2247,6 @@ final class RadiusNativeBrowserShellController: NSObject {
   private let terminalControlView = RadiusNativeTerminalControlView(frame: .zero)
   private let diffControlView = RadiusNativeDiffControlView(frame: .zero)
   private let omniboxEditorView = RadiusNativeOmniboxEditorView(frame: .zero)
-  private let commandStatusView = RadiusNativeCommandStatusView(frame: .zero)
   private let motionCoordinator: RadiusTabMotionCoordinator
   private let selectionGlide: RadiusNativeTabSelectionGlide
   private weak var selectionRow: RadiusNativeTabRowView?
@@ -2508,8 +2470,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var pendingTabRenames: [Int: (commandId: String, value: String, sequence: Int)] = [:]
   private var renameSequence = 0
   private var hasPendingRenameTitles = false
-  private var commandStatusHideWorkItem: DispatchWorkItem?
   private var commandFailureMessage: String?
+  private var commandFailureAction: RadiusNativeIntentAction?
   private var trafficLights: RadiusNativeTrafficLights?
   private var enteringSystemFullscreen = false
   private var originalTrafficLightVisibility: [(NSWindow.ButtonType, Bool)] = []
@@ -2854,7 +2816,6 @@ final class RadiusNativeBrowserShellController: NSObject {
       // tracking-area hover alone does not guarantee ownership of mouseDown.
       overlay.addSubview(sidebarResizeHandle)
       overlay.addSubview(omniboxEditorView)
-      overlay.addSubview(commandStatusView)
       spaceOverlayRoot = overlay
       updateSpaceOverlayPresentation()
     }
@@ -4093,9 +4054,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarPageButton.action = #selector(openSidebarPageActions)
     sidebarView.addSubview(sidebarPageButton)
 
-    commandStatusView.layer?.zPosition = RadiusNativeChromeLayer.overlay
-    rootView.addSubview(commandStatusView, positioned: .above, relativeTo: sidebarView)
-
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(parentWindowWillClose),
@@ -4376,6 +4334,8 @@ final class RadiusNativeBrowserShellController: NSObject {
         commandResult.message ?? "That tab change could not be completed.",
         action: action
       )
+    } else if commandFailureAction == action {
+      clearCommandFailure()
     }
     return true
   }
@@ -4906,7 +4866,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     if let overlay = spaceOverlayRoot {
       parentWindow?.setAccessibilityChildren(parentWindow?.accessibilityChildren()?.filter { ($0 as AnyObject) !== overlay })
       rootView.addSubview(sidebarResizeHandle)
-      rootView.addSubview(omniboxEditorView); rootView.addSubview(commandStatusView)
+      rootView.addSubview(omniboxEditorView)
       overlay.removeFromSuperview(); spaceOverlayRoot = nil
     }
     sidebarPageView.onRestore = nil
@@ -5012,10 +4972,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     activePaneToolbarTargetCellId = nil
     permissionPromptPresentationGate.reset()
     permissionPopoverSourceView = nil
-    commandStatusHideWorkItem?.cancel()
-    commandStatusHideWorkItem = nil
-    commandFailureMessage = nil
-    commandStatusView.isHidden = true
+    clearCommandFailure()
     onNativeHoverInvalidated?()
     hoverCardSession?.dismiss()
     hoverCardSession = nil
@@ -5819,13 +5776,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     updateURLBarSurfaces(legacyPaneToolbarContexts, singlePresentation: paneToolbarPresentation,
       singleGeometry: paneToolbarGeometry, hidden: pageChromeHidden)
-    commandStatusView.frame = CGRect(
-      x: 8,
-      y: max(8, rootView.bounds.height - 40),
-      width: max(0, sidebarWidth - 16),
-      height: 28
-    )
-    commandStatusView.isHidden = sidebarCollapsed || commandFailureMessage == nil
     // Equal utility lanes keep the dot cluster centered on the entire sidebar,
     // even when Downloads has nothing to show. All controls share one baseline.
     layoutSidebarFooter()
@@ -11378,31 +11328,16 @@ final class RadiusNativeBrowserShellController: NSObject {
     _ message: String,
     action: RadiusNativeIntentAction
   ) {
-    // Permission prompts can expire or be suppressed during onboarding. Keep the
-    // rejected acknowledgement, but do not surface an unactionable sidebar error.
-    guard action != .openPermissionPrompt else {
-      NSLog("[RadiusNativeBrowserShell] Permission prompt unavailable; skipping failure banner.")
-      return
-    }
-    commandStatusHideWorkItem?.cancel()
-    let subject = action == .reorderGroup
-      ? "group"
-      : action == .openBookmarkEditor
-        ? "bookmark"
-        : action == .resizeSplit ? "split resize" : "tab"
-    let displayMessage = message.isEmpty ? "The \(subject) change could not be completed." : message
-    commandFailureMessage = displayMessage
-    commandStatusView.showFailure(displayMessage, dark: state.dark)
-    commandStatusView.isHidden = sidebarCollapsed
-    commandStatusView.needsLayout = true
-    let workItem = DispatchWorkItem { [weak self] in
-      guard let self, self.commandFailureMessage == displayMessage else { return }
-      self.commandFailureMessage = nil
-      self.commandStatusView.isHidden = true
-      self.commandStatusHideWorkItem = nil
-    }
-    commandStatusHideWorkItem = workItem
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: workItem)
+    // Keep native rollback and diagnostics, but never create user-facing UI.
+    // The transport reports acknowledged failures through the gated Sentry path.
+    NSLog("[RadiusNativeBrowserShell] %@ failed: %@", action.rawValue, message)
+    commandFailureAction = action
+    commandFailureMessage = message
+  }
+
+  private func clearCommandFailure() {
+    commandFailureMessage = nil
+    commandFailureAction = nil
   }
 
   private func schedulePendingProjectionTimeout(commandId: String) {

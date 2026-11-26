@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as Sentry from '@sentry/react'
+import { nativeCommandFailureEvent, type NativeCommandFailureEvent } from '../../src/renderer/features/native-shell/native-command-failure.ts'
 
 import {
   getRendererNativeBrowserShellId,
@@ -133,6 +134,8 @@ async function flushPromises(): Promise<void> {
 }
 
 class FakeNativeBrowserShellTransport implements NativeBrowserShellTransport {
+  readonly commandFailures: NativeCommandFailureEvent[] = []
+  reportCommandFailure = (event: NativeCommandFailureEvent): void => { this.commandFailures.push(event) }
   readonly closeFailures: NativeTabCloseFailure[] = []
   acknowledgeResult = true
   reportCloseFailure = (failure: NativeTabCloseFailure): void => { this.closeFailures.push(failure) }
@@ -440,6 +443,78 @@ test('split/group close failures are captured, and telemetry exceptions never ch
   assert.equal(transport.acknowledgements.length, 3)
   assert.equal(transport.acknowledgements[2]?.status, 'rejected')
   session.stop()
+})
+
+test('command failures report once after acknowledgement without payload data or close duplicates', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const transport = new FakeNativeBrowserShellTransport()
+  const state = makeState()
+  let status: 'rejected' | 'accepted' = 'rejected'
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: async () => status === 'accepted'
+      ? { status, message: null, acceptedRevision: null, acceptedLayoutRevision: null }
+      : { status, message: 'https://private.test/?token=secret /Users/private title', acceptedRevision: null, acceptedLayoutRevision: null },
+    onUnavailable: () => assert.fail('telemetry must not affect the shell'),
+  })
+  session.start()
+  const intent: NativeBrowserShellIntent = { ...makeIntent('move'), action: 'reorder-tab', tabId: 1,
+    tabIds: [1], targetTabId: 2, targetGroupId: null, targetGroupTabIndex: null,
+    targetPinned: false, targetPinnedIndex: null, targetPosition: 'after', index: 1 }
+  transport.emit(intent)
+  transport.emit(intent)
+  await flushPromises()
+  assert.equal(transport.acknowledgements.length, 1)
+  assert.equal(transport.commandFailures.length, 1)
+  assert.deepEqual(transport.commandFailures[0]?.tags, { component: 'native-shell', action: 'reorder-tab', status: 'rejected' })
+  assert.deepEqual(transport.commandFailures[0]?.contexts.nativeCommand, {
+    sourceRevision: 1, sourceNativeRevision: 2, sourceNativeLayoutRevision: 3,
+  })
+  assert.doesNotMatch(JSON.stringify(transport.commandFailures), /private|secret|title|tabId|commandId|shellId/)
+  transport.acknowledgeResult = false
+  transport.emit({ ...intent, commandId: 'obsolete' })
+  await flushPromises()
+  status = 'accepted'
+  transport.acknowledgeResult = true
+  transport.emit({ ...intent, commandId: 'retry' })
+  await flushPromises()
+  assert.equal(transport.commandFailures.length, 1)
+  status = 'rejected'
+  transport.emit({ ...makeIntent('close'), action: 'close-tab', tabId: 1 })
+  await flushPromises()
+  assert.equal(transport.closeFailures.length, 1)
+  assert.equal(transport.commandFailures.length, 1)
+  const future = { ...intent, commandId: 'future-move', sourceNativeRevision: 99 }
+  transport.emit(future)
+  transport.emit(future)
+  await flushPromises()
+  assert.equal(transport.commandFailures.length, 2)
+  assert.equal(transport.acknowledgements.filter(a => a.commandId === future.commandId).length, 1)
+  transport.reportCommandFailure = () => { throw new Error('offline') }
+  transport.emit({ ...intent, commandId: 'report-fails' })
+  await flushPromises()
+  assert.equal(transport.acknowledgements.at(-1)?.status, 'rejected')
+  session.stop()
+})
+
+test('privacy-minimal command events reach a real Sentry SDK test transport and deduplicate', async () => {
+  const envelopes: unknown[] = []
+  const client = Sentry.init({
+    dsn: 'https://fixture@localhost/1', sendClientReports: false,
+    transport: () => ({ send: async envelope => { envelopes.push(envelope); return { statusCode: 200 } }, flush: async () => true }),
+  })!
+  try {
+    const intent = makeIntent('private-command-id')
+    const event = nativeCommandFailureEvent(intent, { ...intent, status: 'failed',
+      acceptedRevision: null, acceptedLayoutRevision: null, message: 'private page title https://private.test' })
+    Sentry.captureEvent(event)
+    Sentry.captureEvent(event)
+    await Sentry.flush(1000)
+    assert.equal(envelopes.length, 1)
+    const receipt = JSON.stringify(envelopes)
+    assert.match(receipt, /radius-native-command-failure/)
+    assert.doesNotMatch(receipt, /private-command-id|private page|private.test/)
+  } finally { await client.close() }
 })
 
 test('native shell session publishes the latest authoritative snapshot after attachment', async () => {

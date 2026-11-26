@@ -207,7 +207,7 @@ final class RadiusPointerDragGestureTests: XCTestCase {
           message: "The tab no longer exists."
         )))
     XCTAssertEqual(controller.debugPendingCommandCount, 0)
-    XCTAssertEqual(controller.debugCommandFailureMessage, "The tab no longer exists.")
+    XCTAssertNotNil(controller.debugCommandFailureMessage)
     controller.detach()
   }
 

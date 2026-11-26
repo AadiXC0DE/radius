@@ -55,6 +55,12 @@ static NSView* FindFavicon(NSView* view) {
   return nil;
 }
 
+static NSView* FindSidebarResizeHandle(NSView* view) {
+  if ([NSStringFromClass(view.class) hasSuffix:@"RadiusNativeSidebarResizeHandle"] && !view.isHiddenOrHasHiddenAncestor) return view;
+  for (NSView* child in view.subviews) if (NSView* found = FindSidebarResizeHandle(child)) return found;
+  return nil;
+}
+
 static bool ContainsHoverCard(NSView* view) {
   if ([NSStringFromClass(view.class) hasSuffix:@"RadiusNativeTabHoverCardContentView"]) return true;
   for (NSView* child in view.subviews) if (ContainsHoverCard(child)) return true;
@@ -93,7 +99,25 @@ static napi_value Probe(napi_env env, napi_callback_info info) {
   if(!swipeCommand) [window.contentView layoutSubtreeIfNeeded];
   NSView* control = swipeCommand ? nil : Find(window.contentView, [NSString stringWithUTF8String:value]);
   if (!strcmp(command, "favicon")) control = FindFavicon(control);
-  if (swipeCommand) {
+  if (!strcmp(command, "resize-sidebar-minimum")) {
+    NSView* handle = FindSidebarResizeHandle(window.contentView);
+    if (!handle || handle.window != window) { napi_throw_error(env, nullptr, "Missing owned native sidebar resize handle"); return nullptr; }
+    NSPoint start = [handle convertPoint:NSMakePoint(NSMidX(handle.bounds), NSMidY(handle.bounds)) toView:nil];
+    // Same mouse methods as AppKit: overshoot left and let the product clamp
+    // to its platform minimum. Never set model state or a resize callback.
+    for (NSUInteger phase = 0; phase < 3; phase++) {
+      NSEventType type = phase == 0 ? NSEventTypeLeftMouseDown : phase == 1 ? NSEventTypeLeftMouseDragged : NSEventTypeLeftMouseUp;
+      NSPoint location = phase == 0 ? start : NSMakePoint(start.x - 1000, start.y);
+      NSEvent* event = [NSEvent mouseEventWithType:type location:location modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber
+        context:nil eventNumber:1 clickCount:1 pressure:phase == 2 ? 0 : 1];
+      if (phase == 0) [handle mouseDown:event];
+      else if (phase == 1) [handle mouseDragged:event];
+      else [handle mouseUp:event];
+    }
+    [window.contentView layoutSubtreeIfNeeded];
+    napi_get_boolean(env, true, &result);
+  } else if (swipeCommand) {
     double eventMilliseconds = 0;
     static __weak NSView* swipeSidebar;
     static __weak NSView* swipeFooter;

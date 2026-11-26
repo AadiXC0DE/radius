@@ -23,6 +23,41 @@ import {
   type NativeBrowserShellIntent,
 } from '../../src/shared/native-shell/contracts.ts'
 
+test('a refused move preserves rejection diagnostics and only a successful retry acknowledges revisions', async () => {
+  const { state, tabs } = nativeShellTestState()
+  const originalOrder = tabs.map(tab => tab.tabId)
+  const moves: unknown[] = []
+  let committed = false
+  const actions = {
+    tabs, tabGroups: [], tabSlots: [],
+    moveTabToSidebarSlot: async (...args: unknown[]) => {
+      moves.push(args)
+      return committed ? { acceptedRevision: 20, acceptedLayoutRevision: 9 } : null
+    },
+  } as unknown as NativeBrowserShellCommandActions
+  const intent = {
+    protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION, shellId: state.shellId,
+    sourceRevision: state.revision, sourceNativeRevision: state.nativeRevision,
+    sourceNativeLayoutRevision: state.nativeLayoutRevision, commandId: 'refused-move',
+    action: 'reorder-tab', tabId: 2, tabIds: [2], targetTabId: 3,
+    targetPosition: 'after', index: 2, targetGroupId: null, targetGroupTabIndex: null,
+    targetPinned: false, targetPinnedIndex: null,
+  } as const
+  const effects = {} as NativeBrowserShellIntentEffects
+  const refused = await dispatchNativeBrowserShellIntent({ state, actions, effects, intent: { ...intent, tabIds: [2] } })
+  assert.deepEqual(refused, { status: 'rejected', acceptedRevision: null,
+    acceptedLayoutRevision: null, message: 'The tab move was not committed.' })
+  assert.deepEqual(tabs.map(tab => tab.tabId), originalOrder)
+  assert.equal(moves.length, 1, 'do not automatically replay a stale drag')
+  committed = true
+  const retry = await dispatchNativeBrowserShellIntent({ state, actions, effects,
+    intent: { ...intent, commandId: 'retry-move', sourceNativeRevision: 19, tabIds: [2] } })
+  assert.equal(retry.status, 'accepted')
+  assert.equal(retry.acceptedRevision, 20)
+  assert.equal(retry.acceptedLayoutRevision, 9)
+  assert.equal(moves.length, 2)
+})
+
 test('unavailable permission prompts remain rejected with diagnostics, not falsely accepted', async () => {
   const { state, tabs } = nativeShellTestState()
   const toolbar = { ...state.splitPaneToolbars[0], permissionPromptId: 'permission-test' }
