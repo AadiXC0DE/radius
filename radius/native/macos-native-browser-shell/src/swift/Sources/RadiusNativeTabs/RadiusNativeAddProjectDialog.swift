@@ -335,6 +335,8 @@ enum RadiusNativeAddProjectDialogStyle {
   static let boxRadius: CGFloat = 12
   static let outerInset: CGFloat = 16
   static let nameFieldHeight: CGFloat = 38
+  /// Between "Add a folder on" and the place after it.
+  static let placeGap: CGFloat = 1
   /// The box that holds "Add a folder on …" and the button under it.
   static let placeBoxHeight: CGFloat = 108
   /// The same box once it holds the folder that was chosen.
@@ -594,7 +596,7 @@ final class RadiusNativeAddProjectDialogButton: NSButton {
     case .primary: return 16
     case .compact, .pill: return 12
     case .plain: return 10
-    case .inline: return 6
+    case .inline: return 4
     case .icon: return 0
     }
   }
@@ -665,7 +667,7 @@ final class RadiusNativeAddProjectDialogButton: NSButton {
       text = lit ? Style.title(dark) : Style.faint(dark)
     case .inline:
       fill = lit ? Style.selection(dark) : .clear
-      radius = 7
+      radius = 6
     case .icon:
       fill = lit ? Style.selection(dark) : .clear
       text = Style.detail(dark)
@@ -2004,8 +2006,9 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
         let placeWidth = min(placeButton.preferredWidth, width - leadWidth - 32)
         let lineX = floor((width - leadWidth - placeWidth) / 2)
         leadLabel.frame = CGRect(x: lineX, y: 26, width: leadWidth, height: 18)
-        // The button's own side margin is the space between the words.
-        placeButton.frame = CGRect(x: lineX + leadWidth - 3, y: 23, width: placeWidth, height: 24)
+        // The button starts clear of the words before it, so what lights up under the pointer does not
+        // touch them; that gap and the button's own side margin are the space between the words.
+        placeButton.frame = CGRect(x: lineX + leadWidth + Style.placeGap, y: 23, width: placeWidth, height: 24)
         let chooseWidth = chooseButton.preferredWidth
         chooseButton.frame = CGRect(x: floor((width - chooseWidth) / 2), y: 58, width: chooseWidth, height: 28)
         y += Style.placeBoxHeight
@@ -2413,6 +2416,11 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
   var debugCardFrame: CGRect { card.frame }
   var debugTitle: String { titleLabel.stringValue }
   var debugPlaceButton: RadiusNativeAddProjectDialogButton { placeButton }
+  /// Where the words before the place end, and where the place's button (and what lights up of it) begins, in the card.
+  var debugLeadTextMaxX: CGFloat {
+    leadLabel.frame.minX + ceil(leadLabel.attributedStringValue.size().width)
+  }
+  var debugPlaceMinX: CGFloat { placeButton.frame.minX }
   var debugChooseButton: RadiusNativeAddProjectDialogButton { chooseButton }
   var debugQuestionShown: Bool { !placeBox.isHidden && !chooseButton.isHidden }
   var debugChosenShown: Bool { !placeBox.isHidden && !chosenLabel.isHidden }

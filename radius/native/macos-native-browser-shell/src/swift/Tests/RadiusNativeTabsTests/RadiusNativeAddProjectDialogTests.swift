@@ -252,6 +252,11 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(overlay.debugCardFrame.width, Style.width)
     XCTAssertEqual(overlay.debugCardFrame.height, Style.projectHeight)
     XCTAssertEqual(overlay.debugCardFrame.midX, root.bounds.midX, accuracy: 1)
+    // What lights up under the pointer on the place stays clear of the words before it, by more than a hair
+    // and less than a second word space.
+    let gap = overlay.debugPlaceMinX - overlay.debugLeadTextMaxX
+    XCTAssertGreaterThanOrEqual(gap, 2)
+    XCTAssertLessThanOrEqual(gap, 4)
 
     // With no folder and no name there is nothing to make a project of.
     XCTAssertFalse(overlay.debugCreateEnabled)
@@ -965,6 +970,7 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
       XCTAssertTrue(session.present())
       let overlay = try XCTUnwrap(session.overlay)
       if name.hasPrefix("add-mac") { overlay.showAddMac() }
+      if name == "this-mac-light" || name == "other-mac-light" { overlay.debugPlaceButton.debugHover(true) }
       if name.hasPrefix("menu") {
         overlay.debugPressPlace()
         _ = overlay.debugKey(125)
