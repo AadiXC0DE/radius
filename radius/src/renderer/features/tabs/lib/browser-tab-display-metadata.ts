@@ -8,6 +8,7 @@ export type { BrowserTabFaviconStatus, BrowserTabFaviconTheme } from './chat-pag
 export type BrowserTabDisplayTitleSource = 'chat' | 'diff' | 'file' | 'terminal' | 'terminal-osc' | 'user'
 
 export type BrowserTabDisplayMetadata = {
+  chatIndicators?: import('@shared/chat/inspector').ChatTabIndicators | null
   displayTitle?: string | null
   displayTitleSource?: BrowserTabDisplayTitleSource | null
   faviconOverride?: string | null

@@ -19,6 +19,7 @@ import { parseNativeBrowserShellIntent } from '../../src/shared/native-shell/int
 import { sanitizeNativeBrowserShellState } from '../../src/shared/native-shell/sanitize.ts'
 import {
   NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
+  type NativeBrowserShellGeometry,
   type NativeBrowserShellIntent,
 } from '../../src/shared/native-shell/contracts.ts'
 
@@ -76,6 +77,35 @@ test('chat activity survives the native snapshot and sanitization independently 
   assert.equal(sanitizeNativeBrowserShellState({
     tabs: [{ tabId: 1, faviconStatus: 'anything-else' }],
   }).tabs[0]?.faviconStatus, undefined)
+})
+
+test('chat indicators survive renderer projection, IPC sanitization and native JSON serialization', () => {
+  const { input } = nativeShellTestState()
+  for (const pullRequest of ['open', 'draft', 'merged', 'closed', 'pending', 'failed', 'blocked', 'ready', 'queued', 'unknown', null] as const) {
+    const chatIndicators = { worktree: true, pullRequest, pullRequestCount: pullRequest ? 1 : 0, tooltip: 'Worktree · feature\nPR #1302' }
+    const projected = selectNativeBrowserShellState({
+      ...input,
+      tabs: input.tabs.map((tab, index) => index === 1 ? { ...tab, chatIndicators } : tab),
+    })
+    const state = JSON.parse(JSON.stringify(sanitizeNativeBrowserShellState(projected)))
+    assert.deepEqual(state.tabs[1].chatIndicators, chatIndicators)
+    assert.equal(state.tabs[0].chatIndicators, undefined, 'unrelated tabs stay unannotated')
+    assert.deepEqual(state.tabs.map((tab: { tabId: number }) => tab.tabId), input.tabs.map(tab => tab.tabId))
+  }
+})
+
+test('chat indicator validation rejects malformed containers and bounds native fields', () => {
+  const sanitize = (chatIndicators: unknown) => sanitizeNativeBrowserShellState({
+    tabs: [{ tabId: 1, chatIndicators }],
+  }).tabs[0]?.chatIndicators
+  for (const value of [undefined, null, false, 'ready', 1, []]) assert.equal(sanitize(value), undefined)
+  assert.deepEqual(sanitize({ worktree: 'true', pullRequest: 'future-state', pullRequestCount: -1, tooltip: 12, extra: 'drop me' }), {
+    worktree: false, pullRequest: 'unknown', pullRequestCount: 0, tooltip: '',
+  })
+  assert.deepEqual(sanitize({ worktree: true }), { worktree: true, pullRequest: null, pullRequestCount: 0, tooltip: '' })
+  for (const count of [NaN, Infinity, 1.5, '2']) assert.equal(sanitize({ pullRequestCount: count })?.pullRequestCount, 0)
+  assert.equal(sanitize({ pullRequestCount: Number.MAX_SAFE_INTEGER })?.pullRequestCount, 1_000)
+  assert.equal(sanitize({ tooltip: 'a'.repeat(4_000) })?.tooltip.length, 2_000)
 })
 
 test('restored and navigating tabs use Chromium page-cache pixels before favicon URLs are announced', () => {
@@ -658,13 +688,16 @@ test('native geometry controller fences stale layouts and releases a replaced vi
     browserCardFrame: { x: 246, y: 6, width: 948, height: 788 },
     toolbarFrame: { x: 246, y: 6, width: 948, height: 38 },
     addressBarFrame: { x: 252, y: 9, width: 936, height: 31 },
+    omniboxActivationFrame: null,
+    splitControlFrame: null,
+    tearOutTargetLayout: null,
     bookmarksFrame: null,
     viewportRect: { x: 246, y: 44, width: 948, height: 750 },
     splitViewports: [],
     viewportVisibilityAuthoritative: true,
     managedViewportTargetWebContentsIds: [2],
     visibleViewportTargetWebContentsIds: [2],
-  } as const
+  } satisfies NativeBrowserShellGeometry
 
   assert.equal(controller.receive(geometry, state), 'applied')
   assert.deepEqual(batches.at(-1), [{
@@ -797,7 +830,7 @@ test('native geometry controller applies a complete split viewport set with focu
     viewportVisibilityAuthoritative: true,
     managedViewportTargetWebContentsIds: [2, 3],
     visibleViewportTargetWebContentsIds: [2, 3],
-  } as const
+  } satisfies NativeBrowserShellGeometry
 
   assert.equal(controller.receive(geometry, state), 'applied')
   assert.deepEqual(batches.at(-1), [
@@ -874,7 +907,7 @@ test('native geometry controller retries one atomic split viewport batch when th
     viewportVisibilityAuthoritative: true,
     managedViewportTargetWebContentsIds: [2, 3],
     visibleViewportTargetWebContentsIds: [2, 3],
-  } as const
+  } satisfies NativeBrowserShellGeometry
 
   assert.equal(controller.receive(geometry, state), 'pending')
   assert.deepEqual(readyReceipts, [], 'rejected native binding is not focus readiness')
@@ -956,7 +989,7 @@ test('native viewport visibility follows AppKit identity and survives hidden and
     viewportVisibilityAuthoritative: true,
     managedViewportTargetWebContentsIds: [2, 3],
     visibleViewportTargetWebContentsIds: [],
-  } as const
+  } satisfies NativeBrowserShellGeometry
 
   assert.equal(controller.receive(hiddenGeometry, hiddenState), 'applied')
   assert.deepEqual(batches.at(-1)?.map(({ webContentsHandleId, visible }) => ({
@@ -983,7 +1016,7 @@ test('native viewport visibility follows AppKit identity and survives hidden and
     splitViewports: [],
     managedViewportTargetWebContentsIds: [2, 3],
     visibleViewportTargetWebContentsIds: [3],
-  } as const
+  } satisfies NativeBrowserShellGeometry
   assert.equal(controller.receive(fullscreenGeometry, fullscreenState), 'applied')
   assert.deepEqual(batches.at(-1), [
     {
@@ -1042,13 +1075,15 @@ test('native main renderer geometry reserves AppKit sidebar space without a DOM 
     toolbarFrame: null,
     addressBarFrame: null,
     omniboxActivationFrame: null,
+    splitControlFrame: null,
+    tearOutTargetLayout: null,
     bookmarksFrame: null,
     viewportRect: null,
     splitViewports: [],
     viewportVisibilityAuthoritative: false,
     managedViewportTargetWebContentsIds: [],
     visibleViewportTargetWebContentsIds: [],
-  } as const
+  } satisfies NativeBrowserShellGeometry
   assert.equal(controller.receive(geometry, state), 'applied')
   assert.deepEqual(calls.at(-1), { x: 248, y: 0, width: 952, height: 800 })
   assert.equal(controller.receive(geometry, state), 'ignored')
@@ -2812,8 +2847,11 @@ test('focused split toolbar actions target only the identity-fenced active pane'
     sourceNativeLayoutRevision: state.nativeLayoutRevision,
     shellId: state.shellId,
   } as const
+  const addressIntent = {
+    ...envelope, commandId: 'focused-address', action: 'focus-address', tabId: 2,
+  } satisfies NativeBrowserShellIntent
   const intents: NativeBrowserShellIntent[] = [
-    { ...envelope, commandId: 'focused-address', action: 'focus-address', tabId: 2 },
+    addressIntent,
     {
       ...envelope,
       commandId: 'focused-terminal',
@@ -2902,10 +2940,10 @@ test('focused split toolbar actions target only the identity-fenced active pane'
   ])
 
   const staleIntent = {
-    ...intents[0],
+    ...addressIntent,
     commandId: 'focused-terminal-stale',
     tabId: 3,
-  } as NativeBrowserShellIntent
+  }
   assert.equal((await dispatchNativeBrowserShellIntent({
     actions,
     effects,
@@ -2917,7 +2955,7 @@ test('focused split toolbar actions target only the identity-fenced active pane'
     actions,
     effects,
     intent: {
-      ...intents[0],
+      ...addressIntent,
       commandId: 'focused-address-stale',
       tabId: 3,
     },

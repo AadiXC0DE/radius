@@ -2,7 +2,7 @@
 import Foundation
 
 public enum RadiusNativeShellProtocol {
-  public static let version = 56
+  public static let version = 57
   public static let sidebarWidth: Double = 220
   public static let sidebarMinimumWidth: Double = 180
   public static let navigationControlsWidth: Double = 130
@@ -550,6 +550,7 @@ public enum RadiusNativeTabCommand: String, Codable, CaseIterable, Sendable {
   case newTabRight = "new-tab-right"
   case duplicate = "duplicate"
   case renameTab = "rename-tab"
+  case openChatInspector = "open-chat-inspector"
   case pin = "pin"
   case unpin = "unpin"
   case mute = "mute"

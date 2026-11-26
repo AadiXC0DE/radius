@@ -1,0 +1,18 @@
+{
+  "application": "Codex desktop in ChatGPT.app",
+  "version": "26.1007.21159",
+  "build": "20052",
+  "archive": "ChatGPT.app/Contents/Resources/app.asar",
+  "bundle": "webview/assets/app-initial-c468e3fd7f91.js",
+  "inspectedBundleSha256": "eac5b55a9531fdf9d8fc533a41845365a84659b25138c5dddca061c8f47dcdb6",
+  "symbols": {
+    "wq": "worktree",
+    "UQo": "closed",
+    "KQo": "draft",
+    "YQo": "status",
+    "QQo": "merged",
+    "t$o": "open"
+  },
+  "usage": "wq: QRo worktree header; g$o lifecycle icons; v$o PR visual-state icons",
+  "rights": "Extracted from the installed application at the user’s request. No independent redistribution license is asserted."
+}
