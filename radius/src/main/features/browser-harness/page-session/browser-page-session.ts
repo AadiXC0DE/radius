@@ -84,6 +84,22 @@ function withViewportOverrideDefaults(params: ViewportEmulationParams): Viewport
 // A cross-origin frame's helper measures in that frame's own coordinates: move
 // the boxes to the top-level viewport and drop the frame's viewport, which is
 // not the one the recording shows.
+function formatAxSnapshotRecord(record: Record<string, unknown>): BrowserPageAxSnapshot {
+  return {
+    text: typeof record.text === 'string' ? record.text : '',
+    truncated: record.truncated === true,
+    nodeCount: Number(record.nodeCount) || 0,
+    refCount: Number(record.refCount) || 0,
+    lineCount: Number(record.lineCount) || 0,
+    maxChars: Number(record.maxChars) || 0,
+    mode: record.mode === 'diff' ? 'diff' : 'full',
+    changed: typeof record.changed === 'number' ? record.changed : null,
+    budgetExceeded: record.budgetExceeded === true,
+    elapsedMs: Number(record.elapsedMs) || 0,
+    empty: record.empty === true,
+  }
+}
+
 function frameReadReview(review: BrowserPageLocatorReadReview, offsetX: number, offsetY: number): BrowserPageLocatorReadReview {
   return {
     read: {
@@ -250,19 +266,35 @@ export class BrowserPageSession {
   async axSnapshot(options: { maxChars?: number; root?: string; mode?: 'full' | 'diff' | 'auto'; budgetMs?: number } = {}): Promise<BrowserPageAxSnapshot> {
     const record = valueRecord(await readOrNativeDialog(this.wc.id,
       () => this.helper.callHelper('axSnapshot', [options]), (native) => native.ax))
-    return {
-      text: typeof record.text === 'string' ? record.text : '',
-      truncated: record.truncated === true,
-      nodeCount: Number(record.nodeCount) || 0,
-      refCount: Number(record.refCount) || 0,
-      lineCount: Number(record.lineCount) || 0,
-      maxChars: Number(record.maxChars) || 0,
-      mode: record.mode === 'diff' ? 'diff' : 'full',
-      changed: typeof record.changed === 'number' ? record.changed : null,
-      budgetExceeded: record.budgetExceeded === true,
-      elapsedMs: Number(record.elapsedMs) || 0,
-      empty: record.empty === true,
-    }
+    return formatAxSnapshotRecord(record)
+  }
+
+  /**
+   * Accessibility-tree snapshot scoped inside a same-origin or cross-origin
+   * iframe chain (e.g. `frameLocator('#sbox-iframe').frameLocator('iframe[name="frameEditor"]').ax.get()`).
+   */
+  async axSnapshotInFrame(
+    frameSelectors: string[],
+    options: { maxChars?: number; root?: string; mode?: 'full' | 'diff' | 'auto'; budgetMs?: number } = {},
+  ): Promise<BrowserPageAxSnapshot> {
+    if (!frameSelectors.length) return this.axSnapshot(options)
+    const target = await this.resolveOopifTarget({ kind: 'css', value: 'body', frameSelectors }).catch(() => null)
+    const outerFrameSelectors = target
+      ? frameSelectors.slice(0, frameSelectors.length - (target.remainingFrameSelectors?.length ?? 0))
+      : []
+    const framePayload = target
+      ? {
+          ...options,
+          outerFrameSelectors,
+          ...(target.remainingFrameSelectors?.length ? { frameSelectors: target.remainingFrameSelectors } : {}),
+        }
+      : { ...options, frameSelectors }
+    const record = valueRecord(
+      target
+        ? await this.helper.callHelperInFrame(target.sessionId, target.frameId, 'axSnapshot', [framePayload])
+        : await this.helper.callHelper('axSnapshot', [framePayload]),
+    )
+    return formatAxSnapshotRecord(record)
   }
 
   /** Lean page snapshot (top controls, focus, dialogs) for post-action deltas. */
@@ -369,7 +401,13 @@ export class BrowserPageSession {
       ? await this.resolveOopifTarget(descriptor).catch(() => null)
       : null
     const rawHelper = async (helperAction: string, helperPayload = payload): Promise<unknown> => {
-      const args = [target ? { ...descriptor, frameSelectors: undefined } : descriptor, helperAction, { ...helperPayload, __telemetry: true }]
+      const targetDescriptor = target
+        ? {
+            ...descriptor,
+            frameSelectors: target.remainingFrameSelectors?.length ? target.remainingFrameSelectors : undefined,
+          }
+        : descriptor
+      const args = [targetDescriptor, helperAction, { ...helperPayload, __telemetry: true }]
       const reply = target
         ? await this.helper.callHelperInFrame(target.sessionId, target.frameId, 'performLocatorAction', args)
         : await this.helper.callHelper('performLocatorAction', args)
@@ -1021,53 +1059,72 @@ export class BrowserPageSession {
    */
   private async resolveOopifTarget(
     descriptor: BrowserPageLocatorDescriptor,
-  ): Promise<{ sessionId: string; frameId: string; offsetX: number; offsetY: number } | null> {
+  ): Promise<{ sessionId: string; frameId: string; offsetX: number; offsetY: number; remainingFrameSelectors?: string[] } | null> {
     const frameSelectors = descriptor.frameSelectors
     if (!frameSelectors?.length) return null
     let sessionId: string | undefined
     let frameId: string | null = null
+    let currentRootNodeId: number | null = null
+    let lastResolvedIndex = -1
     let offsetX = 0
     let offsetY = 0
+    let resolvedOffsetX = 0
+    let resolvedOffsetY = 0
     let crossedBoundary = false
     const startedAt = Date.now()
     const note = (step: string, details: Record<string, unknown> = {}): void => {
       console.info('[browser-harness:oopif] frame resolve', JSON.stringify({ step, elapsedMs: Date.now() - startedAt, sessionId: sessionId ?? 'top', ...details }))
     }
-    for (const selector of frameSelectors) {
-      const rootNodeId = await this.documentRootNodeId(sessionId)
+    const returnLastResolved = () => (
+      crossedBoundary && sessionId !== undefined && frameId !== null
+        ? {
+            sessionId,
+            frameId,
+            offsetX: resolvedOffsetX,
+            offsetY: resolvedOffsetY,
+            remainingFrameSelectors: frameSelectors.slice(lastResolvedIndex + 1),
+          }
+        : null
+    )
+    for (let index = 0; index < frameSelectors.length; index += 1) {
+      const selector = frameSelectors[index]
+      const rootNodeId = currentRootNodeId ?? await this.documentRootNodeId(sessionId)
       if (rootNodeId === null) {
         note('no-document-root', { selector })
-        return null
+        return returnLastResolved()
       }
       const iframeNodeId = await this.querySelectorNodeId(rootNodeId, selector, sessionId)
       if (iframeNodeId === null) {
         note('frame-element-not-found', { selector })
-        return null
+        return returnLastResolved()
       }
-      const contentFrameId = await this.contentFrameId(iframeNodeId, sessionId)
+      const described = await this.describeIframeNode(iframeNodeId, sessionId)
+      const contentFrameId = described.frameId
       if (!contentFrameId) {
         note('no-content-frame-id', { selector, iframeNodeId })
-        return null
+        return returnLastResolved()
       }
       let childSession = this.transport.getSessionForFrame(contentFrameId)
       if (!childSession) {
-        // A frame missing from this session's own frame tree lives in another
-        // process. Its session is registered asynchronously after
-        // Target.attachedToTarget, so an action issued right after attach
-        // (the first cell after a claim) must wait for it briefly rather than
-        // fall through to the in-page path, which cannot see a cross-origin
-        // document and reports "element not found" instantly.
         const sameProcess = await this.transport.frameBelongsToSession(contentFrameId, sessionId)
         if (!sameProcess) childSession = await this.transport.waitForFrameSession(contentFrameId, OOPIF_ATTACH_WAIT_MS)
         note(childSession ? 'attached-after-wait' : sameProcess ? 'same-process' : 'no-session-after-wait', { selector, contentFrameId })
       }
-      // No child session means the iframe shares this process (same-origin);
-      // the in-page helper resolves those, so defer to it.
-      if (!childSession) return null
-      // An in-page scrollIntoView inside a cross-origin frame cannot move the
-      // parent, so a frame below the fold yields "no element is hit". Scroll
-      // the frame element into view from its own (parent) session first; the
-      // offsets below are measured after the scroll.
+      if (!childSession) {
+        // Same-process iframe: continue descending into contentDocument in case
+        // a deeper selector crosses another OOPIF; if none does, `returnLastResolved()`
+        // hands ALL selectors after `lastResolvedIndex` to the in-frame helper.
+        if (index < frameSelectors.length - 1 && described.contentDocumentNodeId !== null) {
+          const topLeft = await this.contentBoxTopLeft(iframeNodeId, sessionId)
+          if (topLeft) {
+            offsetX += topLeft.x
+            offsetY += topLeft.y
+          }
+          currentRootNodeId = described.contentDocumentNodeId
+          continue
+        }
+        return returnLastResolved()
+      }
       await this.transport
         .sendJson('DOM.scrollIntoViewIfNeeded', { nodeId: iframeNodeId }, sessionId)
         .catch(() => undefined)
@@ -1078,10 +1135,20 @@ export class BrowserPageSession {
       }
       sessionId = childSession
       frameId = contentFrameId
+      lastResolvedIndex = index
+      resolvedOffsetX = offsetX
+      resolvedOffsetY = offsetY
+      currentRootNodeId = null
       crossedBoundary = true
     }
     if (!crossedBoundary || sessionId === undefined || frameId === null) return null
-    return { sessionId, frameId, offsetX, offsetY }
+    return {
+      sessionId,
+      frameId,
+      offsetX: resolvedOffsetX,
+      offsetY: resolvedOffsetY,
+      ...(lastResolvedIndex < frameSelectors.length - 1 ? { remainingFrameSelectors: frameSelectors.slice(lastResolvedIndex + 1) } : {}),
+    }
   }
 
   /** Document root nodeId for the main session or a subordinate OOPIF session. */
@@ -1099,13 +1166,17 @@ export class BrowserPageSession {
     return nodeId && nodeId !== 0 ? nodeId : null
   }
 
-  /** Content (child document) frameId of an iframe element node, or null. */
-  private async contentFrameId(nodeId: number, sessionId?: string): Promise<string | null> {
+  /** Content frameId and same-process contentDocument nodeId of an iframe element node. */
+  private async describeIframeNode(nodeId: number, sessionId?: string): Promise<{ frameId: string | null; contentDocumentNodeId: number | null }> {
     const described = await this.transport
-      .sendJson('DOM.describeNode', { nodeId }, sessionId)
+      .sendJson('DOM.describeNode', { nodeId, depth: 1 }, sessionId)
       .catch(() => ({} as CdpResult))
     const node = valueRecord(described.node)
-    return typeof node.frameId === 'string' ? node.frameId : null
+    const contentDoc = valueRecord(node.contentDocument)
+    return {
+      frameId: typeof node.frameId === 'string' ? node.frameId : null,
+      contentDocumentNodeId: numberFrom(contentDoc.nodeId),
+    }
   }
 
   /** Top-left of an element's content box, in its own session's coordinates. */

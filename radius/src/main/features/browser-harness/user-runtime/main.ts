@@ -53,6 +53,7 @@ import { createBrowserRunPageFetch } from './facades/fetch.ts'
 import { createBrowserRunHistoryFacade } from './facades/history.ts'
 import { createNetworkFacade } from './facades/network.ts'
 import { createPageFacade } from './facades/page.ts'
+import { createPdfFacade } from './facades/pdf.ts'
 import { createPlaywrightFacade } from './facades/playwright.ts'
 import { createBrowserRunQueryFacade } from './facades/query.ts'
 import { createRadiuswrightFacade } from './facades/radiuswright.ts'
@@ -352,6 +353,7 @@ function createBrowserRuntimeApi(
     },
     screenshot: (screenshotOptions: unknown = {}) => options.captureScreenshot(screenshotOptions, 'tab.screenshot'),
     frames: legacyPage.frames,
+    pdf: createPdfFacade({ wc, recordReview: options.recordReview }),
     fetch: browserFetch,
     state: () => options.getDomSummary(),
     observe: () => options.getObservation(),

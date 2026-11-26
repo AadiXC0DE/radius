@@ -3282,16 +3282,50 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
   // returning the partial tree keeps the read useful.
   const AX_DEFAULT_BUDGET_MS = 2_000
   const axNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now())
-  const axSnapshot = (options: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto'; updateBaseline?: boolean; budgetMs?: number } = {}) => {
+  const axSnapshot = (options: { maxChars?: number; root?: unknown; mode?: 'full' | 'diff' | 'auto'; updateBaseline?: boolean; budgetMs?: number; frameSelectors?: string[]; outerFrameSelectors?: string[] } = {}) => {
     const maxChars = Math.max(500, Math.min(Number(options.maxChars) || 16_000, 60_000))
     const budgetMs = Math.max(50, Math.min(Number(options.budgetMs) || AX_DEFAULT_BUDGET_MS, 10_000))
     const mode = options.mode === 'diff' || options.mode === 'auto' ? options.mode : 'full'
+    const outerFrameSelectors = Array.isArray(options.outerFrameSelectors) ? options.outerFrameSelectors.filter((s): s is string => typeof s === 'string' && s.trim().length > 0) : []
+    const frameSelectors = Array.isArray(options.frameSelectors) ? options.frameSelectors.filter((s): s is string => typeof s === 'string' && s.trim().length > 0) : []
+    const baseFrameChain = [...outerFrameSelectors, ...frameSelectors]
+    const resolveFullUrl = (rawAttr: string, ownerDoc: Document | null | undefined): string => {
+      const trimmed = String(rawAttr || '').trim()
+      if (!trimmed) return ''
+      try {
+        const base = ownerDoc?.baseURI || targetDoc.baseURI || (typeof location !== 'undefined' ? location.href : '')
+        return base ? new URL(trimmed, base).href : trimmed
+      } catch {
+        return trimmed
+      }
+    }
+    const formatFrameChainCall = (chain: string[]): string => (
+      `tab.playwright${chain.map((sel) => `.frameLocator(${JSON.stringify(sel)})`).join('')}.ax.get()`
+    )
+    let targetDoc: Document = document
+    if (frameSelectors.length > 0) {
+      let scope: ParentNode = document
+      for (const frameSel of frameSelectors) {
+        const frameEl = queryAllDeep(scope, frameSel).find((el) => tagNameOf(el) === 'IFRAME' || tagNameOf(el) === 'FRAME') as HTMLIFrameElement | undefined
+        if (!frameEl) {
+          return { text: `- [frame not found for selector ${JSON.stringify(frameSel)}]`, truncated: false, nodeCount: 0, refCount: 0, lineCount: 1, maxChars, mode: 'full' as const, changed: null, budgetExceeded: false, elapsedMs: 0, empty: true }
+        }
+        let childDoc: Document | null = null
+        try { childDoc = frameEl.contentDocument } catch { childDoc = null }
+        if (!childDoc) {
+          return { text: `- [frame ${JSON.stringify(frameSel)} is cross-origin or not yet loaded]`, truncated: false, nodeCount: 0, refCount: 0, lineCount: 1, maxChars, mode: 'full' as const, changed: null, budgetExceeded: false, elapsedMs: 0, empty: true }
+        }
+        targetDoc = childDoc
+        scope = childDoc
+      }
+    }
     const rootNode = options.root !== undefined && options.root !== null && options.root !== '' ? axNodeForRef(options.root) : null
     if (options.root && !rootNode) {
       return { text: `- [ref ${normalizeAxRef(options.root)} is stale or removed; call tab.ax.get() for a fresh tree]`, truncated: false, nodeCount: 0, refCount: 0, lineCount: 1, maxChars, mode: 'full' as const, changed: null, budgetExceeded: false, elapsedMs: 0 }
     }
-    const diffKey = rootNode ? axRefFor(rootNode) : '*'
-    const start: Element | null = rootNode || document.body || document.documentElement
+    const frameKey = frameSelectors.length ? `frame:${frameSelectors.join('>>')}:` : ''
+    const diffKey = `${frameKey}${rootNode ? axRefFor(rootNode) : '*'}`
+    const start: Element | null = rootNode || targetDoc.body || targetDoc.documentElement
     const lines: string[] = []
     const refs = new Set<string>()
     let nodeCount = 0
@@ -3351,6 +3385,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       depth: number,
       run: { parts: string[]; depth: number } | null = null,
       flushParent: () => void = () => undefined,
+      frameChain: string[] = baseFrameChain,
     ): void => {
       if (hardCap) return
       const tag = node.tagName.toLowerCase()
@@ -3393,6 +3428,18 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       // A display:contents element is laid out through its children: it counts as
       // rendered when one of them is.
       const hasBox = !selfHidden && (contentsOnly ? contentsRenders(node) : box.width > 0 && box.height > 0)
+      const isPdfEmbed = hasBox && (
+        (tag === 'embed' && ((node.getAttribute('type') || '').toLowerCase().includes('pdf') || /\.pdf(?:[?#]|$)/i.test(node.getAttribute('src') || ''))) ||
+        (tag === 'object' && ((node.getAttribute('type') || '').toLowerCase().includes('pdf') || /\.pdf(?:[?#]|$)/i.test(node.getAttribute('data') || '')))
+      )
+      if (isPdfEmbed) {
+        flushParent()
+        const rawAttr = node.getAttribute('src') || node.getAttribute('data') || ''
+        const resolvedPdfUrl = resolveFullUrl(rawAttr, node.ownerDocument)
+        const displaySrc = clean(resolvedPdfUrl || rawAttr, 140)
+        emitLine(depth, `- [pdf embed${displaySrc ? ` src="${displaySrc}"` : ''}: call tab.pdf.extractText(${resolvedPdfUrl ? JSON.stringify(resolvedPdfUrl) : ''}) or tab.screenshot() to inspect its contents]`)
+        return
+      }
       const role = roleFor(node)
       const wrapper = !role || role === 'generic' || role === 'none' || role === 'presentation'
       // Role-less leaf text with a pointer cursor and no interactive owner
@@ -3408,11 +3455,11 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
       const name = clickableText
         ? clean(renderedTextFor(node), 60)
         : (!contentNamedContainer && ((hasBox && (!wrapper || interactive)) || (wrapper && node.hasAttribute('aria-label'))) ? accessibleNameFor(node) : '')
-      const emits = hasBox && (!wrapper || interactive || Boolean(name))
+      const emits = hasBox && (!wrapper || interactive || Boolean(name) || tag === 'iframe')
       let lineIndex = -1
       if (emits) {
         flushParent()
-        const shownRole = clickableText ? 'clickable' : (wrapper ? 'generic' : role)
+        const shownRole = tag === 'iframe' && wrapper ? 'iframe' : (clickableText ? 'clickable' : (wrapper ? 'generic' : role))
         const attrs = axStateAttrs(node, role)
         let ref = ''
         if (interactive || AX_CONTAINER_REF_ROLES.has(role) || tag === 'iframe') {
@@ -3438,14 +3485,30 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
           emitLine(childDepth, `- /url: ${clean((node as HTMLAnchorElement).href, 160)}`)
         }
         if (tag === 'iframe') {
+          const selector = cssPathFor(node) || 'iframe'
+          const nextChain = [...frameChain, selector]
           let frameBody: Element | null = null
           try {
             frameBody = (node as HTMLIFrameElement).contentDocument?.body || null
           } catch {
             frameBody = null
           }
-          if (frameBody) visit(frameBody, childDepth)
-          else emitLine(childDepth, '- [cross-origin frame: use tab.playwright.frameLocator(...)]')
+          if (frameBody) visit(frameBody, childDepth, null, () => undefined, nextChain)
+          else {
+            const rawSrcAttr = node.getAttribute('src') || ''
+            const resolvedSrc = resolveFullUrl(rawSrcAttr, node.ownerDocument)
+            const displaySrc = clean(resolvedSrc || rawSrcAttr, 140)
+            const frameName = clean(node.getAttribute('name') || node.getAttribute('title') || '', 80)
+            const meta = [
+              selector ? `selector="${selector}"` : '',
+              frameName ? `name="${frameName}"` : '',
+              displaySrc ? `src="${displaySrc}"` : '',
+            ].filter(Boolean).join(' ')
+            const pdfHint = resolvedSrc && /\.pdf(?:[?#]|$)/i.test(resolvedSrc)
+              ? `; or tab.pdf.extractText(${JSON.stringify(resolvedSrc)})`
+              : ''
+            emitLine(childDepth, `- [cross-origin frame${meta ? ` ${meta}` : ''}: inspect with ${formatFrameChainCall(nextChain)}${pdfHint}]`)
+          }
         }
       }
       const childDepth = emits ? depth + 1 : depth
@@ -3479,7 +3542,7 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
         if (child.nodeType !== 1) continue
         const before = lines.length
         const beforeRunLen = ownRun ? ownRun.parts.length : 0
-        visit(child as Element, childDepth, ownRun, () => flush(ownRun))
+        visit(child as Element, childDepth, ownRun, () => flush(ownRun), frameChain)
         if (lines.length > before) {
           emittedChildren += 1
           if (emittedChildren >= MAX_CHILDREN) {
@@ -3512,11 +3575,24 @@ const browserPageHelperFactory = (readText = readElementText, captureSource = ca
     // Never hand back "" as a tree: an empty walk means the document is being
     // replaced, has not rendered, or every node is hidden. A blank observation
     // read as "nothing on the page" (Dillards add-to-bag) — say what it is.
-    const empty = lines.length === 0
+    let empty = lines.length === 0
     if (empty) {
-      const ready = (() => { try { return document.readyState } catch { return 'unknown' } })()
-      const bodyNodes = (() => { try { return document.body ? document.body.getElementsByTagName('*').length : 0 } catch { return 0 } })()
-      lines.push(`- [empty tree: ${bodyNodes === 0 ? 'the document has no rendered body yet' : `${bodyNodes} DOM nodes present but none is visible`} (readyState=${ready}); the page is being replaced or has not rendered. Do not act on this snapshot — wait for the page to settle (tab.playwright.waitForLoadState or a short sleep) and call tab.ax.get() again]`)
+      const isPdfDoc = (() => {
+        try {
+          if (targetDoc.contentType === 'application/pdf') return true
+          if (targetDoc.querySelector('embed[type="application/pdf"]')) return true
+          return /\.pdf(?:[?#]|$)/i.test(targetDoc.location?.pathname || '')
+        } catch { return false }
+      })()
+      if (isPdfDoc) {
+        const pdfUrl = (() => { try { return clean(targetDoc.location?.href || '', 200) } catch { return '' } })()
+        lines.push(`- [pdf document${pdfUrl ? `: ${pdfUrl}` : ''}; browser PDF viewer has no DOM text tree — call tab.pdf.extractText() or tab.screenshot() to inspect its contents]`)
+        empty = false
+      } else {
+        const ready = (() => { try { return targetDoc.readyState } catch { return 'unknown' } })()
+        const bodyNodes = (() => { try { return targetDoc.body ? targetDoc.body.getElementsByTagName('*').length : 0 } catch { return 0 } })()
+        lines.push(`- [empty tree: ${bodyNodes === 0 ? 'the document has no rendered body yet' : `${bodyNodes} DOM nodes present but none is visible`} (readyState=${ready}); the page is being replaced or has not rendered. Do not act on this snapshot — wait for the page to settle (tab.playwright.waitForLoadState or a short sleep) and call tab.ax.get() again]`)
+      }
     }
     const previous = axLastLines.get(diffKey)
     // A budget-cut walk is not a baseline: diffing against it would report the
