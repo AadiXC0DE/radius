@@ -69,7 +69,9 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
   var projectMenuLabel: String { "Project settings for \(title)" }
 
   var leadingGlyph: RadiusNativeTabChromeGlyph? {
-    project ? (collapsed ? .folderClosed : .folderOpen) : collapsed ? nil : .chevronDown
+    // Stable favicon identity on the left; the dedicated right-hand control
+    // owns disclosure in both states instead of swapping icon and chevron.
+    project ? (collapsed ? .folderClosed : .folderOpen) : nil
   }
   var leadingSize: CGFloat { project ? 16 : 17 }
   var leadingStroke: CGFloat { project ? 1.9 : 2.4 }
@@ -93,7 +95,8 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
   }
 
   func geometry(in bounds: CGRect, metrics: RadiusNativeTabMetrics = .radiusDefaults,
-                appearance: RadiusNativeTabAppearance = .radiusDefaults) -> RadiusNativeGroupHeaderGeometry {
+                appearance: RadiusNativeTabAppearance = .radiusDefaults,
+                naturalTitleWidth: CGFloat? = nil) -> RadiusNativeGroupHeaderGeometry {
     let y = bounds.midY, right = bounds.maxX
     // Center the smaller folder/disclosure glyph on the ordinary favicon
     // column, keeping its full click target and the same text starting edge.
@@ -103,16 +106,26 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
     let titleX = bounds.minX + normal.titleFrame.minX
     // Group close and project New Chat share the section plus's centerline,
     // correcting for the rows' outer insets without changing the click targets.
-    // The disclosure shares the section menu's centerline and icon spacing.
+    // Reserve the full action columns before clamping the title's measured width.
     let actionCenterInset = CGFloat(metrics.normalRightInset - metrics.groupHeaderRightInset)
       + RadiusNativeProjectSectionControls.actionCenterRightInset
     let trailing = CGRect(x: right - actionCenterInset - 11, y: y - 11, width: 22, height: 22)
-    let disclosure = project ? trailing.offsetBy(
-      dx: -RadiusNativeProjectSectionControls.actionCenterSpacing, dy: 0) : .zero
-    let titleEnd = project ? disclosure.minX : trailing.minX
-    let badge = worktree ? CGRect(x: titleEnd - 18, y: y - 7, width: 14, height: 14) : .zero
+    var disclosure = trailing.offsetBy(
+      dx: -RadiusNativeProjectSectionControls.actionCenterSpacing, dy: 0)
+    let titleEnd = disclosure.minX
+    var badge = worktree ? CGRect(x: titleEnd - 18, y: y - 7, width: 14, height: 14) : .zero
+    let maximumTitleWidth = max(0, (worktree ? badge.minX : titleEnd) - 4 - titleX)
+    var titleWidth = maximumTitleWidth
+    if let naturalTitleWidth, !showsProjectMenu {
+      titleWidth = min(maximumTitleWidth, max(0, naturalTitleWidth))
+      // Disclosure follows visible title content (including the worktree mark),
+      // not the row's trailing edge. The project settings menu remains fixed.
+      let unusedWidth = maximumTitleWidth - titleWidth
+      disclosure = disclosure.offsetBy(dx: -unusedWidth, dy: 0)
+      if worktree { badge = badge.offsetBy(dx: -unusedWidth, dy: 0) }
+    }
     return .init(leading: leading, title: CGRect(x: titleX, y: bounds.minY,
-      width: max(0, (worktree ? badge.minX : titleEnd) - 4 - titleX), height: bounds.height),
+      width: titleWidth, height: bounds.height),
       disclosure: disclosure, trailing: trailing, worktree: badge)
   }
 }

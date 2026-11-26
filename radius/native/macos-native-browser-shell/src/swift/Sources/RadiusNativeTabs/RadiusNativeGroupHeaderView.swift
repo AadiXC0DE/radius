@@ -10,6 +10,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   /// The project's `…` menu, shown in the disclosure column of its root folder row.
   let projectMenu = RadiusNativeSidebarActionButton()
   private let label = RadiusNativeTabLabel()
+  private var naturalTitleWidth: CGFloat = 0
   private let worktree = RadiusNativeGroupWorktreeMark()
   private let folderIcon = RadiusNativeProjectFolderIconView(frame: .zero)
   private let preview: RadiusNativeGroupFaviconPreviewView
@@ -36,9 +37,10 @@ final class RadiusNativeGroupHeaderView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     setAccessibilityElement(false)
-    label.font = .systemFont(ofSize: 11.5, weight: .semibold)
+    label.font = .systemFont(ofSize: 13, weight: .semibold)
     label.lineBreakMode = .byTruncatingTail
     label.setAccessibilityElement(false)
+    disclosure.alignsGlyphToLeadingEdge = true
     for view in [leading, label, worktree, disclosure, projectMenu, trailing] { addSubview(view) }
     projectMenu.title = ""
     projectMenu.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
@@ -87,8 +89,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   }
 
   var accessibleControls: [NSButton] {
-    guard let state, state.project else { return [leading, trailing] }
-    return [leading, state.showsProjectMenu ? projectMenu : disclosure, trailing]
+    [leading, state?.showsProjectMenu == true ? projectMenu : disclosure, trailing]
   }
 
   func apply(_ next: RadiusNativeGroupHeaderChrome, dark: Bool, rowFocused: Bool,
@@ -98,12 +99,16 @@ final class RadiusNativeGroupHeaderView: NSView {
     let geometryChanged = self.metrics != metrics || appearanceTokens != appearance
     self.metrics = metrics; appearanceTokens = appearance
     let visibilityContextChanged = self.rowFocused != rowFocused || self.dragging != dragging ||
-      self.draggingFromThisGroup != draggingFromThisGroup || self.reducedMotion != reducedMotion
+      self.draggingFromThisGroup != draggingFromThisGroup || self.reducedMotion != reducedMotion ||
+      previous?.project != next.project || previous?.showsProjectMenu != next.showsProjectMenu
     let colorChanged = self.dark != dark || previous == nil
     state = next; self.rowFocused = rowFocused; self.dragging = dragging; self.reducedMotion = reducedMotion
     self.draggingFromThisGroup = draggingFromThisGroup
     self.dark = dark
-    if previous?.title != next.title { label.stringValue = next.title }
+    if previous?.title != next.title {
+      label.stringValue = next.title
+      naturalTitleWidth = ceil((next.title as NSString).size(withAttributes: [.font: label.font]).width)
+    }
     if colorChanged { label.textColor = NSColor(cgColor: RadiusNativeGroupHeaderPalette.foreground(dark: dark).chromeCGColor)! }
     for button in [leading, disclosure, trailing] {
       button.interactionIdentity = next.activationIdentity(for: button === trailing ? next.trailingCommand : .toggleCollapsed)
@@ -118,7 +123,7 @@ final class RadiusNativeGroupHeaderView: NSView {
     leading.setAccessibilityExpanded(!next.collapsed)
     leading.setAccessibilityValue(next.collapsed ? 0 : 1)
     leading.toolTip = next.toggleLabel
-    disclosure.isHidden = !next.project || next.showsProjectMenu
+    disclosure.isHidden = next.showsProjectMenu
     projectMenu.isHidden = !next.showsProjectMenu
     projectMenu.update(dark: dark)
     projectMenu.contentTintColor = NSColor(cgColor: RadiusNativeGroupHeaderPalette.foreground(dark: dark).withAlpha(0.75).chromeCGColor)
@@ -147,7 +152,8 @@ final class RadiusNativeGroupHeaderView: NSView {
   override func layout() {
     super.layout()
     guard let state else { return }
-    let boxes = state.geometry(in: bounds, metrics: metrics, appearance: appearanceTokens)
+    let boxes = state.geometry(in: bounds, metrics: metrics, appearance: appearanceTokens,
+      naturalTitleWidth: naturalTitleWidth)
     leading.frame = boxes.leading; label.frame = boxes.title
     disclosure.frame = boxes.disclosure; trailing.frame = boxes.trailing; worktree.frame = boxes.worktree
     projectMenu.frame = boxes.disclosure
@@ -240,7 +246,10 @@ final class RadiusNativeGroupHeaderView: NSView {
   private func updateVisibility(animated: Bool) {
     let parentFocused = superview.map { window?.firstResponder === $0 } ?? false
     let controlFocused = (window?.firstResponder as? NSView).map { $0.isDescendant(of: self) } == true
-    disclosureVisible = RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused,
+    // Ordinary groups keep their disclosure visible beside the title; Close
+    // retains its independent hover/focus policy. Project action columns keep
+    // their existing hover behavior, including the menu replacing disclosure.
+    disclosureVisible = state?.project == false || RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused,
       controlFocused: controlFocused, hovered: hovered, dragging: dragging)
     // Clicking a row/disclosure leaves it first responder after expanding.
     // That pointer-origin focus must not latch the destructive close action.

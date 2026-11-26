@@ -28,6 +28,7 @@ function createHarness() {
     getNativeWindowHandle: () => Buffer.alloc(8),
   }
   const dependencies: Record<string, unknown> = {
+    '../../windows/close-diagnostic-events': { traceClose: () => {} },
     electron: {
       BrowserWindow: { fromWebContents: () => parent },
       nativeTheme: { shouldUseDarkColors: false },

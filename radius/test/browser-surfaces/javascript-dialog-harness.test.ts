@@ -40,6 +40,7 @@ function harness(closing = false) {
     hideWorktreeCreateDialog: () => { hides++; return true },
   }
   const dependencies: Record<string, unknown> = {
+    '../../windows/close-diagnostic-events': { traceClose: () => {} },
     electron: {
       BrowserWindow: { fromWebContents: () => parent },
       ipcMain: { on: (_channel: string, callback: typeof updateBounds) => { updateBounds = callback },

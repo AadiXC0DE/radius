@@ -35,7 +35,7 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     XCTAssertEqual(expanded.trailingGlyph, .squarePen)
     XCTAssertEqual(expanded.trailingSize, 14)
     XCTAssertEqual(expanded.trailingStroke, 2.1)
-    XCTAssertEqual(model().leadingGlyph, .chevronDown)
+    XCTAssertNil(model().leadingGlyph)
     XCTAssertEqual(model().leadingSize, 17)
     XCTAssertEqual(model().leadingStroke, 2.4)
     XCTAssertNil(model(collapsed: true).leadingGlyph)
@@ -63,8 +63,8 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     let plain = model().geometry(in: bounds)
     XCTAssertEqual(plain.leading, CGRect(x: 4, y: 5, width: 26, height: 24))
     XCTAssertEqual(plain.trailing, CGRect(x: 175, y: 6, width: 22, height: 22))
-    XCTAssertEqual(plain.title, CGRect(x: 34, y: 0, width: 137, height: 34))
-    XCTAssertEqual(plain.disclosure, .zero)
+    XCTAssertEqual(plain.title, CGRect(x: 34, y: 0, width: 113, height: 34))
+    XCTAssertEqual(plain.disclosure, CGRect(x: 151, y: 6, width: 22, height: 22))
     let project = model(projectID: "project").geometry(in: bounds)
     XCTAssertEqual(project.trailing, plain.trailing)
     XCTAssertEqual(project.disclosure, CGRect(x: 151, y: 6, width: 22, height: 22))
@@ -72,6 +72,38 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     let tree = model(projectID: "project", workspace: "worktree").geometry(in: bounds)
     XCTAssertEqual(tree.worktree, CGRect(x: 133, y: 10, width: 14, height: 14))
     XCTAssertEqual(tree.title, CGRect(x: 34, y: 0, width: 95, height: 34))
+  }
+
+  func testMeasuredTitleKeepsDisclosureAdjacentAndReservesFixedActions() {
+    for width: CGFloat in [170, 204, 350] {
+      let bounds = CGRect(x: 7.5, y: 3.5, width: width, height: 34)
+      for chrome in [model(), model(projectID: "project"),
+                     model(projectID: "project", workspace: "worktree")] {
+        let maximum = chrome.geometry(in: bounds)
+        for measured: CGFloat in [0, 19, 59, 1_000] {
+          let boxes = chrome.geometry(in: bounds, naturalTitleWidth: measured)
+          XCTAssertEqual(boxes.title.width, min(measured, maximum.title.width))
+          XCTAssertEqual(boxes.leading, maximum.leading)
+          XCTAssertEqual(boxes.trailing, maximum.trailing)
+          XCTAssertEqual(boxes.disclosure.size, maximum.disclosure.size)
+          XCTAssertLessThanOrEqual(boxes.disclosure.maxX + 2, boxes.trailing.minX)
+          if chrome.worktree {
+            XCTAssertEqual(boxes.worktree.minX, boxes.title.maxX + 4)
+            XCTAssertEqual(boxes.disclosure.minX, boxes.worktree.maxX + 4)
+          } else {
+            XCTAssertEqual(boxes.disclosure.minX, boxes.title.maxX + 4)
+          }
+        }
+      }
+    }
+  }
+
+  func testProjectSettingsMenuRetainsFixedColumnWithMeasuredShortTitle() {
+    let chrome = RadiusNativeGroupHeaderChrome(
+      group: .init(id: "project", name: "Repo", tabIds: [], projectId: "project"),
+      collapsed: false, preview: .init(), projectMenuSectionID: "section")
+    let bounds = CGRect(x: 0, y: 0, width: 350, height: 34)
+    XCTAssertEqual(chrome.geometry(in: bounds, naturalTitleWidth: 32), chrome.geometry(in: bounds))
   }
 
   func testHeaderBoundsOriginsAndNarrowTitleDoNotChangeControlSizes() {

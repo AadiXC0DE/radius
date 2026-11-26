@@ -22,6 +22,11 @@ class RadiusNativeTabChromeButton: NSButton, RadiusNativeSidebarPointerTarget {
   private var iconSize: CGFloat = 14
   private var strokeWidth: CGFloat = 0
   private var rotation: Double = 0
+  /// Optical alignment inside the unchanged hit target. Used by the disclosure
+  /// beside a label; other chrome glyphs retain their centered presentation.
+  var alignsGlyphToLeadingEdge = false {
+    didSet { if alignsGlyphToLeadingEdge != oldValue { needsLayout = true } }
+  }
   private var activationFence = RadiusNativeControlActivationFence()
   var interactionIdentity: String?
   var onFocusChanged: (() -> Void)?
@@ -103,7 +108,8 @@ class RadiusNativeTabChromeButton: NSButton, RadiusNativeSidebarPointerTarget {
     CATransaction.commit()
     guard changed, animated, !reducedMotion, window != nil, !isHidden else { return }
     let animation = CABasicAnimation(keyPath: "transform.rotation.z")
-    animation.fromValue = previous; animation.toValue = value; animation.duration = 0.12
+    animation.fromValue = previous; animation.toValue = value
+    animation.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
     animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
     glyphLayer.add(animation, forKey: "radius.tab-chrome.rotation")
   }
@@ -113,13 +119,25 @@ class RadiusNativeTabChromeButton: NSButton, RadiusNativeSidebarPointerTarget {
     let side = min(iconSize,min(bounds.width,bounds.height))
     var transform = CGAffineTransform(translationX:bounds.midX-side/2,y:bounds.midY-side/2)
       .scaledBy(x:side/glyph.viewBox,y:side/glyph.viewBox)
+    let path = glyph.path().copy(using: &transform)
+    let lineWidth = strokeWidth * side / glyph.viewBox
+    var leadingOffset: CGFloat = 0
+    if alignsGlyphToLeadingEdge {
+      let ink = glyph.filled ? path : path?.copy(strokingWithWidth: lineWidth,
+        lineCap: .round, lineJoin: .round, miterLimit: 10)
+      // Half a point of optical inset keeps the round chevron stroke inside
+      // the target throughout its 90-degree sweep, including interruptions.
+      leadingOffset = 0.5 - (ink?.boundingBoxOfPath.minX ?? 0)
+    }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     // Frame is undefined for a transformed layer (the group disclosure rotates).
     glyphLayer.bounds = bounds
-    glyphLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    // Shift the rotation pivot with the ink: collapse still rotates in place,
+    // instead of swinging an off-center path around the hit target's center.
+    glyphLayer.position = CGPoint(x: bounds.midX + leadingOffset, y: bounds.midY)
     glyphLayer.contentsScale = window?.backingScaleFactor ?? 2
-    glyphLayer.path = glyph.path().copy(using:&transform)
-    glyphLayer.lineWidth = strokeWidth*side/glyph.viewBox
+    glyphLayer.path = path
+    glyphLayer.lineWidth = lineWidth
     CATransaction.commit()
   }
 
