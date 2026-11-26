@@ -147,15 +147,15 @@ function getTargetName(bindingGypPath) {
   }
 }
 
-function computeFingerprint(addonDir) {
+// Every file an addon's build reads, sorted: what its stamp fingerprints.
+function inputFilesFor(addonDir) {
   const bindingGyp = path.join(addonDir, 'binding.gyp')
   const srcDir = path.join(addonDir, 'src')
-  const targetName = getTargetName(bindingGyp)
   // Shared native dialog tokens live above the addon roots. Include them in
   // cache invalidation so a palette/metric change cannot leave stale addons.
   const usesSharedDialogStyle = ['macos-worktree-delete-dialog', 'macos-password-save-prompt', 'macos-chooser-dialog'].includes(path.basename(addonDir))
   const sharedDialogInputs = ['dialog-style.h', 'dialog-button.inc.h'].map((file) => path.join(nativeRoot, file)).filter(existsSync)
-  const inputFiles = [bindingGyp, ...walkSync(srcDir),
+  return [bindingGyp, ...walkSync(srcDir),
     // NUX embeds the existing Spaces prototype and production browser chrome.
     // They live outside src/ and must invalidate the addon's cached build too.
     ...(path.basename(addonDir) === 'macos-settings' ? [
@@ -186,8 +186,13 @@ function computeFingerprint(addonDir) {
     ...(path.basename(addonDir) === 'node-cpu-profiler' ? walkSync(path.join(addonDir, 'bindings')) : []),
     ...(usesSharedDialogStyle ? sharedDialogInputs : []),
   ].sort()
+}
+
+function computeFingerprint(addonDir) {
+  const bindingGyp = path.join(addonDir, 'binding.gyp')
+  const targetName = getTargetName(bindingGyp)
   const inputs = {}
-  for (const file of inputFiles) {
+  for (const file of inputFilesFor(addonDir)) {
     const stat = statSync(file)
     inputs[path.relative(addonDir, file)] = stat.mtimeMs
   }
@@ -230,7 +235,10 @@ function inputHashes(addonDir, inputs) {
     const full = path.join(addonDir, file)
     try {
       if (statSync(full).mtimeMs !== mtimeMs) continue
-      hashes[file] = createHash('sha256').update(readFileSync(full)).digest('hex')
+      const content = readFileSync(full)
+      // Saved again while being read: the hash may not match the build.
+      if (statSync(full).mtimeMs !== mtimeMs) continue
+      hashes[file] = createHash('sha256').update(content).digest('hex')
     } catch {}
   }
   return hashes
@@ -585,6 +593,21 @@ async function main() {
   if (failures.length > 0) {
     throw new Error(`[native] ${failures.length} addon(s) failed to build`)
   }
+}
+
+// `--inputs-digest` prints one digest of every Radius addon's input contents
+// and exits without building. CI keys its native cache on it
+// (.github/actions/radius-native-cache), so the key changes exactly when a
+// stamp would see new sources.
+if (process.argv.includes('--inputs-digest')) {
+  const digest = createHash('sha256')
+  for (const addonDir of radiusNativeAddonDirs) {
+    for (const file of inputFilesFor(addonDir)) {
+      digest.update(path.relative(appRoot, file)).update('\0').update(readFileSync(file)).update('\0')
+    }
+  }
+  console.log(digest.digest('hex'))
+  process.exit(0)
 }
 
 withDevBuildLock(path.join(nativeRoot, '.radius-build.lock'), 'native', main).catch((err) => {
