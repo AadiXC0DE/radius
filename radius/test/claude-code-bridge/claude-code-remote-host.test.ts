@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
 import {
+  addHostForMoves,
   attachmentNamesInTranscript,
   claudeProjectFolder,
   copyFile,
@@ -20,6 +21,10 @@ import {
   runScript,
   type RemoteHost,
 } from '../../src/main/lib/remote-macs/host.ts'
+
+// The stand-in "other Mac" below is this Mac, so this Mac's own id (cached by
+// the CLI on first use) must differ from what the other Mac reports.
+process.env.RADIUS_MACHINE_ID = `m_${'b'.repeat(32)}`
 
 /**
  * A stand-in "other Mac": ssh is replaced by a script that runs the remote
@@ -325,3 +330,75 @@ child.on('exit', (code) => process.exit(code ?? 1))
   assert.deepEqual([said.status, said.stdout, said.stderr.trim()], [0, 'hello', 'to-stderr'])
 })
 
+
+/** A scratch HOME whose ssh config names these hosts; `listSshHosts` reads it through `homedir()`. */
+function sshConfigHome(t: test.TestContext, root: string, config: string): void {
+  const home = join(root, 'this-mac-home')
+  mkdirSync(join(home, '.ssh'), { recursive: true })
+  writeFileSync(join(home, '.ssh', 'config'), config)
+  const previous = process.env.HOME
+  process.env.HOME = home
+  t.after(() => {
+    if (previous === undefined) delete process.env.HOME
+    else process.env.HOME = previous
+  })
+}
+
+test('hosts in the ssh config are offered for moves but not otherwise, without Amika aliases or Git forges', (t) => {
+  const { root } = otherMac(t)
+  sshConfigHome(t, root, [
+    'Host studio-default',
+    '  HostName 192.0.2.10',
+    '  User runner',
+    'Host github.com',
+    '  User git',
+    'Host rig.1234.app-amika-dev.amika',
+    '  User admin',
+    'Host *.example',
+    '  User nobody',
+    '',
+  ].join('\n'))
+  assert.deepEqual(listRemoteHosts({}), [])
+  assert.deepEqual(listRemoteHosts({}, { sshConfig: true }), [
+    { name: 'studio-default', target: 'studio-default', user: 'runner', hostname: '192.0.2.10', fromSshConfig: true },
+  ])
+  assert.equal(findRemoteHost('studio-default', {}), null)
+  assert.equal(findRemoteHost('studio-default', {}, { sshConfig: true })?.fromSshConfig, true)
+})
+
+test('the first move to an ssh config host adds it with plain ssh, no Radius there, and later moves check it is the same Mac', async (t) => {
+  const { root, home } = otherMac(t)
+  sshConfigHome(t, root, 'Host spare\n  User someone\n')
+  // A Mac with nothing installed: the Radius CLI is not found there (this Mac's own Radius would answer otherwise).
+  const bareSsh = join(root, 'fake-ssh-bare')
+  writeFileSync(bareSsh, `#!/bin/sh\nfor last; do :; done\ncase "$last" in *'machine'*'hello'*) echo radius-not-installed >&2; exit 127 ;; esac\nHOME=${JSON.stringify(home)} exec /bin/sh -c "$last"\n`)
+  chmodSync(bareSsh, 0o755)
+  process.env.RADIUS_SSH = bareSsh
+  const found = findRemoteHost('spare', {}, { sshConfig: true })
+  assert.ok(found?.fromSshConfig)
+  // The stand-in has no `radius` command, so this is the Radius-missing path.
+  const added = await addHostForMoves(found)
+  assert.equal(added.fromSshConfig, undefined)
+  assert.equal(added.name, 'spare')
+  assert.match(added.machineId ?? '', /^m_[0-9a-f]{32}$/u)
+  // It is an added Mac now, saved with what ssh reported, and no longer offered from the ssh config.
+  const registry = JSON.parse(readFileSync(join(process.env.RADIUS_HOME as string, 'machines.json'), 'utf8')) as { machines: Array<Record<string, unknown>> }
+  assert.deepEqual(registry.machines.map((machine) => [machine.name, machine.target, machine.machineId, machine.cliVersion]), [['spare', 'spare', added.machineId, '']])
+  assert.deepEqual(listRemoteHosts({}, { sshConfig: true }).map((host) => [host.name, host.fromSshConfig ?? false]), [['spare', false]])
+  // An added Mac goes through as it is.
+  assert.equal(await addHostForMoves(added), added)
+  // The saved identity guards every script run there.
+  const ran = await runScript(findRemoteHost('spare', {})!, 'echo ok', [])
+  assert.equal(ran.stdout.trim().split('\n').at(-1), 'ok')
+})
+
+test('an ssh config host that cannot be added comes back as a sentence with the command for the person', async () => {
+  const host: RemoteHost = { name: 'studio', target: 'studio', fromSshConfig: true }
+  await assert.rejects(
+    addHostForMoves(host, async (options) => {
+      assert.deepEqual(options, { target: 'studio', name: 'studio', withoutRadius: true })
+      return { ok: false, kind: 'needs_login', message: 'studio needs a password', hint: null, command: 'radius machine add studio', installable: false }
+    }),
+    /Could not add studio: studio needs a password\. Ask the person to run this in a terminal, then try again: radius machine add studio/u,
+  )
+})

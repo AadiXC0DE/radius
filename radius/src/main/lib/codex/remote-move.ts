@@ -6,7 +6,7 @@ import { parse } from 'smol-toml'
 import type { ToolDefinition } from '@main/lib/browser-use/types.ts'
 import { expandRadiusBrowserHomePath } from '@main/lib/persistence/radius-browser-state.ts'
 import { askedFolderProblem, resolveFolderOnHost, type FolderLookups, type MoveDestination } from '@main/lib/remote-macs/destination.ts'
-import { copyFile, findRemoteHost, prepareHost, type RemoteHost } from '@main/lib/remote-macs/host.ts'
+import { addHostForMoves, copyFile, findRemoteHost, prepareHost, type RemoteHost } from '@main/lib/remote-macs/host.ts'
 import {
   LOCAL_MACHINE_NAME,
   OTHER_MACS_OFF_MESSAGE,
@@ -62,6 +62,8 @@ export function describeCodexPlace(place: CodexPlace, localCwd: string): string 
 export interface ResolveCodexMoveDependencies extends FolderLookups {
   env?: NodeJS.ProcessEnv
   findHost?: (name: string) => RemoteHost | null
+  /** Adds a host from the ssh config before the first move there. */
+  addHost?: (host: RemoteHost) => Promise<RemoteHost>
   prepareHost?: typeof prepareHost
   pinnedPlan?: typeof codexPinnedRuntimePlan
   /** Whether a sign-in for other Macs exists. */
@@ -97,15 +99,17 @@ export async function resolveCodexMove(
     if (!asked.cwd && current?.host === asked.host) return alreadyThere(current)
     const problem = askedFolderProblem(asked)
     if (problem) return refused(problem)
-    const host = (dependencies.findHost ?? findRemoteHost)(asked.host)
-    if (!host) return refused(`"${asked.host}" is not one of this Mac's other Macs. Add one with: radius machine add <ssh-target>`)
+    const found = (dependencies.findHost ?? ((name: string) => findRemoteHost(name, process.env, { sshConfig: true })))(asked.host)
+    if (!found) return refused(`"${asked.host}" is not one of this Mac's other Macs. Add one with: radius machine add <ssh-target>`)
+    // A host from the ssh config is added on its first move there.
+    const host = await (dependencies.addHost ?? addHostForMoves)(found)
     const prepared = await (dependencies.prepareHost ?? prepareHost)(host, (dependencies.pinnedPlan ?? codexPinnedRuntimePlan)().plan)
     const folder = await resolveFolderOnHost(host, asked, prepared.home, dependencies)
     if (!folder.ok) return refused(folder.message)
-    if (current?.host === asked.host && current.cwd === folder.cwd) return alreadyThere(current)
+    if (current?.host === host.name && current.cwd === folder.cwd) return alreadyThere(current)
     const signedIn = await (dependencies.signedIn ?? (async () => (await lendCodexSignIn({ env: dependencies.env })) !== null))()
     if (!signedIn) return refused(CODEX_REMOTE_AUTH_MISSING_MESSAGE)
-    return { ok: true, to: { host: asked.host, cwd: folder.cwd }, home: prepared.home.replace(/\/+$/u, '') || '/' }
+    return { ok: true, to: { host: host.name, cwd: folder.cwd }, home: prepared.home.replace(/\/+$/u, '') || '/' }
   } catch (error) {
     return refused(error instanceof Error ? error.message : String(error))
   }

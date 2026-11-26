@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { listRemoteMachines, remoteCommandFor } from '@sandbox-technologies/radius-cli/machines'
+import { addRemoteMachine, listRemoteMachines, listSshHosts, remoteCommandFor } from '@sandbox-technologies/radius-cli/machines'
 
 import type { AgentRuntimeDownloadPlan } from '@main/lib/agent-runtime/binary-installer.ts'
 
@@ -19,8 +19,16 @@ export interface RemoteHost {
    * ssh alias or rig name can come to point at a different one.
    */
   machineId?: string
-  /** The account sessions run under there, when the Mac was added with `radius machine add`. */
+  /** The account sessions run under there, when the Mac was added with `radius machine add`, or the ssh config's `User`. */
   user?: string
+  /** The Mac's own name (added Macs) or the ssh config's `HostName`, to tell Macs apart by. */
+  hostname?: string
+  /**
+   * A host from the person's ssh config that has not been added yet. The first
+   * move there adds it (`addHostForMoves`), so later moves check it is still
+   * the same Mac.
+   */
+  fromSshConfig?: true
 }
 
 const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u
@@ -39,19 +47,28 @@ export function remoteScriptLine(script: string, name: string, args: readonly st
  * (`name=target,…` or bare ssh destinations) for Macs that are reachable but
  * not paired yet.
  */
-export function listRemoteHosts(env: NodeJS.ProcessEnv = process.env): RemoteHost[] {
+export function listRemoteHosts(env: NodeJS.ProcessEnv = process.env, options: { sshConfig?: boolean } = {}): RemoteHost[] {
   const hosts = new Map<string, RemoteHost>()
+  const addedTargets = new Set<string>()
   try {
     for (const machine of listRemoteMachines()) {
+      addedTargets.add(machine.target)
       hosts.set(machine.name, {
         name: machine.name,
         target: machine.target,
         machineId: machine.machineId,
         ...(machine.user ? { user: machine.user } : {}),
+        ...(machine.hostname ? { hostname: machine.hostname } : {}),
       })
     }
   } catch {
     // An unreadable registry means no added Macs, not a failed turn.
+  }
+  if (options.sshConfig) {
+    for (const host of sshConfigCandidates()) {
+      if (addedTargets.has(host.target) || hosts.has(host.name)) continue
+      hosts.set(host.name, host)
+    }
   }
   for (const entry of (env.RADIUS_CLAUDE_REMOTE_HOSTS ?? '').split(',')) {
     const trimmed = entry.trim()
@@ -64,8 +81,64 @@ export function listRemoteHosts(env: NodeJS.ProcessEnv = process.env): RemoteHos
   return [...hosts.values()]
 }
 
-export function findRemoteHost(name: string, env: NodeJS.ProcessEnv = process.env): RemoteHost | null {
-  return listRemoteHosts(env).find((host) => host.name === name) ?? null
+/** With `sshConfig`, a host from the ssh config that is not added yet is found too (see `addHostForMoves`). */
+export function findRemoteHost(
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+  options: { sshConfig?: boolean } = {},
+): RemoteHost | null {
+  return listRemoteHosts(env, options).find((host) => host.name === name) ?? null
+}
+
+/**
+ * Hosts in the person's ssh config that could be one of their Macs and are not
+ * added yet. Never connects to anything: the config is all that is read.
+ * Leaves out Amika's generated `*.amika` aliases (Amika rigs are added as
+ * `amika:<rig>`) and names a session could not be moved to.
+ */
+function sshConfigCandidates(): RemoteHost[] {
+  let listed: ReturnType<typeof listSshHosts>
+  try {
+    listed = listSshHosts()
+  } catch {
+    return []
+  }
+  return listed
+    .filter((host) => host.addedAs === null && HOST_NAME.test(host.alias) && !host.alias.endsWith('.amika'))
+    .map((host) => ({
+      name: host.alias,
+      target: host.alias,
+      ...(host.user ? { user: host.user } : {}),
+      ...(host.hostname ? { hostname: host.hostname } : {}),
+      fromSshConfig: true as const,
+    }))
+}
+
+/**
+ * The host a move may go to: an added Mac as it is, and a host from the ssh
+ * config added first, without needing Radius there (a session brings its own
+ * pinned runtime). From then on it is an added Mac, checked to be the same Mac
+ * on every move. A failure is a sentence for the model to pass on, with the
+ * command the person runs when ssh needs them (a password, a new host key).
+ */
+export async function addHostForMoves(
+  host: RemoteHost,
+  add: typeof addRemoteMachine = addRemoteMachine,
+): Promise<RemoteHost> {
+  if (!host.fromSshConfig) return host
+  const result = await add({ target: host.target, name: host.name, withoutRadius: true })
+  if (!result.ok) {
+    const steps = [result.hint, result.command ? `Ask the person to run this in a terminal, then try again: ${result.command}` : null]
+    throw new Error([`Could not add ${host.name}: ${result.message}.`, ...steps].filter(Boolean).join(' '))
+  }
+  const machine = result.machine
+  return {
+    name: machine.name,
+    target: machine.target,
+    machineId: machine.machineId,
+    ...(machine.user ? { user: machine.user } : {}),
+    ...(machine.hostname ? { hostname: machine.hostname } : {}),
+  }
 }
 
 /** The program and arguments that run `commandLine` on the host; never stops to ask a question. */

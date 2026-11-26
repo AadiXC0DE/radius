@@ -1102,7 +1102,7 @@ async function runCodexBridgeChatWithLease(opts: RunOptions, continuation?: Cont
   // thread that is already away keeps the tool whatever the switch says, so it can come home.
   const moveTool = otherMacsEnabled() || storedLocation
     ? createCodexWorkspaceTool({
-        hosts: listRemoteHosts(),
+        hosts: listRemoteHosts(process.env, { sshConfig: true }),
         requestMove: async (asked, toolCallId) => {
           if (active.aborted || turnFinished) return { ok: false, message: 'This session is no longer running.' }
           const resolved = await resolveCodexMove(asked, remoteLocation, { localCwd: cwd, signIn: nativeConfig })

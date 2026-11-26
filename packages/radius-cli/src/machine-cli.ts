@@ -46,9 +46,14 @@ export const MACHINE_USAGE = `radius machine <verb> [options]
   radius machine rename <name> <new-name>
   radius machine rm <name>                 Forget a machine (nothing is removed there)
 
-Run any command on an added machine with --on:
+Run any command on an added machine with --on (it drives the Radius app there,
+which must be running):
   radius --on studio app status
   radius --on studio chat send "Run the tests" --project-path /Users/me/code/app
+
+Agents in a Radius chat: to work on another Mac, move the session with the
+switch_workspace tool instead. Its file and shell tools then run there, and the
+other Mac needs no Radius app.
 
 All verbs accept --json.`
 

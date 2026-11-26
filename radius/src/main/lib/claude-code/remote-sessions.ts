@@ -17,6 +17,7 @@ import {
   attachmentNamesInTranscript,
   claudeProjectFolder,
   copyTranscript,
+  addHostForMoves,
   findRemoteHost,
   type folderExists,
   type foldersNear,
@@ -77,6 +78,8 @@ export interface RemoteSessionState {
 export interface RemoteSessionDependencies {
   env?: NodeJS.ProcessEnv
   listHosts?: () => RemoteHost[]
+  /** Adds a host from the ssh config before the first move there. */
+  addHost?: (host: RemoteHost) => Promise<RemoteHost>
   prepareHost?: (host: RemoteHost, plan: PinnedRuntimePlan) => Promise<PreparedHost>
   resolveAuth?: (sessionEnv: NodeJS.ProcessEnv) => Promise<RemoteClaudeAuth | null>
   mirrorFolder?: typeof mirrorFolder
@@ -142,13 +145,14 @@ export class ClaudeCodeRemoteSessions {
   constructor(private readonly deps: RemoteSessionDependencies = {}) {}
 
   hosts(): RemoteHost[] {
-    return this.deps.listHosts ? this.deps.listHosts() : listRemoteHosts(this.deps.env)
+    // Ssh config hosts too: the first move to one adds it.
+    return this.deps.listHosts ? this.deps.listHosts() : listRemoteHosts(this.deps.env, { sshConfig: true })
   }
 
   private host(name: string): RemoteHost {
     const host = this.deps.listHosts
       ? this.deps.listHosts().find((entry) => entry.name === name) ?? null
-      : findRemoteHost(name, this.deps.env)
+      : findRemoteHost(name, this.deps.env, { sshConfig: true })
     if (!host) {
       const known = this.hosts().map((entry) => entry.name)
       throw new Error(known.length > 0
@@ -182,12 +186,12 @@ export class ClaudeCodeRemoteSessions {
       // Said without reaching the other Mac: a relative path is wrong wherever it is.
       const problem = askedFolderProblem(to)
       if (problem) return refused(problem)
-      const host = this.host(to.host)
+      const host = await (this.deps.addHost ?? addHostForMoves)(this.host(to.host))
       const { prepared } = await this.prepare(host)
       const folder = await resolveFolderOnHost(host, to, prepared.home, { folderExists: this.deps.folderExists, foldersNear: this.deps.foldersNear })
       if (!folder.ok) return refused(folder.message)
       await this.auth(sessionEnv)
-      return { ok: true, location: { host: to.host, cwd: folder.cwd } }
+      return { ok: true, location: { host: host.name, cwd: folder.cwd } }
     } catch (error) {
       return refused(error instanceof Error ? error.message : String(error))
     }

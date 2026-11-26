@@ -120,6 +120,10 @@ export async function addRemoteMachine(options: {
   target: string
   /** Install Radius there when it is missing or too old to pair with. */
   install?: boolean
+  /** Add it without Radius there (for agent sessions that move to it); `install` wins. */
+  withoutRadius?: boolean
+  /** The name to add it under; by default one made from the target. */
+  name?: string
   onProgress?: (message: string) => void
 }): Promise<AddRemoteMachineResult> {
   try {
@@ -127,6 +131,8 @@ export async function addRemoteMachine(options: {
       target: options.target,
       interactive: false,
       ...(options.install ? { install: true } : {}),
+      ...(options.withoutRadius ? { withoutRadius: true } : {}),
+      ...(options.name ? { name: options.name } : {}),
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
     })
     const { machine } = result
