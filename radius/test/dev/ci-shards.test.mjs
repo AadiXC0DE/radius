@@ -27,3 +27,30 @@ test('items with no recorded time count as the median and the split is determini
   assert.deepEqual(balancedShard(items, undefined, () => 1), items)
   assert.throws(() => balancedShard(items, '3/2', () => 1), /RADIUS_TEST_SHARD/)
 })
+
+test('the timing reporter records each test file it ran, relative to radius/', async (t) => {
+  const { spawnSync } = await import('node:child_process')
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const path = await import('node:path')
+  const radiusRoot = path.resolve(import.meta.dirname, '../..')
+  const dir = mkdtempSync(path.join(radiusRoot, 'tmp-ci-timing-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const outDir = mkdtempSync(path.join(tmpdir(), 'ci-timings-'))
+  t.after(() => rmSync(outDir, { recursive: true, force: true }))
+  const out = path.join(outDir, 'timings.json')
+  writeFileSync(path.join(dir, 'one.test.mjs'), "import test from 'node:test'\ntest('slow', () => new Promise((r) => setTimeout(r, 200)))\n")
+  writeFileSync(path.join(dir, 'two.test.mjs'), "import test from 'node:test'\ntest('fails', () => { throw new Error('x') })\n")
+  const relative = path.relative(radiusRoot, dir)
+  spawnSync(process.execPath, ['--test', '--test-reporter=tap', '--test-reporter-destination=/dev/null',
+    '--test-reporter=./scripts/lib/test-file-timing-reporter.mjs', '--test-reporter-destination=/dev/null',
+    `${relative}/one.test.mjs`, `${relative}/two.test.mjs`], {
+    cwd: radiusRoot,
+    // Without this the inner runner reports to this one and skips its reporters.
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_TEST_CONTEXT')), RADIUS_TEST_TIMINGS_FILE: out },
+  })
+  const timings = JSON.parse(readFileSync(out, 'utf8'))
+  assert.deepEqual(Object.keys(timings).sort(), [`${relative}/one.test.mjs`, `${relative}/two.test.mjs`])
+  assert.ok(timings[`${relative}/one.test.mjs`].slowestTestSeconds >= 0.2)
+  assert.equal(timings[`${relative}/two.test.mjs`].passed, false)
+})

@@ -17,8 +17,10 @@ export default async function* fileTimingReporter(source) {
     const file = event.data?.file
     if (!target || !file || !['test:complete', 'test:pass', 'test:fail'].includes(event.type)) continue
     const ms = event.data.details?.duration_ms ?? 0
-    // The runner reports each file as a top-level test named by its path.
-    if (event.type === 'test:complete' && event.data.nesting === 0 && event.data.name === file) {
+    // The runner reports each file as a top-level test named by the path it
+    // was given (relative to the cwd); data.file is absolute.
+    const isFile = event.data.nesting === 0 && path.resolve(event.data.name) === file
+    if (event.type === 'test:complete' && isFile) {
       const timings = existsSync(target) ? JSON.parse(readFileSync(target, 'utf8')) : {}
       timings[path.relative(radiusRoot, file)] = {
         seconds: Math.round(ms / 100) / 10,
@@ -26,7 +28,7 @@ export default async function* fileTimingReporter(source) {
         passed: event.data.details?.passed !== false,
       }
       writeFileSync(target, `${JSON.stringify(timings, null, 2)}\n`)
-    } else if (event.data.name !== file && ms > (slowest.get(file) ?? 0)) {
+    } else if (!isFile && ms > (slowest.get(file) ?? 0)) {
       slowest.set(file, ms)
     }
   }
