@@ -397,8 +397,24 @@ test('an ssh config host that cannot be added comes back as a sentence with the 
   await assert.rejects(
     addHostForMoves(host, async (options) => {
       assert.deepEqual(options, { target: 'studio', name: 'studio', withoutRadius: true })
-      return { ok: false, kind: 'needs_login', message: 'studio needs a password', hint: null, command: 'radius machine add studio', installable: false }
+      return { ok: false, kind: 'needs_login', message: 'studio needs a password', hint: null, command: 'radius machine add studio --without-radius', installable: false }
     }),
-    /Could not add studio: studio needs a password\. Ask the person to run this in a terminal, then try again: radius machine add studio/u,
+    /Could not add studio: studio needs a password\. Ask the person to run this in a terminal, then try again: radius machine add studio --without-radius/u,
   )
+})
+
+test('an ssh alias that cannot be a machine name is saved under one the CLI makes, and the move uses that name', async () => {
+  const seen: Array<Record<string, unknown>> = []
+  const add = (async (options: Record<string, unknown>) => {
+    seen.push(options)
+    return { ok: true, alreadyAdded: false, installedVersion: null, machine: { name: 'studio-2', target: String(options.target), machineId: `m_${'c'.repeat(32)}`, hostname: 'Studio.local', user: 'me', arch: 'arm64' } }
+  }) as never
+  // Capitals are lowered; longer than 32 characters leaves the naming to the CLI.
+  await addHostForMoves({ name: 'Studio', target: 'Studio', fromSshConfig: true }, add)
+  const added = await addHostForMoves({ name: `studio-${'x'.repeat(30)}`, target: 'long', fromSshConfig: true }, add)
+  assert.deepEqual(seen, [
+    { target: 'Studio', name: 'studio', withoutRadius: true },
+    { target: 'long', withoutRadius: true },
+  ])
+  assert.equal(added.name, 'studio-2')
 })

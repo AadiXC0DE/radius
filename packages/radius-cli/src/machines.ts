@@ -135,8 +135,13 @@ export function assertSshTarget(target: string): void {
 const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/u
 const RESERVED_NAMES = new Set(['local', 'this', 'here'])
 
+/** Whether `name` can be what this Mac calls a machine. */
+export function isMachineName(name: string): boolean {
+  return NAME_PATTERN.test(name) && !RESERVED_NAMES.has(name)
+}
+
 export function assertMachineName(name: string): void {
-  if (!NAME_PATTERN.test(name) || RESERVED_NAMES.has(name)) {
+  if (!isMachineName(name)) {
     throw new MachineError('invalid_name', `"${name}" cannot be a machine name`, {
       hint: 'Use up to 32 lowercase letters, digits, dots, dashes or underscores.',
     })
@@ -449,6 +454,16 @@ function addCommand(target: string, install = false): string {
   return `radius machine add ${shellQuote(target)}${install ? ' --install' : ''}`
 }
 
+/**
+ * An add without Radius there that stopped for a person (a password, a host
+ * key) hands back the command that finishes the same add: without
+ * `--without-radius`, it would log in and then offer to install Radius.
+ */
+function withoutRadiusCommand(error: unknown, target: string): unknown {
+  if (!(error instanceof MachineError) || error.details?.command !== addCommand(target)) return error
+  return new MachineError(error.kind, error.message, { ...error.details, command: `${addCommand(target)} --without-radius` })
+}
+
 /** Turns a failed ssh run into the reason a person can act on. */
 export function classifySshFailure(target: string, result: Pick<SshResult, 'status' | 'stderr' | 'timedOut'>): MachineError {
   const stderr = result.stderr
@@ -696,6 +711,15 @@ export type AddMachineResult = {
 }
 
 export async function addMachine(options: AddMachineOptions): Promise<AddMachineResult> {
+  if (!options.withoutRadius || options.install) return addMachineOnce(options)
+  try {
+    return await addMachineOnce(options)
+  } catch (error) {
+    throw withoutRadiusCommand(error, normalizeSshTarget(options.target))
+  }
+}
+
+async function addMachineOnce(options: AddMachineOptions): Promise<AddMachineResult> {
   const target = normalizeSshTarget(options.target)
   assertSshTarget(target)
   if (options.name !== undefined) assertMachineName(options.name)

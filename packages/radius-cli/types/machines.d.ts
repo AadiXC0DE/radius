@@ -50,6 +50,9 @@ export declare function listSshHosts(): SshHost[]
  * `ssh://host:2222`, everything else is left as typed. What a person typed is
  * matched against `RemoteMachine.target` through this.
  */
+/** Whether `name` can be what this Mac calls a machine (lowercase, up to 32 characters, not `local`). */
+export declare function isMachineName(name: string): boolean
+
 export declare function savedTargetFor(target: string): string
 
 export type AddRemoteMachineFailureKind =

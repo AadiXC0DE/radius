@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { addRemoteMachine, listRemoteMachines, listSshHosts, remoteCommandFor } from '@sandbox-technologies/radius-cli/machines'
+import { addRemoteMachine, isMachineName, listRemoteMachines, listSshHosts, remoteCommandFor } from '@sandbox-technologies/radius-cli/machines'
 
 import type { AgentRuntimeDownloadPlan } from '@main/lib/agent-runtime/binary-installer.ts'
 
@@ -126,7 +126,11 @@ export async function addHostForMoves(
   add: typeof addRemoteMachine = addRemoteMachine,
 ): Promise<RemoteHost> {
   if (!host.fromSshConfig) return host
-  const result = await add({ target: host.target, name: host.name, withoutRadius: true })
+  // Saved under the alias the model was shown when that is a machine name
+  // (ssh aliases may have capitals or be longer); otherwise the CLI makes one.
+  const alias = host.name.toLowerCase()
+  const name = isMachineName(alias) && !listRemoteMachines().some((machine) => machine.name === alias) ? alias : undefined
+  const result = await add({ target: host.target, ...(name ? { name } : {}), withoutRadius: true })
   if (!result.ok) {
     const steps = [result.hint, result.command ? `Ask the person to run this in a terminal, then try again: ${result.command}` : null]
     throw new Error([`Could not add ${host.name}: ${result.message}.`, ...steps].filter(Boolean).join(' '))

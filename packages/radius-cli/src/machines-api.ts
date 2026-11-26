@@ -1,4 +1,4 @@
-import { addMachine, commandConnection, MachineError, normalizeSshTarget, readMachines, type MachineErrorKind } from './machines.js'
+import { addMachine, commandConnection, isMachineName, MachineError, normalizeSshTarget, readMachines, type MachineErrorKind } from './machines.js'
 import { listSshConfigHosts } from './ssh-config.js'
 
 /**
@@ -82,6 +82,9 @@ export function listSshHosts(): SshHost[] {
  * `ssh://host:2222`, everything else is left as typed. What a person typed is
  * matched against `RemoteMachine.target` through this.
  */
+/** Whether `name` can be what this Mac calls a machine (lowercase, up to 32 characters, not `local`). */
+export { isMachineName }
+
 export function savedTargetFor(target: string): string {
   return normalizeSshTarget(target)
 }

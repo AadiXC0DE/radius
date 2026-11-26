@@ -115,6 +115,11 @@ test('targets: nothing that ssh would read as an option or as two words is accep
   assertSshTarget('ssh://me@[::1]:2222')
 })
 
+test('names: what can be a machine name, so the app can tell an ssh alias apart', async () => {
+  const { isMachineName } = await import('../src/machines-api.js')
+  assert.deepEqual(['studio', 'studio-default', 'Studio', 'local', 'a'.repeat(33), 'mac.lan'].map(isMachineName), [true, true, false, false, false, true])
+})
+
 test('names: come from the host, stay whole for IPs, and avoid ones already taken', () => {
   const free = () => false
   assert.equal(defaultMachineName('studio', free), 'studio')
@@ -372,6 +377,14 @@ for (const [scenario, kind, command] of [
     })
   })
 }
+
+test('machine add --without-radius: a login typed by a person is handed back as the same add', async () => {
+  await withFakeSsh(async ({ run, scenario }) => {
+    scenario('denied')
+    const denied = errorDetails((await run(['machine', 'add', 'studio', '--without-radius', '--json'])).stderr)
+    assert.deepEqual([denied.details.kind, denied.details.command], ['needs_login', 'radius machine add studio --without-radius'])
+  })
+})
 
 test('machine add: failures that no terminal command fixes keep their own message', async () => {
   await withFakeSsh(async ({ run, scenario }) => {
@@ -880,6 +893,10 @@ test('the app adds a Mac without asking: success, what needs a terminal, and wha
         assert.equal(result.ok, false)
         if (result.ok) continue
         assert.deepEqual([result.kind, result.command, result.installable], [kind, 'radius machine add studio', false])
+        // Added for agent sessions only: the line finishes that add, and never offers to install Radius there.
+        const bare = await addRemoteMachine({ target: 'studio', withoutRadius: true })
+        assert.equal(bare.ok, false)
+        if (!bare.ok) assert.deepEqual([bare.kind, bare.command], [kind, 'radius machine add studio --without-radius'])
       }
       // No Radius there, or one too old: a yes to installing, not a terminal.
       for (const name of ['missing', 'old'] as const) {
