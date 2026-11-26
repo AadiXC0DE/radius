@@ -216,6 +216,7 @@ function TabsSidebarGroupHeaderRowComponent({
             className="tabs-sidebar__group-name"
           >
             {item.group.name}
+            {item.group.nameLoading ? <span role="status" aria-label="Naming tab group"> · Naming…</span> : null}
           </span>
         )}
         {isWorktreeProjectGroup ? (

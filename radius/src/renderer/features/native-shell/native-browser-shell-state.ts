@@ -194,6 +194,8 @@ export function selectNativeBrowserShellState(
     tabGroups: input.tabGroupSections.map((group) => ({
       id: group.id,
       name: group.name,
+      ...(group.nameLoading ? { nameLoading: true } : {}),
+      ...(group.nameGeneration ? { nameGeneration: group.nameGeneration } : {}),
       tabIds: [...group.tabIds],
       collapsed: group.collapsed,
       ...(group.color ? { color: group.color } : {}),

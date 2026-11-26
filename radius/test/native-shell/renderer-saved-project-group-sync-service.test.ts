@@ -29,6 +29,7 @@ function projectGroup(overrides: Partial<TabGroup> = {}): TabGroup {
     pinned: true,
     projectId: 'project-1',
     nativeGroupId: 9,
+    createdAt: 1,
     ...overrides,
   }
 }

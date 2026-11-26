@@ -341,7 +341,7 @@ final class RadiusTabGroupPreviewTests: XCTestCase {
     let state = RadiusNativeBrowserShellState(
       shellId: "projection",
       tabs: [tab(1), tab(2), tab(3)],
-      tabGroups: [RadiusNativeTabGroup(id: "a", name: "A", tabIds: [2, 3])]
+      tabGroups: [RadiusNativeTabGroup(id: "a", name: "A", tabIds: [2, 3], nameLoading: true, nameGeneration: 2)]
     )
     let source = item("tab:1", tabIds: [1], y: 0)
     let presentation = RadiusTabDragPresentationBuilder.make(source: source)
@@ -374,6 +374,8 @@ final class RadiusTabGroupPreviewTests: XCTestCase {
       [1, 2, 3]
     )
     XCTAssertEqual(projection.ghostItem.groupId, "a")
+    XCTAssertTrue(projection.state.tabGroups.first(where: { $0.id == "a" })?.nameLoading == true)
+    XCTAssertEqual(projection.state.tabGroups.first(where: { $0.id == "a" })?.nameGeneration, 2)
     XCTAssertEqual(projection.ghostItem.kind, .tab)
     XCTAssertEqual(projection.visibleGroupBackgroundId, "a")
     XCTAssertEqual(
@@ -615,7 +617,7 @@ final class RadiusTabGroupPreviewTests: XCTestCase {
       shellId: "group-pin",
       tabs: [tab(1), tab(2), tab(3)],
       tabGroups: [
-        RadiusNativeTabGroup(id: "a", name: "A", tabIds: [1, 2]),
+        RadiusNativeTabGroup(id: "a", name: "A", tabIds: [1, 2], nameLoading: true, nameGeneration: 3),
         RadiusNativeTabGroup(id: "b", name: "B", tabIds: [3], pinned: true),
       ]
     )
@@ -632,6 +634,8 @@ final class RadiusTabGroupPreviewTests: XCTestCase {
     ))
 
     XCTAssertTrue(projection.state.tabGroups.first(where: { $0.id == "a" })?.pinned == true)
+    XCTAssertTrue(projection.state.tabGroups.first(where: { $0.id == "a" })?.nameLoading == true)
+    XCTAssertEqual(projection.state.tabGroups.first(where: { $0.id == "a" })?.nameGeneration, 3)
     XCTAssertEqual(projection.state.tabs.prefix(2).map(\.tabId), [1, 2])
     XCTAssertTrue(projection.state.tabs.prefix(2).allSatisfy(\.pinned))
     let headers = projection.scene.rows.filter { $0.kind == .groupHeader }

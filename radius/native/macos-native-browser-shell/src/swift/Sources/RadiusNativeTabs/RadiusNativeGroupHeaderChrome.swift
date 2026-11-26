@@ -46,6 +46,10 @@ enum RadiusNativeProjectSectionControls {
 struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
   let groupID: String
   let title: String
+  let displayTitle: String
+  let identityEmoji: String?
+  let nameLoading: Bool
+  let nameGeneration: Int?
   let collapsed: Bool
   let project: Bool
   let worktree: Bool
@@ -58,14 +62,50 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
   init(group: RadiusNativeTabGroup, collapsed: Bool, preview: RadiusNativeGroupFaviconPreview,
        projectMenuSectionID: String? = nil) {
     groupID = group.id; title = group.name; self.collapsed = collapsed
+    nameLoading = group.nameLoading
+    nameGeneration = group.nameGeneration
     // Match production exactly. Managed/kind flags do not establish a project.
     project = group.projectId?.isEmpty == false
+    let identity = project ? (emoji: nil as String?, text: group.name) : Self.splitIdentity(group.name)
+    identityEmoji = identity.emoji; displayTitle = identity.text
     worktree = project && group.workspaceKind == "worktree"
     self.preview = preview
     self.projectMenuSectionID = project ? projectMenuSectionID : nil
   }
 
   var showsProjectMenu: Bool { projectMenuSectionID != nil }
+
+  /// Display-only extraction of one complete extended grapheme. Never mutate
+  /// the native name or split a flag, modifier, variation selector or ZWJ chain.
+  static func splitIdentity(_ name: String) -> (emoji: String?, text: String) {
+    guard let first = name.first, isEmojiIdentity(first) else { return (nil, name) }
+    return (String(first), String(name.dropFirst()).trimmingCharacters(in: .whitespaces))
+  }
+
+  private static func isEmojiIdentity(_ character: Character) -> Bool {
+    let scalars = Array(character.unicodeScalars)
+    let values = scalars.map(\.value)
+    if values.count == 2 && values.allSatisfy({ (0x1F1E6...0x1F1FF).contains($0) }) { return true }
+    if let first = values.first, first == 0x23 || first == 0x2A || (0x30...0x39).contains(first) {
+      return values == [first, 0x20E3] || values == [first, 0xFE0F, 0x20E3]
+    }
+    if values.first == 0x1F3F4 && values.last == 0xE007F && values.count > 2 {
+      return values.dropFirst().dropLast().allSatisfy { (0xE0061...0xE007A).contains($0) }
+    }
+    var needsBase = true
+    var modifierAllowed = false
+    for scalar in scalars {
+      if needsBase {
+        guard scalar.properties.isEmoji, !scalar.properties.isEmojiModifier,
+          scalar.value > 0x7F, !(0x1F1E6...0x1F1FF).contains(scalar.value) else { return false }
+        needsBase = false; modifierAllowed = scalar.properties.isEmojiModifierBase
+      } else if scalar.value == 0x200D { needsBase = true }
+      else if scalar.value == 0xFE0F { continue }
+      else if scalar.properties.isEmojiModifier && modifierAllowed { modifierAllowed = false }
+      else { return false }
+    }
+    return !needsBase
+  }
   var projectMenuLabel: String { "Project settings for \(title)" }
 
   var leadingGlyph: RadiusNativeTabChromeGlyph? {

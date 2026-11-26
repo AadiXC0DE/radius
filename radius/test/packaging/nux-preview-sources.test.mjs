@@ -5,6 +5,20 @@ import { test } from 'node:test'
 const native = new URL('../../native/', import.meta.url)
 const read = (path) => readFileSync(new URL(path, native), 'utf8')
 
+test('both sidebar previews compile the group-header naming artwork dependency', () => {
+  const header = read('macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs/RadiusNativeGroupHeaderView.swift')
+  assert.match(header, /RadiusNativeGroupNameSkeletonView/)
+  for (const path of [
+    'macos-settings/import-prototype/build-nux-preview.sh',
+    '../scripts/dev-import-prototype.sh',
+  ]) {
+    const build = read(path)
+    assert.ok(build.includes('"$browser_sources/RadiusNativeGroupHeaderView.swift"'))
+    assert.ok(build.includes('"$browser_sources/RadiusNativeGroupNameSkeletonView.swift"'),
+      `${path} must compile the naming artwork alongside the shared group header`)
+  }
+})
+
 test('NUX preview compiles the shared pane-header appearance and motion dependency', () => {
   const build = read('macos-settings/import-prototype/build-nux-preview.sh')
   const picker = read('macos-settings/import-prototype/prepare-nux-picker.py')

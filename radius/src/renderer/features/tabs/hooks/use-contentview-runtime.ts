@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { startAutomaticGroupTitles } from '../groups/automatic-group-title'
 import { siteContentSettingPattern } from '@shared/site-menu/content-setting-pattern'
 import { getBrowserFocusIntent, isCurrentBrowserFocusIntent, publishBrowserFocusIntent, requestBrowserFocus, subscribeBrowserFocusIntent } from '@renderer/features/navigation/lib/browser-focus-intent'
 import type { BrowserFocusIntent } from '@shared/tabs/browser-focus-intent'
@@ -1121,6 +1122,10 @@ export function useContentViewRuntime(options: {
   const isTabClosing = rendererTabCloseService.isClosing
   const didAttemptRestoreRef = React.useRef(false)
   const workspaceModel = getRendererTabWorkspaceModel()
+  React.useEffect(() => {
+    if (!enabled) return
+    return startAutomaticGroupTitles(workspaceModel, { privateWindow: offTheRecord })
+  }, [enabled, offTheRecord, workspaceModel])
   const workspaceModelRef = React.useRef(workspaceModel)
   const workspaceSnapshot = React.useSyncExternalStore(
     workspaceModel.subscribe,

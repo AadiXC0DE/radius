@@ -147,6 +147,22 @@ function makeProjects(calls: string[]): Pick<
   }
 }
 
+test('New Group with Tab does not turn a generated default into an explicit name', async () => {
+  const calls: string[] = []
+  const actions = makeActions(calls)
+  const creations: unknown[][] = []
+  actions.createGroupWithTab = (...args) => { creations.push(args); return 'new-group' }
+  const service = new NativeBrowserShellContextMenuService(
+    () => actions,
+    makeHost({ action: 'new-group-with-tab' }, calls),
+    makeHoverCard(calls),
+    makeProjects(calls),
+  )
+  await service.openTab(tabIntent())
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(creations, [[1]])
+})
+
 test('tab context menu converts coordinates and routes split movement semantically', async () => {
   const calls: string[] = []
   const service = new NativeBrowserShellContextMenuService(

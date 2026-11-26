@@ -75,6 +75,20 @@ final class NativeBrowserAppKitProjectionTests: XCTestCase {
     XCTAssertThrowsError(try projection(value))
   }
 
+  @MainActor func testGroupNameLoadingIsPresentationOnlyAndCannotFollowAStaleName() async throws {
+    let value = try await observation()
+    let group = try XCTUnwrap(value.catalog.groups.first)
+    for name in [group.title, "stale name"] {
+      let state = try projection(value, shell: .init(shellId: "test", tabGroups: [
+        .init(id: "g", name: name, tabIds: [100, 101], nameLoading: true, nameGeneration: 2),
+      ]), groupIDs: [group.id: "g"])
+      XCTAssertEqual(state.tabGroups[0].name, group.title)
+      XCTAssertEqual(state.tabGroups[0].nameLoading, name == group.title)
+      XCTAssertEqual(state.tabGroups[0].nameGeneration, name == group.title ? 2 : nil)
+      XCTAssertEqual(state.tabGroups[0].tabIds, [100, 101])
+    }
+  }
+
   @MainActor func testEmptyWindowDoesNotInventPageOrViewport() async throws {
     let value = try await observation(empty: true)
     let state = try projection(value)

@@ -180,6 +180,8 @@ export const NATIVE_BROWSER_SHELL_MODEL_FIELDS = {
   tabGroup: [
     'id',
     'name',
+    'nameLoading',
+    'nameGeneration',
     'tabIds',
     'collapsed',
     'color',

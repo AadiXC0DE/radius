@@ -70,6 +70,8 @@ public enum RadiusNativeShellProtocol {
     "tabGroup": [
       "id",
       "name",
+      "nameLoading",
+      "nameGeneration",
       "tabIds",
       "collapsed",
       "color",

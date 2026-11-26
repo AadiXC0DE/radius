@@ -81,6 +81,8 @@ export interface NativeBrowserShellTab {
 export interface NativeBrowserShellTabGroup {
   id: string
   name: string
+  nameLoading?: boolean
+  nameGeneration?: number
   tabIds: number[]
   collapsed: boolean
   color?: string

@@ -795,7 +795,9 @@ public enum RadiusTabDragSceneProjector {
         workspaceKind: group.workspaceKind,
         emptyGroupOrderIndex: group.id == source.groupId && tabIds.isEmpty
           ? sourceEmptyGroupOrderIndex
-          : group.emptyGroupOrderIndex
+          : group.emptyGroupOrderIndex,
+        nameLoading: group.nameLoading,
+        nameGeneration: group.nameGeneration
       )
     }.filter { group in
       !group.tabIds.isEmpty || group.kind == "project-chat"
@@ -967,7 +969,9 @@ public enum RadiusGroupDragSceneProjector {
       projectId: sourceGroup.projectId,
       workspaceKind: sourceGroup.workspaceKind,
       emptyGroupOrderIndex: sourceGroup.tabIds.isEmpty
-        ? drop.index : sourceGroup.emptyGroupOrderIndex
+        ? drop.index : sourceGroup.emptyGroupOrderIndex,
+      nameLoading: sourceGroup.nameLoading,
+      nameGeneration: sourceGroup.nameGeneration
     )
     var projectedGroups = state.tabGroups.filter { $0.id != groupId }
     let sameSectionIndices = projectedGroups.indices.filter {

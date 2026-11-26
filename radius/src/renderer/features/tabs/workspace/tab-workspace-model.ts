@@ -785,6 +785,41 @@ export class TabWorkspaceModel {
   private coherentPublishScheduled = false
   private coherentPublishDeferred = false
   private untouchedAutoReplacementTabId: number | null = null
+  // Session-local eligibility: restored/explicitly named groups are never
+  // inferred to be automatic from their display text (even "Group 1").
+  private readonly automaticGroupNames = new Map<string, { name: string; tabIds?: readonly number[] }>()
+
+  canAutomaticallyNameGroup(groupId: string): boolean {
+    const originalName = this.automaticGroupNames.get(groupId)
+    return originalName !== undefined &&
+      this.pending.groups.some((group) => group.id === groupId && group.name === originalName.name)
+  }
+
+  automaticallyNamedGroupTabIds(groupId: string): readonly number[] | undefined {
+    return this.automaticGroupNames.get(groupId)?.tabIds
+  }
+
+  /** Ephemeral presentation only: never stored in Chromium's group metadata. */
+  setGroupNameLoading(groupId: string, loading: boolean): void {
+    const target = this.pending.groups.find((group) => group.id === groupId)
+    if (!target || Boolean(target.nameLoading) === loading) return
+    this.foldWorkspaceChange({ groups: this.pending.groups.map((group) => {
+      if (group.id !== groupId) return group
+      const { nameLoading: _loading, ...rest } = group
+      return loading ? { ...rest, nameLoading: true } : rest
+    }) })
+  }
+
+  private stopAutomaticallyNamingGroup(groupId: string): void {
+    this.automaticGroupNames.delete(groupId)
+    const target = this.pending.groups.find(group => group.id === groupId)
+    if (!target || (target.nameLoading === undefined && target.nameGeneration === undefined)) return
+    this.foldWorkspaceChange({ groups: this.pending.groups.map(group => {
+      if (group.id !== groupId) return group
+      const { nameLoading: _loading, nameGeneration: _generation, ...rest } = group
+      return rest
+    }) })
+  }
 
   bindNativeCapabilities(capabilities: WorkspaceNativeCapabilities): void {
     this.native = capabilities
@@ -1670,8 +1705,14 @@ export class TabWorkspaceModel {
   renameGroup(
     groupId: string,
     name: string,
-    options: { expectedRevision?: number; project?: Pick<TabGroup, 'projectId' | 'workspaceKind'> } = {},
+    options: { expectedRevision?: number; project?: Pick<TabGroup, 'projectId' | 'workspaceKind'>; automatic?: boolean } = {},
   ): readonly TabGroup[] | null {
+    if (options.automatic && !this.canAutomaticallyNameGroup(groupId)) return null
+    // Manual intent cancels a suggestion even on native failure. Automatic
+    // failure must remain eligible for retry after the next native update.
+    if (!options.automatic) {
+      this.stopAutomaticallyNamingGroup(groupId)
+    }
     const groups = this.pending.groups
     const target = groups.find((candidate) => candidate.id === groupId) ?? null
     if (!target) return null
@@ -1679,9 +1720,12 @@ export class TabWorkspaceModel {
       group.id === groupId && options.project
         ? { ...group, ...options.project, savedGroupId: group.projectId === options.project.projectId ? group.savedGroupId : undefined }
         : group,
-    )
+    ).map(group => options.automatic && group.id === groupId
+      ? { ...group, nameGeneration: (target.nameGeneration ?? 0) + 1 }
+      : group)
     const renamed = nextGroups.find((candidate) => candidate.id === groupId) ?? target
     const nativeGroupId = this.native?.resolveLiveNativeGroupId(target ?? groupId) ?? null
+    if (options.automatic && (nativeGroupId === null || nativeGroupId <= 0 || !this.native)) return null
     if (nativeGroupId !== null && this.native) {
       try {
         this.native.applyTransaction({
@@ -1702,6 +1746,7 @@ export class TabWorkspaceModel {
         return null
       }
     }
+    if (options.automatic) this.automaticGroupNames.set(groupId, { name: renamed.name, tabIds: [...target.tabIds] })
     this.foldWorkspaceChange(
       { groups: nextGroups },
       { source: 'radius', label: 'workspace.rename-group' },
@@ -1723,6 +1768,7 @@ export class TabWorkspaceModel {
     project?: Pick<TabGroup, 'projectId' | 'workspaceKind'>
     tabMetadata: readonly { tabId: number; metadata: unknown }[]
   }): Promise<WorkspaceGroupRenameOutcome | null> {
+    this.stopAutomaticallyNamingGroup(input.groupId)
     if (!this.native) return null
     const name = input.name.trim()
     if (!name) return null
@@ -2828,6 +2874,10 @@ export class TabWorkspaceModel {
       },
       { source: 'radius', label: 'workspace.create-group-with-tab' },
     )
+    if (options?.name === undefined && !options?.managed && !options?.projectId &&
+        (!options?.kind || options.kind === 'user')) {
+      this.automaticGroupNames.set(createdGroupId, { name: groupName })
+    }
     return { groupId: createdGroupId, groups: nextGroups }
   }
 
@@ -3484,6 +3534,10 @@ export class TabWorkspaceModel {
       this.foldWorkspaceChange(changedContainers)
     }
     if (this.published === this.pending) return
+    const liveGroupIds = new Set(this.pending.groups.map((group) => group.id))
+    for (const groupId of this.automaticGroupNames.keys()) {
+      if (!liveGroupIds.has(groupId) || !this.canAutomaticallyNameGroup(groupId)) this.automaticGroupNames.delete(groupId)
+    }
     this.published = this.pending
     for (const listener of [...this.listeners]) {
       listener(this.published)

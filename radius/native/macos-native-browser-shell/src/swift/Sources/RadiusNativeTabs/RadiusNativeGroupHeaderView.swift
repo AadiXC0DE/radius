@@ -13,6 +13,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   private var naturalTitleWidth: CGFloat = 0
   private let worktree = RadiusNativeGroupWorktreeMark()
   private let folderIcon = RadiusNativeProjectFolderIconView(frame: .zero)
+  private let emojiIcon = RadiusNativeGroupEmojiIdentityView(frame: .zero)
   private let preview: RadiusNativeGroupFaviconPreviewView
   private var state: RadiusNativeGroupHeaderChrome?
   private var area: NSTrackingArea?
@@ -31,6 +32,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   var onCommand: ((RadiusNativeGroupCommand) -> Void)?
   var onProjectMenu: ((String, NSView) -> Void)?
   var onInput: ((NSEvent) -> Void)?
+  private let nameSkeleton = RadiusNativeGroupNameSkeletonView(frame: .zero)
 
   init(rasterizer: RadiusNativeGroupFaviconRasterizer) {
     preview = RadiusNativeGroupFaviconPreviewView(rasterizer: rasterizer)
@@ -42,6 +44,15 @@ final class RadiusNativeGroupHeaderView: NSView {
     label.setAccessibilityElement(false)
     disclosure.alignsGlyphToLeadingEdge = true
     for view in [leading, label, worktree, disclosure, projectMenu, trailing] { addSubview(view) }
+    addSubview(nameSkeleton)
+    nameSkeleton.onVisualStateChanged = { [weak self] in
+      guard let self else { return }
+      self.label.isHidden = self.nameSkeleton.replacesTitle
+    }
+    preview.onArtworkChanged = { [weak self] in
+      guard let self, self.nameSkeleton.phase != .idle else { return }
+      self.needsLayout = true
+    }
     projectMenu.title = ""
     projectMenu.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
     projectMenu.imagePosition = .imageOnly
@@ -55,6 +66,8 @@ final class RadiusNativeGroupHeaderView: NSView {
     RadiusNativeTooltip.install(on: projectMenu, title: "Project settings")
     leading.addSubview(preview)
     leading.addSubview(folderIcon)
+    leading.addSubview(emojiIcon)
+    emojiIcon.isHidden = true
     folderIcon.isHidden = true
     leading.onHoverChanged = { [weak preview = preview] hovered in preview?.alphaValue = hovered ? 1 : 0.75 }
     for button in [leading, disclosure, trailing] {
@@ -84,7 +97,7 @@ final class RadiusNativeGroupHeaderView: NSView {
     didSet {
       // An ancestor's hidden state does not call the preview's observer.
       // Resume only from apply, after the current group value is installed.
-      if isHidden { preview.isHidden = true }
+      if isHidden { preview.isHidden = true; nameSkeleton.stopMotion() }
     }
   }
 
@@ -105,10 +118,13 @@ final class RadiusNativeGroupHeaderView: NSView {
     state = next; self.rowFocused = rowFocused; self.dragging = dragging; self.reducedMotion = reducedMotion
     self.draggingFromThisGroup = draggingFromThisGroup
     self.dark = dark
-    if previous?.title != next.title {
-      label.stringValue = next.title
-      naturalTitleWidth = ceil((next.title as NSString).size(withAttributes: [.font: label.font]).width)
+    if previous?.displayTitle != next.displayTitle {
+      label.stringValue = next.displayTitle
+      naturalTitleWidth = ceil((next.displayTitle as NSString).size(withAttributes: [.font: label.font]).width)
     }
+    emojiIcon.emoji = next.identityEmoji ?? ""
+    emojiIcon.isHidden = next.identityEmoji == nil
+    emojiIcon.setAccessibilityIdentifier("radius.native-shell.group.\(next.groupID).emoji")
     if colorChanged { label.textColor = NSColor(cgColor: RadiusNativeGroupHeaderPalette.foreground(dark: dark).chromeCGColor)! }
     for button in [leading, disclosure, trailing] {
       button.interactionIdentity = next.activationIdentity(for: button === trailing ? next.trailingCommand : .toggleCollapsed)
@@ -122,6 +138,7 @@ final class RadiusNativeGroupHeaderView: NSView {
     folderIcon.isHidden = !next.project
     leading.setAccessibilityExpanded(!next.collapsed)
     leading.setAccessibilityValue(next.collapsed ? 0 : 1)
+    leading.setAccessibilityLabel("\(next.toggleLabel): \(next.title)")
     leading.toolTip = next.toggleLabel
     disclosure.isHidden = next.showsProjectMenu
     projectMenu.isHidden = !next.showsProjectMenu
@@ -138,7 +155,7 @@ final class RadiusNativeGroupHeaderView: NSView {
     trailing.toolTip = next.project ? "New tab in group" : "Close tab group"
     worktree.isHidden = !next.worktree
     worktree.dark = dark
-    let previewVisible = next.leadingGlyph == nil
+    let previewVisible = next.leadingGlyph == nil && next.identityEmoji == nil
     if previewVisible {
       preview.apply(next.preview, dark: dark)
       preview.alphaValue = leading.isPointerHovered ? 1 : 0.75
@@ -146,7 +163,10 @@ final class RadiusNativeGroupHeaderView: NSView {
     preview.isHidden = !previewVisible
     if previous?.groupID != next.groupID { pointerFocusOwner = nil; refreshPointer() }
     else if visibilityContextChanged { updateVisibility(animated: false) }
-    if previous != next || geometryChanged { needsLayout = true }
+    // Lifetime is updated only after current title/icon metadata. Artwork waits
+    // for layout below, so completion cannot snapshot the previous group name.
+    updateNameProgress(next, dark: dark, reducedMotion: reducedMotion)
+    if previous != next || geometryChanged || colorChanged || visibilityContextChanged { needsLayout = true }
   }
 
   override func layout() {
@@ -155,12 +175,17 @@ final class RadiusNativeGroupHeaderView: NSView {
     let boxes = state.geometry(in: bounds, metrics: metrics, appearance: appearanceTokens,
       naturalTitleWidth: naturalTitleWidth)
     leading.frame = boxes.leading; label.frame = boxes.title
+    // Full header extent, including identity and trailing controls; never rows.
+    // The overlay owns no hit targets and does not change any S07 geometry.
+    nameSkeleton.frame = bounds
     disclosure.frame = boxes.disclosure; trailing.frame = boxes.trailing; worktree.frame = boxes.worktree
     projectMenu.frame = boxes.disclosure
     preview.frame = CGRect(x: 2, y: 1, width: 22, height: 22)
+    emojiIcon.frame = preview.frame
     // 20pt canvas / 17pt visible ink, centered on the existing favicon column.
     // The 26×24 disclosure hit target and title edge are unchanged.
     folderIcon.frame = CGRect(x: leading.bounds.midX - 10, y: leading.bounds.midY - 10, width: 20, height: 20)
+    refreshNamingArtwork()
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -195,6 +220,41 @@ final class RadiusNativeGroupHeaderView: NSView {
       options: [.mouseEnteredAndExited, .activeInKeyWindow, .enabledDuringMouseDrag], owner: self, userInfo: nil)
     addTrackingArea(next); area = next; super.updateTrackingAreas(); refreshPointer()
   }
+
+  private func updateNameProgress(_ next: RadiusNativeGroupHeaderChrome, dark: Bool, reducedMotion: Bool) {
+    nameSkeleton.apply(groupID: next.groupID, loading: next.nameLoading, generation: next.nameGeneration,
+      title: next.title, dark: dark, reducedMotion: reducedMotion)
+    leading.setAccessibilityHelp(next.nameLoading ? "Naming tab group" : nil)
+  }
+
+  private func refreshNamingArtwork() {
+    guard nameSkeleton.phase != .idle, window != nil else { return }
+    // Capture at backing resolution only on layout/metadata changes, never per
+    // animation frame. No full-window/user content snapshot is involved.
+    let scale = window?.backingScaleFactor ?? 1
+    let title = RadiusNativeTransparentArtwork.render(label, scale: scale)
+    let width = Int(ceil(bounds.width * scale)), height = Int(ceil(bounds.height * scale))
+    guard width > 0, height > 0,
+      let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { nameSkeleton.cancel(); return }
+    // Draw the leaf icon itself, never NSButton/ancestor hover/background ink.
+    for view in [preview, folderIcon, emojiIcon] where !view.isHidden && view.alphaValue > 0 {
+      guard let image = RadiusNativeTransparentArtwork.render(view, scale: scale) else { continue }
+      let box = view.convert(view.bounds, to: self)
+      context.setAlpha(view.alphaValue)
+      context.draw(image, in: CGRect(x: box.minX * scale,
+        y: (bounds.height - box.maxY) * scale, width: box.width * scale, height: box.height * scale))
+    }
+    nameSkeleton.setArtwork(title: title, titleFrame: label.frame,
+      identity: context.makeImage(), scale: scale)
+    label.isHidden = nameSkeleton.replacesTitle
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    if nameSkeleton.phase != .idle { needsLayout = true }
+  }
   override func mouseEntered(with event: NSEvent) { setPointerHovered(true) }
   override func mouseExited(with event: NSEvent) { setPointerHovered(false) }
   func setPointerHovered(_ next: Bool) {
@@ -202,6 +262,7 @@ final class RadiusNativeGroupHeaderView: NSView {
     hovered = next; updateVisibility(animated: true)
   }
   override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow == nil { nameSkeleton.cancel() }
     for observer in keyObservers { NotificationCenter.default.removeObserver(observer) }
     keyObservers.removeAll(); hovered = false; rowFocused = false; pointerFocusOwner = nil
     updateVisibility(animated: false)
@@ -244,6 +305,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   }
 
   private func updateVisibility(animated: Bool) {
+    if nameSkeleton.phase != .idle { needsLayout = true }
     let parentFocused = superview.map { window?.firstResponder === $0 } ?? false
     let controlFocused = (window?.firstResponder as? NSView).map { $0.isDescendant(of: self) } == true
     // Ordinary groups keep their disclosure visible beside the title; Close
@@ -295,7 +357,22 @@ private final class RadiusNativeGroupWorktreeMark: NSView {
   }
 }
 
-private final class RadiusNativeGroupFaviconPreviewView: NSView {
+final class RadiusNativeGroupEmojiIdentityView: NSView {
+  var emoji = "" { didSet { if emoji != oldValue { needsDisplay = true } } }
+  override init(frame: NSRect) { super.init(frame: frame); setAccessibilityElement(false) }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func draw(_ dirtyRect: NSRect) {
+    guard !emoji.isEmpty else { return }
+    let value = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 17)])
+    let size = value.size()
+    value.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
+  }
+}
+
+final class RadiusNativeGroupFaviconPreviewView: NSView {
+  var onArtworkChanged: (() -> Void)?
   private let rasterizer: RadiusNativeGroupFaviconRasterizer
   private var value = RadiusNativeGroupFaviconPreview()
   private var images: [NSImage?] = []
@@ -354,7 +431,7 @@ private final class RadiusNativeGroupFaviconPreviewView: NSView {
         // Wrapping already-decoded pixels does not parse/decode image data on
         // the UI thread. The view retains at most its visible3/4 representations.
         self.images[index] = pixels?.makeImage().map { NSImage(cgImage: $0, size: NSSize(width: request.pixels, height: request.pixels)) }
-        self.resolved[index] = true; self.needsDisplay = true
+        self.resolved[index] = true; self.needsDisplay = true; self.onArtworkChanged?()
       })
     }
   }

@@ -25,6 +25,8 @@ final class RadiusNativeShellProtocolTests: XCTestCase {
 
     let groups = try XCTUnwrap(object["tabGroups"] as? [[String: Any]])
     assertFields(try XCTUnwrap(groups.first), model: "tabGroup")
+    XCTAssertEqual(groups.first?["nameLoading"] as? Bool, true)
+    XCTAssertEqual(groups.first?["nameGeneration"] as? Int, 2)
 
     let sections = try XCTUnwrap(object["tabSections"] as? [[String: Any]])
     assertFields(try XCTUnwrap(sections.first), model: "tabSection")

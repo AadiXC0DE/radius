@@ -81,7 +81,7 @@ function getPromptApiLanguageModel(): PromptApiLanguageModelConstructor | null {
   const candidate =
     (globalThis as { LanguageModel?: unknown }).LanguageModel ??
     browserWindow?.LanguageModel
-  if (!candidate || typeof candidate !== 'object') return null
+  if (!candidate || (typeof candidate !== 'object' && typeof candidate !== 'function')) return null
 
   const languageModel = candidate as Partial<PromptApiLanguageModelConstructor>
   if (typeof languageModel.availability !== 'function' || typeof languageModel.create !== 'function') {
@@ -99,7 +99,7 @@ function extractPromptApiText(result: string | PromptApiLanguageModelContent[]):
   return text || null
 }
 
-function cleanPromptApiTitle(raw: string, maxLength: number): string | null {
+function cleanPromptApiTitle(raw: string, maxLength: number, graphemeSafe = false): string | null {
   if (raw.includes(CHROMIUM_ECHO_AI_PREFIX)) return null
   const lowerRaw = raw.toLowerCase()
   if (lowerRaw.includes(CHAT_TITLE_SYSTEM_PROMPT.toLowerCase())) return null
@@ -114,10 +114,22 @@ function cleanPromptApiTitle(raw: string, maxLength: number): string | null {
     .replace(/\s+/g, ' ')
     .trim()
   if (!title) return null
+  if (graphemeSafe) return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(title),
+    ({ segment }) => segment).slice(0, maxLength).join('').trim()
   return title.length > maxLength ? title.slice(0, maxLength).trim() : title
 }
 
-async function generatePromptApiTitle(options: GenerateTitleOptions): Promise<GenerateTitleResult> {
+// Shared local naming path. Automatic browser metadata must never fall through
+// to the hosted chat endpoint (which receives conversation content).
+export async function generatePromptApiTitle(
+  options: Pick<GenerateTitleOptions, 'userMessage' | 'maxLength'> & {
+    systemPrompt?: string
+    availableOnly?: boolean
+    signal?: AbortSignal
+    messageMaxLength?: number
+    graphemeSafe?: boolean
+  },
+): Promise<GenerateTitleResult> {
   const languageModel = getPromptApiLanguageModel()
   if (!languageModel) return { title: null }
 
@@ -128,19 +140,29 @@ async function generatePromptApiTitle(options: GenerateTitleOptions): Promise<Ge
   let timeoutId: ReturnType<typeof setTimeout> | null = null
   try {
     const availability = await languageModel.availability()
-    if (availability === 'unavailable') return { title: null }
+    options.signal?.throwIfAborted()
+    if (availability === 'unavailable' || (options.availableOnly && availability !== 'available')) {
+      return { title: null }
+    }
 
     const abortController = typeof AbortController === 'function' ? new AbortController() : null
+    const signal = options.signal && abortController
+      ? AbortSignal.any([options.signal, abortController.signal])
+      : options.signal ?? abortController?.signal
     timeoutId = setTimeout(() => abortController?.abort(), PROMPT_API_TITLE_TIMEOUT_MS)
+    const messageLimit = typeof options.messageMaxLength === 'number' && Number.isFinite(options.messageMaxLength)
+      ? Math.min(8_192, Math.max(1, Math.floor(options.messageMaxLength)))
+      : PROMPT_API_MESSAGE_MAX_LENGTH
     const truncatedMessage =
-      userMessage.length > PROMPT_API_MESSAGE_MAX_LENGTH
-        ? `${userMessage.slice(0, PROMPT_API_MESSAGE_MAX_LENGTH)}...`
+      userMessage.length > messageLimit
+        ? `${userMessage.slice(0, messageLimit)}...`
         : userMessage
 
     session = await languageModel.create({
-      initialPrompts: [{ role: 'system', content: CHAT_TITLE_SYSTEM_PROMPT }],
-      ...(abortController ? { signal: abortController.signal } : {}),
+      initialPrompts: [{ role: 'system', content: options.systemPrompt ?? CHAT_TITLE_SYSTEM_PROMPT }],
+      ...(signal ? { signal } : {}),
     })
+    signal?.throwIfAborted()
     const rawResult = await session.prompt(
       [
         {
@@ -148,10 +170,14 @@ async function generatePromptApiTitle(options: GenerateTitleOptions): Promise<Ge
           content: `User message:\n${truncatedMessage}\n\nTitle:`,
         },
       ],
-      abortController ? { signal: abortController.signal } : undefined,
+      signal ? { signal } : undefined,
     )
     const rawTitle = extractPromptApiText(rawResult)
-    const title = rawTitle ? cleanPromptApiTitle(rawTitle, options.maxLength ?? DEFAULT_TITLE_MAX_LENGTH) : null
+    const echoesCustomPrompt = options.systemPrompt && rawTitle?.toLowerCase().includes(
+      options.systemPrompt.split('.')[0].toLowerCase(),
+    )
+    const title = rawTitle && !echoesCustomPrompt
+      ? cleanPromptApiTitle(rawTitle, options.maxLength ?? DEFAULT_TITLE_MAX_LENGTH, options.graphemeSafe) : null
     return { title }
   } catch (error) {
     return { title: null, error: error instanceof Error ? error.message : String(error) }

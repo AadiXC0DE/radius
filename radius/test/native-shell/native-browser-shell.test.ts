@@ -22,6 +22,19 @@ import {
   type NativeBrowserShellIntent,
 } from '../../src/shared/native-shell/contracts.ts'
 
+test('pending group naming reaches the native projection without changing emoji-only names', () => {
+  const { input } = nativeShellTestState()
+  const group = { id: 'naming', name: '🧑🏽‍🚀', tabIds: [input.tabs[0].tabId], collapsed: true, createdAt: 1, nameGeneration: 2 }
+  for (const loading of [true, false]) {
+    const state = sanitizeNativeBrowserShellState(selectNativeBrowserShellState({ ...input,
+      tabGroupSections: [{ ...group, ...(loading ? { nameLoading: true } : {}) }],
+    }))
+    assert.equal(state.tabGroups[0].name, '🧑🏽‍🚀')
+    assert.equal(state.tabGroups[0].nameLoading, loading ? true : undefined)
+    assert.equal(state.tabGroups[0].nameGeneration, 2)
+  }
+})
+
 test('a refused move preserves rejection diagnostics and only a successful retry acknowledges revisions', async () => {
   const { state, tabs } = nativeShellTestState()
   const originalOrder = tabs.map(tab => tab.tabId)
@@ -1535,7 +1548,7 @@ test('native group rename waits for the committed Electron revision', async () =
 test('native unpin preserves pinned-group semantics', async () => {
   const base = nativeShellTestState()
   const tabs = base.tabs.map((tab) => tab.tabId === 2 ? { ...tab, pinned: true } : tab)
-  const group = { ...base.group, managed: false, tabIds: [2] }
+  const group = { ...base.group, managed: false, pinned: base.group.pinned === true, tabIds: [2] }
   const calls: string[] = []
   const actions = {
     tabs,

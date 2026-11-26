@@ -97,7 +97,9 @@ enum RadiusNativeBrowserProjection {
         collapsed: group.collapsed, color: colors[Int(group.color)],
         pinned: !children.isEmpty && children.allSatisfy { $0.flags.contains(.pinned) },
         kind: annotation?.kind, managed: annotation?.managed ?? false, projectId: annotation?.projectId,
-        workspaceKind: annotation?.workspaceKind, emptyGroupOrderIndex: annotation?.emptyGroupOrderIndex)
+        workspaceKind: annotation?.workspaceKind, emptyGroupOrderIndex: annotation?.emptyGroupOrderIndex,
+        nameLoading: annotation?.nameLoading == true && annotation?.name == group.title,
+        nameGeneration: annotation?.name == group.title ? annotation?.nameGeneration : nil)
     }
     // Product publications may trail a committed close. Membership is engine
     // authority: closed IDs cannot keep a group populated or reject a close.

@@ -89,6 +89,8 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
 public struct RadiusNativeTabGroup: Codable, Equatable, Identifiable, Sendable {
   public let id: String
   public let name: String
+  public let nameLoading: Bool
+  public let nameGeneration: Int?
   public let tabIds: [Int]
   public let collapsed: Bool
   public let color: String?
@@ -110,10 +112,14 @@ public struct RadiusNativeTabGroup: Codable, Equatable, Identifiable, Sendable {
     managed: Bool = false,
     projectId: String? = nil,
     workspaceKind: String? = nil,
-    emptyGroupOrderIndex: Int? = nil
+    emptyGroupOrderIndex: Int? = nil,
+    nameLoading: Bool = false,
+    nameGeneration: Int? = nil
   ) {
     self.id = id
     self.name = name
+    self.nameLoading = nameLoading
+    self.nameGeneration = nameGeneration
     self.tabIds = tabIds
     self.collapsed = collapsed
     self.color = color
@@ -128,6 +134,8 @@ public struct RadiusNativeTabGroup: Codable, Equatable, Identifiable, Sendable {
   private enum CodingKeys: String, CodingKey {
     case id
     case name
+    case nameLoading
+    case nameGeneration
     case tabIds
     case collapsed
     case color
@@ -143,6 +151,8 @@ public struct RadiusNativeTabGroup: Codable, Equatable, Identifiable, Sendable {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     id = try values.decode(String.self, forKey: .id)
     name = try values.decodeIfPresent(String.self, forKey: .name) ?? "Tab Group"
+    nameLoading = try values.decodeIfPresent(Bool.self, forKey: .nameLoading) ?? false
+    nameGeneration = try values.decodeIfPresent(Int.self, forKey: .nameGeneration)
     tabIds = try values.decodeIfPresent([Int].self, forKey: .tabIds) ?? []
     collapsed = try values.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
     color = try values.decodeIfPresent(String.self, forKey: .color)

@@ -817,6 +817,7 @@ import {
   createChatImageAttachmentsFromPaths,
 } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
+import { registerTabGroupMetadataHandlers } from '@main/lib/tabs/tab-group-metadata'
 import { registerLiveBrowserTabIdsHandler } from '@main/windows/live-browser-tab-ids'
 import { flushSessionsStorage, liveWindowSessions, registerDurableStateFlushHandler } from '@main/lib/storage/durable-state-flush'
 import { registerChatApplicationIconHandlers } from '@main/lib/chat/application-icons'
@@ -7861,6 +7862,8 @@ app.whenReady().then(async () => {
     },
   )
   registerChatTitleHandlers()
+  const disposeTabGroupMetadata = registerTabGroupMetadataHandlers()
+  app.once('will-quit', disposeTabGroupMetadata)
   const completeStartupTabRestore = registerLiveBrowserTabIdsHandler(() => (
     profileRegistry.listProfiles().flatMap(profile => readPersistedBrowserTabIds(profile.id))
   ))
