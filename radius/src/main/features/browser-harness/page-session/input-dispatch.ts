@@ -301,6 +301,8 @@ const MAC_NAVIGATION_COMMANDS: Record<string, string[]> = {
   'alt+ArrowDown': ['moveToEndOfParagraph'],
   'alt+shift+ArrowLeft': ['moveWordLeftAndModifySelection'],
   'alt+shift+ArrowRight': ['moveWordRightAndModifySelection'],
+  'alt+shift+ArrowUp': ['moveParagraphBackwardAndModifySelection'],
+  'alt+shift+ArrowDown': ['moveParagraphForwardAndModifySelection'],
   'meta+Backspace': ['deleteToBeginningOfLine'],
   'alt+Backspace': ['deleteWordBackward'],
   'alt+Delete': ['deleteWordForward'],

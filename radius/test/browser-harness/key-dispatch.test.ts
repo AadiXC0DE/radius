@@ -65,6 +65,8 @@ test('macOS navigation shortcuts carry their AppKit editor commands', async () =
   assert.deepEqual(editingCommandsFor('ArrowRight', 4 | 8, 'darwin'), ['moveToEndOfLineAndModifySelection'])
   assert.deepEqual(editingCommandsFor('ArrowLeft', 1, 'darwin'), ['moveWordLeft'])
   assert.deepEqual(editingCommandsFor('Backspace', 1, 'darwin'), ['deleteWordBackward'])
+  assert.deepEqual(editingCommandsFor('ArrowUp', 1 | 8, 'darwin'), ['moveParagraphBackwardAndModifySelection'])
+  assert.deepEqual(editingCommandsFor('ArrowDown', 1 | 8, 'darwin'), ['moveParagraphForwardAndModifySelection'])
   assert.deepEqual(editingCommandsFor('ArrowLeft', 4, 'linux'), [])
   assert.deepEqual(editingCommandsFor('ArrowLeft', 0, 'darwin'), [])
   // Existing letter shortcuts keep working alongside the navigation table.
