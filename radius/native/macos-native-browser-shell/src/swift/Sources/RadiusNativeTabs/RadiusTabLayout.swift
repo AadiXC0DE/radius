@@ -19,7 +19,6 @@ public struct RadiusTabSegmentPresentation: Equatable, Identifiable, Sendable {
   public let muted: Bool
   public let favicons: [String]
   public let faviconStatus: RadiusNativeTabFaviconStatus?
-  public let chatIndicators: RadiusNativeChatIndicators?
 
   public init(
     id: String,
@@ -30,8 +29,7 @@ public struct RadiusTabSegmentPresentation: Equatable, Identifiable, Sendable {
     audible: Bool,
     muted: Bool,
     favicons: [String],
-    faviconStatus: RadiusNativeTabFaviconStatus? = nil,
-    chatIndicators: RadiusNativeChatIndicators? = nil
+    faviconStatus: RadiusNativeTabFaviconStatus? = nil
   ) {
     self.id = id
     self.tabId = tabId
@@ -42,7 +40,6 @@ public struct RadiusTabSegmentPresentation: Equatable, Identifiable, Sendable {
     self.muted = muted
     self.favicons = favicons
     self.faviconStatus = faviconStatus
-    self.chatIndicators = chatIndicators
   }
 }
 
@@ -481,8 +478,7 @@ public enum RadiusTabLayoutEngine {
               audible: segmentTab.audible,
               muted: segmentTab.muted,
               favicons: segmentTab.favicons,
-              faviconStatus: segmentTab.faviconStatus,
-              chatIndicators: segmentTab.chatIndicators
+              faviconStatus: segmentTab.faviconStatus
             )
           } ?? [],
         frame: frame

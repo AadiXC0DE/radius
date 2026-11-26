@@ -25,7 +25,6 @@ function tabIntent(): Extract<NativeBrowserShellIntent, { action: 'open-tab-cont
     shellId: 'native-session-test',
     action: 'open-tab-context-menu',
     tabId: 1,
-    groupId: null,
     anchorRect: { x: 10, y: 20, width: 180, height: 30 },
     point: { x: 30, y: 35 },
   }

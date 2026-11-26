@@ -422,7 +422,6 @@ function tabFromAuthority(
     title: typeof state?.title === 'string' ? state.title : current?.title ?? '',
     ...(displayTitle ? { displayTitle, displayTitleSource } : {}),
     ...(faviconStatus ? { faviconStatus } : {}),
-    chatIndicators: hasDisplayMetadataAuthority ? displayMetadata?.chatIndicators : current?.chatIndicators,
     ...(hoverPreviewText ? { hoverPreviewText } : {}),
     ...(diffStats ? { diffStats } : {}),
     ...(navigationHistory ? { navigationHistory } : {}),
