@@ -40,7 +40,8 @@ export interface SshHost {
 
 /**
  * Hosts named in the person's ssh config that could be one of their Macs:
- * no patterns, and no Git forge entries. Never connects to anything.
+ * no patterns, no Git forge entries, and none of the names Amika writes there
+ * for its rigs. Never connects to anything.
  */
 export declare function listSshHosts(): SshHost[]
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -21,8 +21,9 @@ import { prepareCodexRemote } from '../../src/main/lib/codex/remote-runtime.ts'
 import { getCodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
 import { abortCodexBridgeRun, codexThreadLocationAtStart, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectOf, remoteProjectPath, remoteProjectsRoot } from '../../src/main/lib/remote-macs/remote-project.ts'
-import { resolveProjectFolderOnHost } from '../../src/main/lib/remote-macs/destination.ts'
-import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
+import { listFoldersOnHost } from '../../src/main/lib/remote-macs/destination.ts'
+import { FolderBrowser } from '../../src/main/lib/remote-macs/folder-browser.ts'
+import { FOLDERS_IN_LIMIT, foldersIn, type RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 const skip = process.platform !== 'darwin'
 const pinned: CodexRemoteSpawn['pinned'] = {
@@ -416,38 +417,105 @@ test('a chat in a project on another Mac starts its thread there, once', (t) => 
   assert.equal(store.getLocation(local), null)
 })
 
-test('the folder of a project on another Mac is written one way, and a path with ".." in it is not taken', async () => {
-  const host: RemoteHost = { name: 'mini', target: 'mini' }
-  const asked: string[] = []
-  // A link: /Users/dev/link is /Volumes/work/code, so /Users/dev/link/../app is /Volumes/work/app, not /Users/dev/app. Both exist.
-  const there = new Set(['/Users/dev', '/Users/dev/app', '/Users/dev/code/app', '/Users/dev/code/./app', '/Users/dev//code/app', '/Users/dev/link/../app'])
-  const lookups = {
-    folderExists: async (_place: unknown, folder: string) => { asked.push(folder); return there.has(folder) },
-    foldersNear: async (_place: unknown, _folder: string, home: string) => ({ folder: home, names: ['code'] }),
-  }
-  const resolve = (cwd: string | null) => resolveProjectFolderOnHost(host, { host: 'mini', cwd }, '/Users/dev', lookups)
+test('the folders on another Mac are listed for choosing one: as they are really named, hidden ones left out', { skip }, async (t) => {
+  const { host, home, work } = otherMac(t, { runtime: false })
+  for (const name of ['app2', 'app10', 'Zed', '.hidden']) mkdirSync(join(home, name))
+  mkdirSync(join(work, 'my app'))
+  writeFileSync(join(home, 'notes.txt'), '')
+  symlinkSync(work, join(home, 'link'))
 
-  assert.deepEqual(await resolve(null), { ok: true, cwd: '/Users/dev' })
-  assert.deepEqual(await resolve('~/code/app/'), { ok: true, cwd: '/Users/dev/code/app' })
-  // A "." or a doubled slash names the same folder: it is filed as that folder.
-  assert.deepEqual(await resolve('~/code/./app'), { ok: true, cwd: '/Users/dev/code/app' })
-  assert.deepEqual(await resolve('/Users/dev//code/app'), { ok: true, cwd: '/Users/dev/code/app' })
+  // Nothing asked for is the home folder there. Files and hidden folders are not listed; names sort as a person reads them.
+  assert.deepEqual(await listFoldersOnHost(host, ''), { ok: true, path: home, names: ['app2', 'app10', 'link', 'work', 'Zed'] })
+  assert.deepEqual(await listFoldersOnHost(host, '~'), { ok: true, path: home, names: ['app2', 'app10', 'link', 'work', 'Zed'] })
+  assert.deepEqual(await listFoldersOnHost(host, ' ~/work '), { ok: true, path: work, names: ['my app'] })
+  assert.deepEqual(await listFoldersOnHost(host, join(work, 'my app')), { ok: true, path: join(work, 'my app'), names: [] })
+  // A link is answered with the folder it leads to, so the folder above what is shown is the one its path reads as.
+  assert.deepEqual(await listFoldersOnHost(host, '~/link'), { ok: true, path: work, names: ['my app'] })
+  assert.deepEqual(await listFoldersOnHost(host, '~/link/..'), { ok: true, path: home, names: ['app2', 'app10', 'link', 'work', 'Zed'] })
 
-  // ".." is refused before that Mac is asked anything: worked out here it would name /Users/dev/app, which
-  // exists and is the wrong folder.
-  asked.length = 0
-  for (const path of ['~/link/../app', '/Users/dev/link/../app', '~/code/app/..', '..', '../m6']) {
-    assert.deepEqual(await resolve(path), { ok: false, message: `"${path}" has ".." in it. Write the folder's own path on mini.` }, path)
-  }
-  assert.deepEqual(asked, [])
-  // A name that only has dots in it is a name.
-  there.add('/Users/dev/code/..app')
-  assert.deepEqual(await resolve('~/code/..app'), { ok: true, cwd: '/Users/dev/code/..app' })
+  assert.deepEqual(await listFoldersOnHost(host, '~/nope'), { ok: false, message: 'There is no folder ~/nope on mini that can be opened.' })
+  assert.deepEqual(await listFoldersOnHost(host, '~/notes.txt'), { ok: false, message: 'There is no folder ~/notes.txt on mini that can be opened.' })
+  // A folder may be called anything: what the answer is marked with, a name with a line break in it.
+  const odd = join(home, 'odd')
+  for (const name of ['radius-folders-in', 'two\nlines', ' spaced ', 'plain']) mkdirSync(join(odd, name), { recursive: true })
+  assert.deepEqual(await listFoldersOnHost(host, odd), { ok: true, path: odd, names: [' spaced ', 'plain', 'radius-folders-in', 'two\nlines'] })
+  assert.deepEqual(await listFoldersOnHost(host, join(odd, 'two\nlines')), { ok: true, path: join(odd, 'two\nlines'), names: [] })
+  assert.deepEqual(await listFoldersOnHost(host, join(odd, 'radius-folders-in')), { ok: true, path: join(odd, 'radius-folders-in'), names: [] })
 
-  // Every answer can be filed.
-  for (const cwd of ['/Users/dev/code/app', '/Users/dev', '/Users/dev/code/..app']) assert.doesNotThrow(() => remoteProjectPath({ host: 'mini', cwd }, { RADIUS_HOME: '/tmp/radius-home' }))
-  // A folder that is not there is still answered with what is.
-  const missing = await resolve('~/nope')
-  assert.equal(missing.ok, false)
-  if (!missing.ok) assert.match(missing.message, /^There is no folder \/Users\/m6\/nope on mini\. The home folder there is \/Users\/m6; it has these folders: code\./)
+  // No more than the limit is read out of a folder with more in it: the other Mac stops there, it is not cut down here.
+  const crowded = join(home, 'crowded')
+  mkdirSync(crowded)
+  for (let index = 0; index < FOLDERS_IN_LIMIT + 25; index += 1) mkdirSync(join(crowded, `f${String(index).padStart(5, '0')}`))
+  const many = await foldersIn(host, crowded)
+  assert.equal(many?.names.length, FOLDERS_IN_LIMIT)
+  assert.deepEqual([many?.names[0], many?.names.at(-1)], ['f00000', `f${String(FOLDERS_IN_LIMIT - 1).padStart(5, '0')}`])
+
+  // A path that starts nowhere is not guessed at, and that Mac is not asked.
+  let asked = 0
+  const counted = { foldersIn: async () => { asked += 1; return null } }
+  assert.deepEqual(await listFoldersOnHost(host, 'code/app', counted), { ok: false, message: 'Write the whole path of "code/app" on mini, starting with / or ~.' })
+  assert.equal(asked, 0)
+})
+
+test('walking the folders of another Mac uses one connection kept open, and answers each step as the one-shot reading does', { skip }, async (t) => {
+  const { host, home, work } = otherMac(t, { runtime: false })
+  for (const name of ['app2', 'app10', '.hidden']) mkdirSync(join(home, name))
+  mkdirSync(join(work, 'two\nlines'))
+  mkdirSync(join(work, 'radius-folders'))
+  symlinkSync(work, join(home, 'link'))
+  // The stand-in ssh says each time it is run: one run however many folders are read.
+  const runs = join(home, '..', 'ssh-runs')
+  const ssh = process.env.RADIUS_SSH as string
+  writeFileSync(ssh, readFileSync(ssh, 'utf8').replace('#!/bin/sh\n', `#!/bin/sh\necho run >> ${JSON.stringify(runs)}\n`))
+
+  const browser = new FolderBrowser(host)
+  t.after(() => browser.close())
+  assert.deepEqual(await browser.list(''), { folder: home, names: ['app2', 'app10', 'link', 'work'] })
+  assert.deepEqual(await browser.list('~'), { folder: home, names: ['app2', 'app10', 'link', 'work'] })
+  // Names may hold anything, the reader's own marker and a line break included; a link is answered as the folder it leads to.
+  assert.deepEqual(await browser.list('~/link'), { folder: work, names: ['radius-folders', 'two\nlines'] })
+  assert.deepEqual(await browser.list(join(work, 'two\nlines')), { folder: join(work, 'two\nlines'), names: [] })
+  assert.deepEqual(await browser.list('~/link/..'), { folder: home, names: ['app2', 'app10', 'link', 'work'] })
+  assert.equal(await browser.list('~/nope'), null)
+  // Asked for at once, answered in the order asked.
+  assert.deepEqual((await Promise.all([browser.list('~/work'), browser.list('~/nope'), browser.list('~/app2')])).map((listed) => listed?.folder ?? null), [work, null, join(home, 'app2')])
+  assert.equal(readFileSync(runs, 'utf8').trim().split('\n').length, 1, 'one ssh connection for every folder that was read')
+  // The same answers as the lister that connects each time.
+  assert.deepEqual(await listFoldersOnHost(host, '~/link', { foldersIn: (_place, folder) => browser.list(folder) }), await listFoldersOnHost(host, '~/link'))
+
+  // Closed: whoever asks now is told so, and nothing is left running.
+  browser.close()
+  await assert.rejects(browser.list(''), /the card is closed/u)
+})
+
+test('a Mac that cannot be reached, or that stops answering, is said and not waited on forever', { skip }, async (t) => {
+  const { host } = otherMac(t, { runtime: false })
+  const ssh = process.env.RADIUS_SSH as string
+  const working = readFileSync(ssh, 'utf8')
+  // Refused before anything runs there.
+  writeFileSync(ssh, '#!/bin/sh\necho "ssh: connect to host mini port 22: Connection refused" >&2\nexit 255\n')
+  const refused = new FolderBrowser(host)
+  t.after(() => refused.close())
+  await assert.rejects(refused.list(''), /Could not read the folders on mini: ssh: connect to host mini port 22: Connection refused/u)
+  // The next question tries again: it is reachable now.
+  writeFileSync(ssh, working)
+  assert.ok((await refused.list(''))?.folder.startsWith('/'))
+
+  // Connected, and then silent: given up on, and the question after it starts over.
+  writeFileSync(ssh, '#!/bin/sh\nexec sleep 30\n')
+  const silent = new FolderBrowser(host, { timeoutMs: 300 })
+  t.after(() => silent.close())
+  await assert.rejects(silent.list(''), /did not answer in time/u)
+  writeFileSync(ssh, working)
+  assert.ok((await silent.list(''))?.folder.startsWith('/'))
+
+  // A Mac that was added must first say it is that Mac. One that connects and never says so
+  // (its login hangs) is given up on in the same time, not waited on for ever.
+  writeFileSync(ssh, '#!/bin/sh\nexec sleep 30\n')
+  const mute = new FolderBrowser({ ...host, machineId: 'm_0123456789abcdef0123456789abcdef' }, { timeoutMs: 300 })
+  t.after(() => mute.close())
+  const started = Date.now()
+  await assert.rejects(mute.list(''), /Could not read the folders on mini: it did not answer in time/u)
+  await assert.rejects(Promise.all([mute.list('~'), mute.list('/')]), /did not answer in time/u)
+  assert.ok(Date.now() - started < 5_000)
 })

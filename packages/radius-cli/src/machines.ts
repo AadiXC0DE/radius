@@ -471,6 +471,14 @@ export function classifySshFailure(target: string, result: Pick<SshResult, 'stat
         target,
       })
     }
+    // A rig is logged in to with the key Amika keeps for this Mac, never with
+    // something typed: there is no login for a person to do in a terminal.
+    if (stderr.includes('Permission denied') && /publickey|password|keyboard-interactive/u.test(stderr)) {
+      return new MachineError('unreachable', `${rig} did not accept the key Amika uses from this Mac`, {
+        hint: `Check that \`amika rig ssh ${shellQuote(rig)} true\` connects.`,
+        target,
+      })
+    }
   }
   if (result.status === 127 || stderr.includes(NOT_INSTALLED_MARKER)) {
     return new MachineError('radius_missing', `Radius is not installed on ${target}`, {

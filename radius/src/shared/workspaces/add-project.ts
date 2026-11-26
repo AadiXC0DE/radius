@@ -28,9 +28,35 @@ export type AddProjectDialogMachineState =
   | 'needs-install'
   | 'failed'
 
+/** What kind of Mac it is, for the picture beside its name. `desktop` when that is not known. */
+export type AddProjectDialogComputerKind = 'laptop' | 'mini' | 'studio' | 'imac' | 'pro' | 'desktop'
+
+/** The kind a model name ("Mac mini", "MacBook Pro") or a host name speaks of; null when it speaks of none. */
+export function computerKindIn(text: string): AddProjectDialogComputerKind | null {
+  const lower = text.toLowerCase()
+  const run = lower.replace(/[^a-z0-9]+/gu, '')
+  const word = (name: string): boolean => new RegExp(`(^|[^a-z])${name}([^a-z]|$)`, 'u').test(lower)
+  if (run.includes('macbook') || word('laptop')) return 'laptop'
+  if (run.includes('macmini') || word('mini')) return 'mini'
+  if (run.includes('macstudio') || word('studio')) return 'studio'
+  if (run.includes('imac')) return 'imac'
+  if (run.includes('macpro')) return 'pro'
+  return null
+}
+
+/** The first kind any of a Mac's names speaks of; a Mac with no telling name is a desktop. */
+export function guessComputerKind(names: ReadonlyArray<string | null | undefined>): AddProjectDialogComputerKind {
+  for (const name of names) {
+    const kind = name ? computerKindIn(name) : null
+    if (kind) return kind
+  }
+  return 'desktop'
+}
+
 export interface AddProjectDialogMachine {
   id: string
   name: string
+  kind: AddProjectDialogComputerKind
   /** How it is reached, for reading: `user@host`. */
   detail: string
   state: AddProjectDialogMachineState
@@ -42,12 +68,46 @@ export interface AddProjectDialogMachine {
   machine: string
 }
 
+/** The folders in one folder on another Mac, for choosing the project's folder there. */
+export interface AddProjectDialogFolders {
+  /** The Mac being looked at, by the name it was added under. */
+  machine: string
+  /** The folder as it is really named there: no links, no `..`. Empty until the first answer. */
+  path: string
+  /** The folders in it, hidden ones left out. */
+  names: string[]
+  /** Another folder is being read: `path` and `names` are still the last one's. */
+  loading: boolean
+  /** Why the folder that was asked for could not be read. */
+  error: string
+}
+
+/** The folder the project is to work in, once one has been chosen. */
+export interface AddProjectDialogChosenFolder {
+  /** The Mac it is on, by the name it was added under; empty for this Mac. */
+  machine: string
+  /** The folder there, as it is really named. */
+  path: string
+}
+
 export interface AddProjectDialogRequest {
   dark: boolean
+  thisMacKind: AddProjectDialogComputerKind
+  /**
+   * What the card opens on: a folder on this Mac, or on the first of the
+   * person's other Macs (adding one, when there is none yet).
+   */
   source: AddProjectDialogSource
+  /** The person's Macs (`added`), and the ssh hosts and typed destinations that could become one. */
   machines: AddProjectDialogMachine[]
   /** Said in place of the list when it is empty. */
   machinesNote: string
+  /** What was last read of another Mac's folders; null before anything was asked for. */
+  folders: AddProjectDialogFolders | null
+  /** The folder that has been chosen; null while there is none. */
+  chosen: AddProjectDialogChosenFolder | null
+  /** The folder picker for this Mac has been asked for and is not closed yet. */
+  picking: boolean
   /** Why the folder that was asked for cannot be used. */
   folderError: string
   /** The folder on the other Mac is being checked. */
@@ -59,7 +119,14 @@ export type AddProjectDialogEvent =
   | { action: 'choose-local-folder' }
   | { action: 'add-machine'; id: string }
   | { action: 'add-target'; target: string }
-  | { action: 'add-remote-project'; machine: string; folder: string }
+  /** Read the folders in a folder on an added Mac; an empty path is its home folder. */
+  | { action: 'list-folders'; machine: string; path: string }
+  /** Use a folder on an added Mac for the project; an empty folder is that Mac's home folder. */
+  | { action: 'choose-remote-folder'; machine: string; folder: string }
+  /** Forget the folder that was chosen. */
+  | { action: 'clear-folder' }
+  /** Make the project: in the folder that was chosen, or with only a name in a new folder of Radius's own. */
+  | { action: 'create-project'; name: string }
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
@@ -78,9 +145,16 @@ export function parseAddProjectDialogEvent(json: string): AddProjectDialogEvent 
       case 'add-target':
         if (text(value.target).trim()) return { action: 'add-target', target: text(value.target).trim() }
         break
-      case 'add-remote-project':
-        if (text(value.machine)) return { action: 'add-remote-project', machine: text(value.machine), folder: text(value.folder).trim() }
+      case 'list-folders':
+        if (text(value.machine)) return { action: 'list-folders', machine: text(value.machine), path: text(value.path).trim() }
         break
+      case 'choose-remote-folder':
+        if (text(value.machine)) return { action: 'choose-remote-folder', machine: text(value.machine), folder: text(value.folder).trim() }
+        break
+      case 'clear-folder':
+        return { action: 'clear-folder' }
+      case 'create-project':
+        return { action: 'create-project', name: text(value.name).trim().slice(0, 200) }
     }
   } catch {
     // Falls through.

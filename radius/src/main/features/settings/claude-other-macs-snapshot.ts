@@ -64,7 +64,7 @@ export function buildClaudeOtherMacsRows(options: {
   const formatDate = options.formatDate
     ?? ((time: number) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(time))
   const where = macNames.length === 0
-    ? 'Add a Mac first: choose Add a Project in the sidebar and pick another Mac, or run radius machine add <ssh host> in Terminal.'
+    ? 'Add a Mac first: choose Add a project in the sidebar and then Add a Mac… in its menu, or run radius machine add <ssh host> in Terminal.'
     : `Your other Macs: ${macNames.join(', ')}.`
   const rows: NativeSettingsInfoRowSnapshot[] = [
     { id: 'claude-other-macs-header', label: 'Other Macs', kind: 'section-header' },
