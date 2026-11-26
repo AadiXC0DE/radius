@@ -79,7 +79,6 @@
     "test:chat-blobs": "tsx --tsconfig tsconfig.test.json --test test/chat-blob-store.test.ts test/chat/*.test.ts && node --test test/chat-surface/visualization-child-lifecycle.test.mjs",
     "test:application-icons": "tsx --tsconfig tsconfig.test.json --test test/chat/application-icon-cache.test.ts test/chat/application-icons.test.ts test/chat-streaming/application-icon-loading.test.tsx test/extensions/radius-core-application-icon-dispatch.test.ts && node --test test/chat/application-icons-native.test.mjs",
     "test:last-turn-diffs": "tsx --tsconfig tsconfig.test.json --test test/chat-turn-journal.test.ts test/chat-turn-worktree-snapshot.test.ts test/last-turn-accuracy.test.ts test/chat-conversations/review-diff-routing.test.ts && pnpm --dir ../packages/chat-ui test:last-turn",
-    "test:chat-inspector": "tsx --tsconfig tsconfig.test.json --test test/chat-inspector/*.test.ts",
     "test:windows": "tsx --tsconfig tsconfig.test.json --test test/windows/*.test.ts",
     "test:automation": "tsx --tsconfig tsconfig.test.json --test test/automation/*.test.ts",
     "test:browser-harness": "tsx --tsconfig tsconfig.test.json --test test/browser-harness/*.test.ts",

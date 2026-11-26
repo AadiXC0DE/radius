@@ -662,7 +662,6 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
 }
 
 private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, RadiusNativeTabHoverCardProviding {
-  private let chatIndicatorsView = RadiusNativeChatIndicatorsView()
   var shortcutNumber: Int? { didSet { if shortcutNumber != oldValue { updatePresentation() } } }
   private(set) var segment: RadiusTabSegmentPresentation
   var segmentIndex = 0 { didSet { if segmentIndex != oldValue { needsLayout = true } } }
@@ -713,10 +712,6 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
   init(segment: RadiusTabSegmentPresentation) {
     self.segment = segment
     super.init(frame: .zero)
-    addSubview(chatIndicatorsView)
-    chatIndicatorsView.onOpen = { [weak self] in
-      guard let self else { return }; self.onCommand?(self.segment, "open-chat-inspector")
-    }
     wantsLayer = true
     layer?.cornerRadius = 6
     layer?.masksToBounds = true
@@ -758,7 +753,6 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
   override func hitTest(_ point: NSPoint) -> NSView? {
     let localPoint = superview.map { convert(point, from: $0) } ?? point
     guard bounds.contains(localPoint), !isHidden else { return nil }
-    if !chatIndicatorsView.isHidden, chatIndicatorsView.frame.contains(localPoint) { return chatIndicatorsView }
     if titleLabel.isEditing, let hit = titleLabel.hitTest(localPoint) { return hit }
     if !statusView.isHidden, statusView.frame.contains(localPoint) { return statusView }
     if closeButton.alphaValue > 0.01 {
@@ -770,7 +764,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
   override func accessibilityLabel() -> String? { segment.title }
   override func isAccessibilityElement() -> Bool { !titleLabel.isEditing }
   override func accessibilityChildren() -> [Any]? {
-    titleLabel.isEditing ? [titleLabel.renameField] : [statusView, chatIndicatorsView].filter { !$0.isHidden }
+    titleLabel.isEditing ? [titleLabel.renameField] : statusView.isHidden ? nil : [statusView]
   }
   override func accessibilityValue() -> Any? { segment.active ? "Selected" : nil }
   override func isAccessibilitySelected() -> Bool { segment.active }
@@ -904,7 +898,6 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     activityView.frame = geometry.closeFrame
     shortcutHintView.layoutBadge(anchor: geometry.closeFrame)
     titleLabel.frame = shortcutHintView.titleFrameAvoidingBadge(geometry.titleFrame)
-    titleLabel.frame = chatIndicatorsView.layoutBadge(title: titleLabel.frame, trailingLimit: geometry.closeFrame.minX - 4)
   }
 
   @objc private func closePressed() {
@@ -925,7 +918,6 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
       lastAccessibilityChildIDs = childIDs
     }
     titleLabel.stringValue = segment.title
-    chatIndicatorsView.apply(titleLabel.isEditing ? nil : segment.chatIndicators)
     titleLabel.font = .systemFont(ofSize: CGFloat(visualStyle.tabTitleFontSize), weight: .regular)
     titleLabel.textColor =
       segment.active
@@ -995,7 +987,6 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
 }
 
 final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTabHoverCardProviding {
-  private let chatIndicatorsView = RadiusNativeChatIndicatorsView()
   var shortcutNumber: Int? { didSet { if shortcutNumber != oldValue { invalidatePresentation() } } }
   private var isUpdatingPresentation = false
   var hitTestingEnabled = true
@@ -1281,10 +1272,6 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     titleLabel.onEditingChanged = { [weak self] in self?.updatePresentation() }
 
     RadiusNativeTooltip.install(on: closeButton, title: "Close Tab")
-    addSubview(chatIndicatorsView)
-    chatIndicatorsView.onOpen = { [weak self] in
-      guard let self else { return }; self.onCommand?(self.item, "open-chat-inspector")
-    }
     closeButton.target = self
     closeButton.action = #selector(closePressed)
     closeButton.onHoverChanged = { [weak self] _ in self?.updateCloseActivity() }
@@ -1337,7 +1324,6 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       alphaValue > 0.01
     else { return nil }
     if item.kind == .groupSpacer || item.kind == .groupEmpty { return nil }
-    if !chatIndicatorsView.isHidden, chatIndicatorsView.frame.contains(localPoint) { return chatIndicatorsView }
     // Share the hover target through row spacing without extending close buttons.
     if !bounds.contains(localPoint) { return nearestSplitSegment(at: localPoint) ?? self }
     if item.kind == .groupHeader {
@@ -1363,7 +1349,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   override func accessibilityChildren() -> [Any]? {
     if titleLabel.isEditing { return [titleLabel.renameField] }
     if item.kind == .groupHeader { return groupHeaderView?.accessibleControls }
-    guard item.segments.count > 1 else { return [statusView, chatIndicatorsView].filter { !$0.isHidden } }
+    guard item.segments.count > 1 else { return statusView.isHidden ? nil : [statusView] }
     return item.segments.compactMap { splitSegmentViews[$0.id] }
   }
   override func accessibilityRole() -> NSAccessibility.Role? {
@@ -1460,8 +1446,6 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     statusView.frame = geometry.statusFrame
     titleLabel.frame = isPinnedTile ? geometry.titleFrame
       : shortcutHintView.titleFrameAvoidingBadge(geometry.titleFrame)
-    titleLabel.frame = chatIndicatorsView.layoutBadge(title: titleLabel.frame, pinnedIcon: isPinnedTile ? geometry.iconFrame : nil,
-      trailingLimit: geometry.closeFrame.minX - 4)
     if isPinnedTile && titleLabel.isEditing { titleLabel.frame = bounds.insetBy(dx: 5, dy: 0) }
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
     if isSplit {
@@ -1808,7 +1792,6 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     reconcileSplitSegments()
     iconView.isHidden = isSpacer || isEmpty
     titleLabel.stringValue = item.title
-    chatIndicatorsView.apply(isSplit || isHeader || isSpacer || isEmpty || titleLabel.isEditing ? nil : tab?.chatIndicators)
     titleLabel.font = NSFont.systemFont(
       ofSize: CGFloat(
         isHeader || isEmpty

@@ -5,8 +5,6 @@ import type {
 import type { ProjectWorkspaceCommandResult } from '@renderer/features/tabs/runtime/project-workspace-command'
 import type { RendererProjectCommandPort } from '@renderer/features/tabs/runtime/renderer-project-command-service'
 import type { NativeBrowserShellTabsSourceSnapshot } from './native-browser-shell-tabs-source'
-import { parseChatPageUrl } from '@shared/chat/chat-url'
-import { requestChatInspectorOpen } from '@renderer/features/chat/inspector/inspector-navigation'
 
 export type NativeBrowserShellCommandActions = Pick<
   NativeBrowserShellTabsSourceSnapshot,
@@ -763,13 +761,6 @@ export async function dispatchNativeBrowserShellIntent({
           if (!intent.value?.trim()) return rejected('A tab title is required.')
           actions.setTabTitleOverride(intent.tabId, intent.value)
           return accepted()
-        case 'open-chat-inspector': {
-          const conversationId = parseChatPageUrl(actions.tabs[tabIndex].url)
-          if (!conversationId) return rejected('This tab is not a chat.')
-          await actions.setActiveTab(intent.tabId, { forceFocus: true })
-          requestChatInspectorOpen(conversationId)
-          return accepted()
-        }
         case 'pin':
           actions.setTabPinned(intent.tabId, true)
           return accepted()

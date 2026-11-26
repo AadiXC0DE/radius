@@ -103,7 +103,7 @@ function makeState(
 function makeIntent(
   commandId: string,
   revisions: { workspace?: number; native?: number; layout?: number } = {},
-): NativeBrowserShellIntent & { action: 'new-tab' } {
+): NativeBrowserShellIntent {
   return {
     protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
     commandId,
@@ -198,7 +198,7 @@ test('both sidebar close routes report every acknowledged rejection in one Sentr
   for (let index = 0; index < 4; index++) {
     transport.emit(index % 2 === 0
       ? { ...makeIntent(`close-${index}`), action: 'close-tab', tabId: 2 }
-      : { ...makeIntent(`close-${index}`), action: 'tab-command', command: 'close', tabId: 2 })
+      : { ...makeIntent(`close-${index}`), action: 'tab-command', command: 'close', tabId: 2, value: null })
     await flushPromises()
   }
   assert.equal(transport.closeFailures.length, 4)
@@ -299,9 +299,9 @@ test('Sentry group aliases hide project paths while preserving references across
     onUnavailable: () => assert.fail('unexpected unavailable'),
   })
   session.start()
-  transport.emit({ ...makeIntent('earlier-project'), action: 'group-command', command: 'toggle-collapsed', groupId: groupIds[1]! })
+  transport.emit({ ...makeIntent('earlier-project'), action: 'group-command', command: 'toggle-collapsed', groupId: groupIds[1]!, value: null })
   await flushPromises()
-  transport.emit({ ...makeIntent('close-project'), action: 'group-command', command: 'close-group', groupId: groupIds[0]! })
+  transport.emit({ ...makeIntent('close-project'), action: 'group-command', command: 'close-group', groupId: groupIds[0]!, value: null })
   state.tabGroups = [...state.tabGroups].reverse()
   pending.resolve({ status: 'rejected', message: 'One or more tabs in the group could not be closed.', acceptedRevision: null, acceptedLayoutRevision: null })
   await flushPromises()
@@ -434,7 +434,7 @@ test('split/group close failures are captured, and telemetry exceptions never ch
   })
   session.start()
   transport.emit({ ...makeIntent('split-close'), action: 'close-split-cell', tabId: 2, cellId: 'cell-2' })
-  transport.emit({ ...makeIntent('group-close'), action: 'group-command', groupId: 'group-2', command: 'close-group' })
+  transport.emit({ ...makeIntent('group-close'), action: 'group-command', groupId: 'group-2', command: 'close-group', value: null })
   await flushPromises()
   assert.equal(transport.closeFailures.length, 2)
   transport.reportCloseFailure = () => { throw new Error('reporting failed') }
@@ -831,7 +831,7 @@ test('cancelled beforeunload closes resolve sidebar commands without a red failu
   session.start()
   for (const intent of [
     { ...makeIntent('cancel-tab'), action: 'close-tab', tabId: 2 },
-    { ...makeIntent('cancel-sidebar-tab'), action: 'tab-command', command: 'close', tabId: 2 },
+    { ...makeIntent('cancel-sidebar-tab'), action: 'tab-command', command: 'close', tabId: 2, value: null },
     { ...makeIntent('cancel-pane'), action: 'close-split-cell', tabId: 2, cellId: 'cell-2' },
   ] as NativeBrowserShellIntent[]) {
     transport.emit(intent)
