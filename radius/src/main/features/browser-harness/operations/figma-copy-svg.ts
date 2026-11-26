@@ -101,8 +101,8 @@ export async function figmaCopySvg(
   }
   const pressEscape = async (): Promise<void> => {
     announceSyntheticKeyInput(page.wc)
-    await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
-    await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }).catch(() => undefined)
+    await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined)
+    await page.cdp.sendJson('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined)
     announceSyntheticKeyInput(page.wc, { phase: 'end' })
   }
 
