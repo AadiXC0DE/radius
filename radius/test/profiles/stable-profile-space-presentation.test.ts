@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setCloseDiagnosticSink, type CloseDetail } from '../../src/main/windows/close-diagnostic-events'
 import { StableProfileSpacePresentation, type StableSpaceWindow } from '../../src/main/features/profiles/window-manager/stable-profile-space-presentation'
 
 class Window implements StableSpaceWindow {
@@ -13,7 +14,7 @@ class Window implements StableSpaceWindow {
   presentBrowserViewportSource(source: StableSpaceWindow) { this.presentations.push(source.id); return this.accepted }
 }
 
-function neutralFixture() {
+function neutralFixture(ready?: (window: Window) => Promise<void>) {
   const host = new Window(100), bootstrap = new Window(1), imported = new Window(2)
   const events: string[] = []
   const closed: Array<{ hostClosed: boolean; active: Window | null; closing: boolean } | null> = []
@@ -21,7 +22,7 @@ function neutralFixture() {
   const surface = new StableProfileSpacePresentation<Window>({
     present: (from, to) => { events.push(`present:${from.id}:${to.id}`); return true }, focus: () => {},
   }, {
-    cancelSwitches: () => {}, ready: async window => { assert.notEqual(window, host) },
+    cancelSwitches: () => {}, ready: async window => { assert.notEqual(window, host); await ready?.(window) },
     requestClose: async window => {
       assert.equal(surface.interceptClose(window), false)
       events.push(`close:${window.id}`)
@@ -45,6 +46,31 @@ test('presentation host has no profile membership and intercepts close even with
   assert.equal(surface.isNeutralHost(host), true)
   assert.equal(surface.interceptClose(host), true)
   assert.equal(surface.interceptClose(bootstrap), false)
+})
+
+test('closing an active member identifies a stalled or rejected replacement readiness wait', async t => {
+  const rows: CloseDetail[] = []
+  setCloseDiagnosticSink((event, detail) => { if (event === 'coordinator') rows.push(detail) })
+  t.after(() => setCloseDiagnosticSink(undefined))
+  let rejectReady!: (error: Error) => void
+  let reachedReplacement!: () => void
+  const reached = new Promise<void>(resolve => { reachedReplacement = resolve })
+  const blocked = new Promise<void>((_resolve, reject) => { rejectReady = reject })
+  const { bootstrap, imported, surface, events } = neutralFixture(async window => {
+    if (window.id === 2) { reachedReplacement(); await blocked }
+  })
+  surface.attach(bootstrap, imported)
+  const closing = surface.closeMember(bootstrap)
+  await reached
+  assert.equal(rows.at(-1)?.stage, 'replacement-ready')
+  assert.equal(rows.at(-1)?.windowId, imported.id)
+  assert.equal(rows.at(-1)?.pending, true)
+  assert(!events.some(event => event.startsWith('close:')))
+  const error = new Error('replacement failed')
+  rejectReady(error)
+  await assert.rejects(closing, value => value === error)
+  assert.equal(rows.at(-1)?.pending, false)
+  assert.equal(rows.at(-1)?.reason, 'operation-rejected')
 })
 
 test('import retirement preserves the original native host without rehost, show, hide or resize', async () => {

@@ -1,3 +1,4 @@
+import { setCloseDiagnosticSink } from '../../src/main/windows/close-diagnostic-events'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -70,4 +71,19 @@ test('a visible prompt on any participant pauses the whole quorum deadline and i
     assert.deepEqual(calls, [25], 'a subsequently missing reply still cancels safely')
     assert.equal(windowHasCloseTransaction(101), false)
   } finally { answer(); cancel(); forgetWindowUnloadPrompts(102) }
+})
+
+
+test('the real deadline logs an explicit reason before native cancellation', async t => {
+  const rows: { event: string; detail: Record<string, string | number | boolean> }[] = []
+  setCloseDiagnosticSink((event, detail) => rows.push({ event, detail }))
+  t.after(() => setCloseDiagnosticSink(undefined))
+  const cancel = beginWindowCloseTransaction([{ id: 501, isDestroyed: () => false,
+    beginWindowCloseTransaction: () => 81, cancelWindowCloseTransaction: () => {
+      assert.equal(rows.at(-1)?.detail.reason, 'missing-vote-timeout')
+      assert.equal(rows.at(-1)?.detail.transactionId, 81)
+    } }], 10)
+  await delay(30)
+  cancel()
+  assert.equal(rows.filter(row => row.detail.reason === 'missing-vote-timeout').length, 1)
 })

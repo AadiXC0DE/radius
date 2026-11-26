@@ -1,3 +1,4 @@
+import { traceClose } from '../../windows/close-diagnostic-events'
 import {
   BrowserWindow,
   dialog,
@@ -31,6 +32,18 @@ import {
 import { trackNativeJavaScriptDialogPresentation } from './native-javascript-dialog-presentation'
 import { javaScriptDialogs } from './javascript-dialog-registry.ts'
 import { randomUUID } from 'node:crypto'
+
+function traceUnloadPrompt(stage: string, parent: BrowserWindow,
+  request: BrowserShellJavaScriptDialogRequest, extra: Record<string, string | number | boolean> = {}): void {
+  if (request.kind !== 'beforeunload') return
+  try {
+    const host = profileSpaceHost(parent)
+    traceClose('prompt', { stage, windowId: parent.id,
+      ...(typeof request.ownerTabId === 'number' && Number.isSafeInteger(request.ownerTabId) ? { tabId: request.ownerTabId } : {}),
+      presentationHostId: host.id, hostVisible: !host.isDestroyed() && host.isVisible(),
+      windowVisible: !parent.isDestroyed() && parent.isVisible(), ...extra })
+  } catch { /* A destroyed owner cannot prevent prompt completion. */ }
+}
 
 async function untilDialogClosed<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T | null> {
   if (!signal) return pending
@@ -174,7 +187,7 @@ async function showNativeJavaScriptDialog(
   signal?: AbortSignal,
 ): Promise<BrowserShellJavaScriptDialogResponse | null> {
   const bridge = getNativeWorktreeDeleteDialogBridge()
-  if (!bridge.isAvailable()) return null
+  if (!bridge.isAvailable()) { traceUnloadPrompt('native-unavailable', parent, request); return null }
 
   const rendererDialogId = request.dialogId?.trim() ||
     `javascript-dialog-${request.kind}-${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -201,6 +214,7 @@ async function showNativeJavaScriptDialog(
       subscribe: (listener) => subscribeNativeBrowserShellPresentation(parent.webContents, listener),
       apply: (current) => {
         if (current.pageViewportBounds) bridge.setWorktreeDialogBounds(promptId, current.pageViewportBounds)
+        traceUnloadPrompt('visibility', parent, request, { visible: current.visible, keyboardActive: current.keyboardActive === true })
         bridge.setWorktreeDialogVisible(promptId, current.visible)
         bridge.setWorktreeDialogKeyboardActive(promptId, current.visible && current.keyboardActive)
       },
@@ -235,19 +249,25 @@ async function showNativeJavaScriptDialog(
       return { action: 'accept', value: result.value }
     }
 
+    traceUnloadPrompt('show-requested', parent, request, { pending: true })
     const pendingDecision = bridge.showWorktreeDeleteDialogWithShowFailure(
       promptId,
       profileSpaceHost(parent).getNativeWindowHandle(),
       nativeJavaScriptDialogPayload(effectiveRequest),
       requestFocusOwner,
     )
+    traceUnloadPrompt('native-call-returned', parent, request)
     trackPresentation()
     const decision = await untilDialogClosed(pendingDecision, signal)
+    traceUnloadPrompt('native-result', parent, request, { pending: false,
+      reason: decision === 'accept' ? 'user-accepted' : decision === 'show-failed' ? 'show-failed'
+        : decision ? 'user-cancelled' : 'aborted' })
     if (!decision) return { action: 'closed' }
     if (decision === 'show-failed') return null
     if (request.kind === 'alert') return { action: 'accept' }
     return decision === 'accept' ? { action: 'accept' } : { action: 'cancel' }
   } catch (error) {
+    traceUnloadPrompt('show-error', parent, request, { pending: false, reason: 'native-error' })
     console.warn('[browser-shell:dialogs] native JavaScript dialog failed', error)
     return null
   } finally {
@@ -385,6 +405,7 @@ export function registerJavaScriptDialogHandlers(): void {
       if (!sourceWindow || sourceWindow.isDestroyed()) {
         return javaScriptDialogFailureResponse(request.kind)
       }
+      traceUnloadPrompt('requested', sourceWindow, request, { pending: true })
       const finishClosePrompt = request.kind === 'beforeunload'
         ? (presentProfileSpaceClosePrompt(sourceWindow)
           ?? appQuitPresentation.presentPrompt(profileSpaceHost(sourceWindow))) : null
@@ -396,9 +417,11 @@ export function registerJavaScriptDialogHandlers(): void {
         const response = await showTrackedJavaScriptDialog(sourceWindow, finishClosePrompt ? {
           ...request, presentationScope: 'window', pageViewportBounds: undefined, keyboardActive: true,
         } : request)
+        traceUnloadPrompt('settled', sourceWindow, request, { pending: false, accepted: response.action === 'accept',
+          reason: response.action === 'accept' ? 'accepted' : response.action === 'cancel' ? 'cancelled' : 'closed' })
         finishClosePrompt?.(response.action === 'accept')
         return response
-      } finally { settled?.() }
+      } finally { traceUnloadPrompt('finished', sourceWindow, request, { pending: false }); settled?.() }
     },
   )
 }

@@ -1,3 +1,4 @@
+import { traceClose } from './close-diagnostic-events'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { trackWindowCloseTransaction, windowUnloadPrompts } from './window-close-stall'
 
@@ -26,10 +27,17 @@ export function beginWindowCloseTransaction(
   if (!transaction) throw new Error('A previous native close decision is still pending. Recover that window before retrying.')
   const untrack = trackWindowCloseTransaction(members.map(window => window.id))
   const started = Date.now()
+  const report = (reason: string, pending: boolean) => {
+    for (const member of members) traceClose('transaction', { transactionId: transaction, windowId: member.id,
+      reason, pending, elapsedMs: Date.now() - started, timeoutMs,
+      windowPrompts: windowUnloadPrompts(member.id).window, tabPrompts: windowUnloadPrompts(member.id).tab })
+  }
+  report('started', true)
   let cancelled = false
   let deadline: ReturnType<typeof setTimeout>
-  const cancel = () => {
+  const cancel = (reason = 'application-cancel') => {
     if (cancelled) return
+    report(reason, false)
     cancelled = true
     clearTimeout(deadline)
     untrack()
@@ -45,14 +53,14 @@ export function beginWindowCloseTransaction(
       const questions = members.filter(window => !window.isDestroyed()).map(window => windowUnloadPrompts(window.id))
       // A real, visible beforeunload question is never a missing reply. An
       // answer on any participant gives the remaining quorum a fresh interval.
-      if (questions.some(question => question.window > 0)) { watch(); return }
+      if (questions.some(question => question.window > 0)) { report('visible-prompt', true); watch(); return }
       const quietMs = Date.now() - Math.max(started, ...questions.map(question => question.answeredAt ?? started))
-      if (quietMs < timeoutMs) { watch(timeoutMs - quietMs); return }
-      cancel()
+      if (quietMs < timeoutMs) { report('prompt-answer-grace', true); watch(timeoutMs - quietMs); return }
+      cancel('missing-vote-timeout')
       console.warn('[window-close] Close vote deadline exceeded; cancelling without discarding windows.')
     }, delayMs)
     deadline.unref()
   }
   watch()
-  return cancel
+  return () => cancel()
 }

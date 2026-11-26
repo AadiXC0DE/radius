@@ -1,3 +1,5 @@
+import { traceClose } from './close-diagnostic-events'
+import { recordNativeCloseDiagnostic } from './native-close-diagnostics'
 import type { BrowserWindow } from 'electron'
 import type { EventEmitter } from 'node:events'
 import { windowCloseDeferral } from './window-close-deferral'
@@ -11,6 +13,15 @@ export function observeWindowCloseDiagnostics(
   record: (event: string, detail: Detail) => void,
   context: () => Detail = () => ({}),
 ): void {
+  const nativeWindow = window as BrowserWindow & { setWindowCloseDiagnosticsEnabled?(enabled: boolean): void }
+  const nativeTrace = (_event: unknown, detail: unknown) => recordNativeCloseDiagnostic(detail)
+  const nativeEvents: EventEmitter = window
+  nativeEvents.on('window-close-diagnostic', nativeTrace)
+  try {
+    const supported = typeof nativeWindow.setWindowCloseDiagnosticsEnabled === 'function'
+    nativeWindow.setWindowCloseDiagnosticsEnabled?.(true)
+    traceClose('native-support', { windowId: window.id, supported })
+  } catch { traceClose('native-support', { windowId: window.id, supported: false }) }
   const contents = window.webContents
   const windowId = window.id
   const webContentsId = contents.id
@@ -97,6 +108,7 @@ export function observeWindowCloseDiagnostics(
   window.on('unresponsive', () => log('window-unresponsive', { policy: 'observe-only' }))
   window.on('responsive', () => log('window-responsive'))
   window.once('closed', () => {
+    nativeEvents.removeListener('window-close-diagnostic', nativeTrace)
     finish('closed')
     closed = true
     events.removeListener('browser-window-close-cancelled', cancelled)

@@ -1,3 +1,4 @@
+import { traceClose } from '../../../windows/close-diagnostic-events'
 import type { BrowserWindow } from 'electron'
 import type { EventEmitter } from 'node:events'
 import { WINDOW_CLOSE_STALL_MS, forgetWindowUnloadPrompts, windowHasCloseTransaction, windowUnloadPrompts } from '../../../windows/window-close-stall'
@@ -43,8 +44,9 @@ export function requestProfileWindowClose(window: BrowserWindow, options: Profil
     let settled = false
     let stallTimer: ReturnType<typeof setTimeout> | undefined
     const started = Date.now()
-    const finish = (accepted: boolean, error?: unknown) => {
+    const finish = (accepted: boolean, reason: string, error?: unknown) => {
       if (settled) return
+      traceClose('window-result', { windowId, accepted, reason, pending: false, elapsedMs: Date.now() - started })
       settled = true
       clearTimeout(stallTimer)
       window.removeListener('closed', closed)
@@ -53,14 +55,14 @@ export function requestProfileWindowClose(window: BrowserWindow, options: Profil
       contents.removeListener('will-prevent-unload', prevented)
       if (error) reject(error); else resolve(accepted)
     }
-    const closed = () => { forgetWindowUnloadPrompts(windowId); finish(true) }
-    const cancelled = () => finish(false)
+    const closed = () => { forgetWindowUnloadPrompts(windowId); finish(true, 'closed') }
+    const cancelled = () => finish(false, 'native-cancelled')
     const close = (event: { defaultPrevented: boolean }) => {
-      queueMicrotask(() => { if (event.defaultPrevented) finish(false) })
+      queueMicrotask(() => { if (event.defaultPrevented) finish(false, 'application-veto') })
     }
     // Electron reverses the usual meaning here: preventDefault permits unload.
     const prevented = (event: { defaultPrevented: boolean }) => {
-      queueMicrotask(() => { if (!event.defaultPrevented) finish(false) })
+      queueMicrotask(() => { if (!event.defaultPrevented) finish(false, 'beforeunload-veto') })
     }
     const watchForStall = (delayMs = stallMs) => {
       stallTimer = setTimeout(() => {
@@ -77,7 +79,7 @@ export function requestProfileWindowClose(window: BrowserWindow, options: Profil
         const quietMs = Date.now() - Math.max(started, question.answeredAt ?? started)
         if (quietMs < stallMs) { watchForStall(stallMs - quietMs); return }
         const stall = { elapsedMs: Date.now() - started, tabPrompts: windowUnloadPrompts(windowId).tab }
-        finish(false)
+        finish(false, 'missing-close-result-timeout')
         try { options.onStalled?.(stall) }
         catch (error) { console.warn('[spaces] Could not report a stalled window close', error) }
       }, delayMs)
@@ -87,7 +89,7 @@ export function requestProfileWindowClose(window: BrowserWindow, options: Profil
     nativeCloseEvents.on('browser-window-close-cancelled', cancelled)
     contents.on('will-prevent-unload', prevented)
     try { window.close() }
-    catch (error) { finish(false, error) }
+    catch (error) { finish(false, 'close-threw', error) }
     if (!settled) watchForStall()
   })
 }

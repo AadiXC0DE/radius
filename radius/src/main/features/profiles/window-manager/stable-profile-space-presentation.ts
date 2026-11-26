@@ -1,3 +1,4 @@
+import { traceClose, traceCloseWait } from '../../../windows/close-diagnostic-events'
 /** Presentation identity only. Tab/session ownership stays in Electron. */
 export interface StableSpaceWindow {
   id: number
@@ -199,6 +200,7 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     }
     const cancel = () => {
       if (surface.closing !== pending) return
+      traceClose('surface', { windowId: surface.host.id, stage: 'cancelled', pending: false })
       surface.closing = null
       for (const member of surface.members) this.allowedCloses.delete(member.id)
       this.allowedCloses.delete(surface.host.id)
@@ -218,13 +220,13 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
         if (!current()) return false
         if (member.isDestroyed()) continue
         if (surface.host.isDestroyed()) return false
-        if (!surface.neutral || member !== surface.host) await lifecycle.ready(member)
+        if (!surface.neutral || member !== surface.host) await traceCloseWait('surface-ready', member.id, () => lifecycle.ready(member))
         if (!current()) return false
         if (member.isDestroyed()) continue
         if (surface.host.isDestroyed()) return false
         this.allowedCloses.add(member.id)
         try {
-          if (!await lifecycle.requestClose(member)) return false
+          if (!await traceCloseWait('surface-close', member.id, () => lifecycle.requestClose(member))) return false
           if (!current()) return false
         } finally { if (current()) this.allowedCloses.delete(member.id) }
       }
@@ -252,18 +254,18 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     if (surface.closing) return Promise.reject(new Error('The browser surface is closing.'))
     const pending = Promise.resolve().then(async () => {
       for (const member of surface.neutral ? surface.members : [surface.host]) lifecycle.cancelSwitches(member)
-      await lifecycle.ready(window)
+      await traceCloseWait('member-ready', window.id, () => lifecycle.ready(window))
       const previous = surface.active
       if (surface.neutral && previous === window) {
         const next = [...surface.members].find(member => member !== window && !member.isDestroyed())
         if (!next) throw new Error('Close the browser surface to close its last Space.')
-        await lifecycle.ready(next)
+        await traceCloseWait('replacement-ready', next.id, () => lifecycle.ready(next))
         this.commitPresentation(previous, next)
       }
       this.removingMembers.add(window.id)
       this.allowedCloses.add(window.id)
       try {
-        const accepted = await lifecycle.requestClose(window)
+        const accepted = await traceCloseWait('member-close', window.id, () => lifecycle.requestClose(window))
         if (!accepted && surface.neutral && previous === window && !window.isDestroyed()) {
           this.commitPresentation(surface.active, window)
         }

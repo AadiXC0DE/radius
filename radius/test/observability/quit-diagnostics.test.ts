@@ -8,6 +8,9 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { sanitizeSentryLog } from '../../../packages/observability/src/index.ts'
 import { QuitDiagnostics, quitDiagnosticAttributes } from '../../src/main/lib/observability/quit-diagnostics'
+import { createQuitLocalLog } from '../../src/main/lib/observability/quit-local-log'
+import { setCloseDiagnosticSink } from '../../src/main/windows/close-diagnostic-events'
+import { sampleQuitRenderers } from '../../src/main/lib/observability/quit-stack-sample'
 import { consumeQuitDiagnostic } from '../../src/main/lib/observability/quit-diagnostic-checkpoint'
 import { AppQuitLifecycle } from '../../src/main/windows/app-quit-lifecycle'
 
@@ -184,12 +187,15 @@ test('production adapter flushes structured Sentry logs and replays only interru
     beforeSendLog: sanitizeSentryLog,
     transport: () => ({ send: async envelope => { envelopes.push(envelope); return { statusCode: 200 } }, flush: async () => true }),
   })
-  t.after(() => Sentry.close(1000))
+  t.after(() => { setCloseDiagnosticSink(undefined); return Sentry.close(1000) })
   const exports: { quitDiagnostics: QuitDiagnostics; reportInterruptedQuit(): void } = {} as typeof exports
   const source = readFileSync(new URL('../../src/main/lib/observability/quit-sentry.ts', import.meta.url), 'utf8')
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   runInNewContext(code, { exports, require: (name: string) => {
     if (name === './sentry-runtime') return { withSentryMain: (callback: (sdk: typeof Sentry) => unknown) => callback(Sentry) }
+    if (name === './quit-local-log') return { createQuitLocalLog }
+    if (name === '../../windows/close-diagnostic-events') return { setCloseDiagnosticSink }
+    if (name === './quit-stack-sample') return { sampleQuitRenderers }
     if (name === './quit-diagnostics') return { QuitDiagnostics }
     if (name === './quit-diagnostic-checkpoint') return { consumeQuitDiagnostic }
     if (name === 'electron') return { app: { getPath: () => dir }, BrowserWindow: { getAllWindows: () => [] }, webContents: { getAllWebContents: () => [] } }
@@ -214,4 +220,140 @@ test('production adapter flushes structured Sentry logs and replays only interru
     assert(serialized.includes(value), `Missing ${value} from delivered Sentry envelopes`)
   }
   assert.doesNotMatch(serialized, /PRIVATE/)
+  const local = readFileSync(join(dir, 'diagnostics', 'quit.jsonl'), 'utf8')
+  assert.match(local, /radius.quit.forced-exit/)
+  assert.doesNotMatch(local, /PRIVATE/)
+})
+
+
+test('watchdogs identify unacknowledged tabs and remove completed prompts', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { diagnostics, logs } = fixture()
+  diagnostics.begin()
+  diagnostics.setPhase('voting')
+  diagnostics.closeEvent('native', { scope: 'guest', nativeStage: 'dispatch-beforeunload', windowId: 1, tabId: 10 })
+  diagnostics.closeEvent('native', { scope: 'guest', nativeStage: 'dispatch-beforeunload', windowId: 2, tabId: 20 })
+  diagnostics.closeEvent('native', { scope: 'guest', nativeStage: 'beforeunload-reply', windowId: 1, tabId: 10, proceed: true })
+  diagnostics.closeEvent('prompt', { windowId: 2, tabId: 20, stage: 'requested', pending: true })
+  diagnostics.closeEvent('prompt', { windowId: 2, tabId: 20, stage: 'settled', pending: false })
+  t.mock.timers.tick(5000)
+  const pending = logs.filter(log => log.event === 'radius.quit.pending-close')
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].attributes.tabId, 20)
+  assert.equal(pending[0].attributes.nativeStage, 'dispatch-beforeunload')
+  diagnostics.finish('cancelled')
+  diagnostics.begin()
+  t.mock.timers.tick(5000)
+  assert.equal(logs.filter(log => log.event === 'radius.quit.pending-close').length, 1)
+  diagnostics.finish('exited')
+})
+
+test('a Sentry failure does not prevent the bounded local trace from retaining evidence', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'quit-local-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'quit.jsonl')
+  const write = createQuitLocalLog(() => path, 300)
+  for (let i = 0; i < 12; i++) write('radius.quit.test', { sequence: i }, 'info')
+  assert(existsSync(path + '.1'))
+  for (const file of [path, path + '.1']) {
+    const contents = readFileSync(file, 'utf8')
+    assert(Buffer.byteLength(contents) <= 300)
+    for (const line of contents.trim().split('\n')) assert.equal(JSON.parse(line).event, 'radius.quit.test')
+  }
+  const offlineWrite = createQuitLocalLog(() => join(dir, 'offline.jsonl'))
+  const { diagnostics } = fixture({ emit: (event, attributes, level) => { offlineWrite(event, attributes, level); throw new Error('offline') } })
+  diagnostics.record('offline', { id: 1 })
+  assert.match(readFileSync(join(dir, 'offline.jsonl'), 'utf8'), /radius.quit.offline/)
+  assert.doesNotThrow(() => createQuitLocalLog(() => '/dev/null/quit.jsonl')('event', {}, 'warn'))
+})
+
+test('closed and committed participants no longer appear as outstanding transactions', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { diagnostics, logs } = fixture()
+  diagnostics.begin()
+  for (const windowId of [1, 2, 3]) {
+    diagnostics.closeEvent('transaction', { transactionId: 7, windowId, reason: 'started', pending: true })
+    diagnostics.closeEvent('native', { scope: 'window', nativeStage: 'transaction-vote-accepted', transactionId: 7, windowId, tabId: -1 })
+  }
+  // A queued native commit may be dropped on destruction: closed is sufficient.
+  diagnostics.windowEvent('window-close:closed', { windowId: 1, pending: true })
+  diagnostics.closeEvent('native', { scope: 'window', nativeStage: 'transaction-commit', transactionId: 7, windowId: 2, tabId: -1 })
+  t.mock.timers.tick(5000)
+  const pending = logs.filter(log => log.event === 'radius.quit.pending-close')
+  assert.equal(pending.length, 2)
+  assert(pending.every(row => row.attributes.windowId === 3 && row.attributes.transactionId === 7))
+  diagnostics.finish('exited')
+})
+
+test('sampling waits for native voting even after a long confirmation and save', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const captures: Attributes[][] = []
+  const { diagnostics } = fixture({ stalled: pending => captures.push(pending) })
+  diagnostics.begin()
+  t.mock.timers.tick(20_000)
+  diagnostics.setPhase('saving')
+  t.mock.timers.tick(20_000)
+  assert.equal(captures.length, 0)
+  diagnostics.setPhase('voting')
+  diagnostics.closeEvent('native', { scope: 'guest', nativeStage: 'dispatch-beforeunload', windowId: 2, tabId: 3, rendererPid: 99 })
+  t.mock.timers.tick(14_999)
+  assert.equal(captures.length, 0)
+  t.mock.timers.tick(1)
+  assert.equal(captures.length, 1)
+  assert.equal(captures[0][0].rendererPid, 99)
+  diagnostics.finish('cancelled')
+  diagnostics.begin()
+  diagnostics.setPhase('voting')
+  diagnostics.setPhase('cleaning')
+  t.mock.timers.tick(15_000)
+  assert.equal(captures.length, 1)
+  diagnostics.finish('exited')
+  diagnostics.begin()
+  diagnostics.setPhase('voting')
+  diagnostics.finish('cancelled')
+  t.mock.timers.tick(15_000)
+  assert.equal(captures.length, 1)
+})
+
+
+test('late native transaction replies keep the original quit attempt', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { diagnostics, logs } = fixture()
+  diagnostics.begin()
+  diagnostics.closeEvent('transaction', { transactionId: 1, windowId: 4, reason: 'started', pending: true })
+  diagnostics.finish('cancelled')
+  diagnostics.begin()
+  diagnostics.closeEvent('transaction', { transactionId: 2, windowId: 4, reason: 'started', pending: true })
+  diagnostics.closeEvent('native', { transactionId: 1, scope: 'guest', nativeStage: 'beforeunload-reply', windowId: 4, tabId: 5 })
+  assert.equal(logs.at(-1)?.attributes.quitAttempt, 1)
+  assert.equal(logs.at(-1)?.attributes.lateReply, true)
+  t.mock.timers.tick(5000)
+  assert.equal(logs.filter(log => log.event === 'radius.quit.pending-close').length, 1)
+  diagnostics.finish('exited')
+})
+
+test('duplicate close prevention and foreign replies retain outstanding votes', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { diagnostics, logs } = fixture()
+  diagnostics.begin()
+  diagnostics.windowEvent('window-close:requested', { windowId: 1, pending: true })
+  diagnostics.windowEvent('window-close:retry-prevented', { windowId: 1, pending: true })
+  diagnostics.closeEvent('native', { scope: 'guest', nativeStage: 'dispatch-beforeunload', windowId: 1, tabId: 10, generation: 2 })
+  diagnostics.closeEvent('native', { scope: 'guest', nativeStage: 'foreign-beforeunload-reply', windowId: 1, tabId: 10, generation: 2 })
+  diagnostics.closeEvent('native', { scope: 'window', nativeStage: 'guest-dispatch', windowId: 1, tabId: 10, guestGeneration: 2 })
+  diagnostics.closeEvent('native', { scope: 'window', nativeStage: 'guest-reply-accepted', windowId: 1, tabId: 10, guestGeneration: 2, replyGeneration: 1 })
+  assert.equal(logs.at(-1)?.attributes.lateReply, true)
+  t.mock.timers.tick(5000)
+  const pending = logs.filter(log => log.event === 'radius.quit.pending-close')
+  assert.equal(pending.length, 3)
+  assert.equal(pending[0].attributes.stage, 'window-close:retry-prevented')
+  assert.equal(pending[1].attributes.nativeStage, 'foreign-beforeunload-reply')
+  assert.equal(pending[2].attributes.nativeStage, 'guest-dispatch')
+  diagnostics.windowEvent('window-close:coordinator-reply', { windowId: 1, pending: true, accepted: false })
+  diagnostics.closeEvent('native', { scope: 'guest', nativeStage: 'beforeunload-reply', windowId: 1, tabId: 10, generation: 2 })
+  diagnostics.closeEvent('native', { scope: 'window', nativeStage: 'guest-reply-accepted', windowId: 1, tabId: 10, guestGeneration: 2, replyGeneration: 2 })
+  t.mock.timers.tick(10000)
+  assert.equal(logs.at(-1)?.event, 'radius.quit.watchdog')
+  assert.equal(logs.at(-1)?.attributes.pendingCloseCount, 0)
+  diagnostics.finish('exited')
 })
