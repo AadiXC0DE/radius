@@ -160,9 +160,8 @@ export class ChatInspectorService {
         if (threadId) await this.codex.add(threadId, attachment)
         else this.store.add(id, attachment)
         attachments.push(attachment)
-        this.store.saveSnapshot(id, attachments, marker, owing)
+        this.store.saveSnapshot(id, attachments, marker, owing ? { cancel: attachment } : undefined)
       }
-      if (owing) this.store.cancelOwedRemoval(id, attachment.kind, attachment.key)
       prefs.dismissed = prefs.dismissed.filter(key => key !== attachment.key)
     } else if (request.action === 'detach') {
       const attachment = attachments.find(a => a.kind === request.kind && a.key === request.key)
@@ -170,8 +169,7 @@ export class ChatInspectorService {
       if (threadId) await this.codex.remove(threadId, attachment)
       else this.store.remove(id, attachment.kind, attachment.key)
       attachments = attachments.filter(a => a !== attachment)
-      this.store.saveSnapshot(id, attachments, marker, owing)
-      if (owing) this.store.oweRemoval(id, attachment.kind, attachment.key)
+      this.store.saveSnapshot(id, attachments, marker, owing ? { owe: attachment } : undefined)
       const prKey = parsePullRequestUrl(attachment.target)?.key
       if (prKey) prefs.dismissed = [...new Set([...prefs.dismissed, prKey])]
       if (prefs.primary === prKey) prefs.primary = null
@@ -198,7 +196,7 @@ export class ChatInspectorService {
           if (threadId) await this.codex.add(threadId, attachment)
           else this.store.add(id, attachment)
           attachments.push(attachment)
-          this.store.saveSnapshot(id, attachments, marker, owing)
+          this.store.saveSnapshot(id, attachments, marker, owing ? {} : undefined)
         }
       } catch (error) { errors.push(errorMessage(error)) }
     }

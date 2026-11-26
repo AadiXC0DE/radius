@@ -35,16 +35,20 @@ export class InspectorAttachmentStore {
     return (this.db.prepare('SELECT kind, identity_key AS key FROM chat_inspector_attachment_removals WHERE conversation_id = ?').all(conversationId) as { kind: InspectorAttachmentKind; key: string }[])
       .map(row => ({ kind: row.kind, key: row.key }))
   }
-  oweRemoval(conversationId: string, kind: InspectorAttachmentKind, key: string): void {
-    this.db.prepare('INSERT OR IGNORE INTO chat_inspector_attachment_removals VALUES (?, ?, ?)').run(conversationId, kind, key)
-  }
-  cancelOwedRemoval(conversationId: string, kind: InspectorAttachmentKind, key: string): void {
-    this.db.prepare('DELETE FROM chat_inspector_attachment_removals WHERE conversation_id = ? AND kind = ? AND identity_key = ?').run(conversationId, kind, key)
-  }
-  /** Owed removals are settled, or void, once the copy matches a native thread: they go with the same write. */
-  saveSnapshot(conversationId: string, attachments: InspectorAttachment[], threadId: string | null, keepOwedRemovals = false): void {
+  /**
+   * The list, its thread marker and the owed removals change in one write, so
+   * an interrupted save cannot leave a removal owed for an attachment that is
+   * back, or an attachment gone with nothing owed. By default the owed
+   * removals are cleared: they are settled, or void, once the copy matches a
+   * native thread. While the thread is away, `owed` keeps them and records
+   * the one removal (`owe`) or re-attachment (`cancel`) this save makes.
+   */
+  saveSnapshot(conversationId: string, attachments: InspectorAttachment[], threadId: string | null,
+    owed?: { owe?: InspectorAttachment; cancel?: InspectorAttachment }): void {
     this.db.transaction(() => {
-      if (!keepOwedRemovals) this.db.prepare('DELETE FROM chat_inspector_attachment_removals WHERE conversation_id = ?').run(conversationId)
+      if (!owed) this.db.prepare('DELETE FROM chat_inspector_attachment_removals WHERE conversation_id = ?').run(conversationId)
+      if (owed?.owe) this.db.prepare('INSERT OR IGNORE INTO chat_inspector_attachment_removals VALUES (?, ?, ?)').run(conversationId, owed.owe.kind, owed.owe.key)
+      if (owed?.cancel) this.db.prepare('DELETE FROM chat_inspector_attachment_removals WHERE conversation_id = ? AND kind = ? AND identity_key = ?').run(conversationId, owed.cancel.kind, owed.cancel.key)
       this.db.prepare('DELETE FROM chat_inspector_attachments WHERE conversation_id = ?').run(conversationId)
       for (const attachment of attachments) this.add(conversationId, attachment)
       if (threadId) this.db.prepare('INSERT INTO chat_inspector_attachment_threads VALUES (?, ?) ON CONFLICT(conversation_id) DO UPDATE SET thread_id=excluded.thread_id').run(conversationId, threadId)
