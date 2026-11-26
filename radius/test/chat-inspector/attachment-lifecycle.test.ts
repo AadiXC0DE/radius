@@ -94,15 +94,26 @@ test('a thread running on another Mac keeps its attachments in the conversation 
     await service.request({ action: 'attach', conversationId: 'chat', kind: 'link', target: link('added-while-away') })
     const detached = await service.request({ action: 'detach', conversationId: 'chat', kind: 'link', key: link('dropped-while-away') })
     assert.deepEqual(targets(detached.attachments), [link('added-while-away'), link('kept')])
-    assert.deepEqual(f.calls, [], 'no request goes to the local Codex home for a thread that is not there')
+    assert.equal(f.calls.length, 0, 'no request goes to the local Codex home for a thread that is not there')
     assert.equal(f.threads.get('thread')?.length, 2)
 
-    // Back on this Mac, the same native thread gets what changed meanwhile, removals included.
+    // Detached and attached again while away: nothing is owed for it.
+    await service.request({ action: 'detach', conversationId: 'chat', kind: 'link', key: link('kept') })
+    await service.request({ action: 'attach', conversationId: 'chat', kind: 'link', target: link('kept') })
+    assert.deepEqual(f.store.owedRemovals('chat'), [{ kind: 'link', key: link('dropped-while-away') }])
+    // Meanwhile the native client on this Mac attaches something of its own.
+    f.threads.set('thread', [...f.threads.get('thread')!, { kind: 'link', key: link('native'), target: link('native'), label: 'native', createdAt: 1 }])
+
+    // Back on this Mac, the same native thread gets exactly what changed here:
+    // the addition and the one removal. What the native client added stays.
     elsewhere = false
     const back = await service.request({ action: 'get', conversationId: 'chat', refresh: true })
-    assert.deepEqual(targets(back.attachments), [link('added-while-away'), link('kept')])
-    assert.deepEqual(targets(f.threads.get('thread')!), [link('added-while-away'), link('kept')])
+    const settled = [link('added-while-away'), link('kept'), link('native')]
+    assert.deepEqual(targets(back.attachments), settled)
+    assert.deepEqual(targets(f.threads.get('thread')!), settled)
+    assert.deepEqual(f.calls.filter(call => call.startsWith('remove')), ['remove thread'])
     assert.equal(f.store.syncedThread('chat'), 'thread')
+    assert.deepEqual(f.store.owedRemovals('chat'), [], 'settled with the same write')
   } finally { service.close() }
 })
 

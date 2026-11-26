@@ -114,10 +114,12 @@ export class ChatInspectorService {
     const prefs = this.store.preferences(id)
     let attachments = this.store.list(id)
     const synced = this.store.syncedThread(id)
-    // Changes made while the thread is away are owed to that same native thread,
-    // removals included. A copy that never matched this thread is only replayed.
+    // Changes made while the thread is away are owed to that same native thread:
+    // the copy is replayed into it, and each removal made here is made there.
+    // Nothing else is removed, so what the native client added meanwhile stays.
     const owed = `${AWAY_MARKER}${conversationThreadId}`
-    const marker = away ? (synced === conversationThreadId || synced === owed ? owed : null) : threadId
+    const owing = away && (synced === conversationThreadId || synced === owed)
+    const marker = away ? (owing ? owed : null) : threadId
     let metadataError: string | undefined
     if (threadId) {
       try {
@@ -130,10 +132,10 @@ export class ChatInspectorService {
         }
         let native = [...await this.codex.list(threadId)]
         if (synced === owed) {
-          for (const attachment of native) {
-            if (!attachments.some(a => a.kind === attachment.kind && a.key === attachment.key)) await this.codex.remove(threadId, attachment)
-          }
-          native = [...await this.codex.list(threadId)]
+          const removals = this.store.owedRemovals(id)
+          const gone = native.filter(a => removals.some(removal => removal.kind === a.kind && removal.key === a.key))
+          for (const attachment of gone) await this.codex.remove(threadId, attachment)
+          if (gone.length) native = [...await this.codex.list(threadId)]
         } else if (synced === threadId) {
           // A PR removed in the native client must stay removed: without this,
           // discovery below finds it missing and attaches it again.
@@ -158,8 +160,9 @@ export class ChatInspectorService {
         if (threadId) await this.codex.add(threadId, attachment)
         else this.store.add(id, attachment)
         attachments.push(attachment)
-        this.store.saveSnapshot(id, attachments, marker)
+        this.store.saveSnapshot(id, attachments, marker, owing)
       }
+      if (owing) this.store.cancelOwedRemoval(id, attachment.kind, attachment.key)
       prefs.dismissed = prefs.dismissed.filter(key => key !== attachment.key)
     } else if (request.action === 'detach') {
       const attachment = attachments.find(a => a.kind === request.kind && a.key === request.key)
@@ -167,7 +170,8 @@ export class ChatInspectorService {
       if (threadId) await this.codex.remove(threadId, attachment)
       else this.store.remove(id, attachment.kind, attachment.key)
       attachments = attachments.filter(a => a !== attachment)
-      this.store.saveSnapshot(id, attachments, marker)
+      this.store.saveSnapshot(id, attachments, marker, owing)
+      if (owing) this.store.oweRemoval(id, attachment.kind, attachment.key)
       const prKey = parsePullRequestUrl(attachment.target)?.key
       if (prKey) prefs.dismissed = [...new Set([...prefs.dismissed, prKey])]
       if (prefs.primary === prKey) prefs.primary = null
@@ -194,7 +198,7 @@ export class ChatInspectorService {
           if (threadId) await this.codex.add(threadId, attachment)
           else this.store.add(id, attachment)
           attachments.push(attachment)
-          this.store.saveSnapshot(id, attachments, marker)
+          this.store.saveSnapshot(id, attachments, marker, owing)
         }
       } catch (error) { errors.push(errorMessage(error)) }
     }

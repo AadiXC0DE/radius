@@ -10,7 +10,10 @@ export class InspectorAttachmentStore {
       CREATE TABLE IF NOT EXISTS chat_inspector_preferences (
       conversation_id TEXT PRIMARY KEY, primary_pr TEXT, dismissed TEXT NOT NULL DEFAULT '[]');
       CREATE TABLE IF NOT EXISTS chat_inspector_attachment_threads (
-      conversation_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL);`)
+      conversation_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat_inspector_attachment_removals (
+      conversation_id TEXT NOT NULL, kind TEXT NOT NULL, identity_key TEXT NOT NULL,
+      PRIMARY KEY(conversation_id, kind, identity_key));`)
   }
   list(conversationId: string): InspectorAttachment[] {
     return (this.db.prepare('SELECT payload FROM chat_inspector_attachments WHERE conversation_id = ?').all(conversationId) as { payload: string }[])
@@ -27,8 +30,21 @@ export class InspectorAttachmentStore {
     const row = this.db.prepare('SELECT thread_id FROM chat_inspector_attachment_threads WHERE conversation_id = ?').get(conversationId) as { thread_id: string } | undefined
     return row?.thread_id ?? null
   }
-  saveSnapshot(conversationId: string, attachments: InspectorAttachment[], threadId: string | null): void {
+  /** Removals made while the native thread was out of reach, still to be made there. */
+  owedRemovals(conversationId: string): { kind: InspectorAttachmentKind; key: string }[] {
+    return (this.db.prepare('SELECT kind, identity_key AS key FROM chat_inspector_attachment_removals WHERE conversation_id = ?').all(conversationId) as { kind: InspectorAttachmentKind; key: string }[])
+      .map(row => ({ kind: row.kind, key: row.key }))
+  }
+  oweRemoval(conversationId: string, kind: InspectorAttachmentKind, key: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO chat_inspector_attachment_removals VALUES (?, ?, ?)').run(conversationId, kind, key)
+  }
+  cancelOwedRemoval(conversationId: string, kind: InspectorAttachmentKind, key: string): void {
+    this.db.prepare('DELETE FROM chat_inspector_attachment_removals WHERE conversation_id = ? AND kind = ? AND identity_key = ?').run(conversationId, kind, key)
+  }
+  /** Owed removals are settled, or void, once the copy matches a native thread: they go with the same write. */
+  saveSnapshot(conversationId: string, attachments: InspectorAttachment[], threadId: string | null, keepOwedRemovals = false): void {
     this.db.transaction(() => {
+      if (!keepOwedRemovals) this.db.prepare('DELETE FROM chat_inspector_attachment_removals WHERE conversation_id = ?').run(conversationId)
       this.db.prepare('DELETE FROM chat_inspector_attachments WHERE conversation_id = ?').run(conversationId)
       for (const attachment of attachments) this.add(conversationId, attachment)
       if (threadId) this.db.prepare('INSERT INTO chat_inspector_attachment_threads VALUES (?, ?) ON CONFLICT(conversation_id) DO UPDATE SET thread_id=excluded.thread_id').run(conversationId, threadId)
@@ -45,6 +61,7 @@ export class InspectorAttachmentStore {
   }
   deleteConversation(conversationId: string): void {
     this.db.prepare('DELETE FROM chat_inspector_attachment_threads WHERE conversation_id = ?').run(conversationId)
+    this.db.prepare('DELETE FROM chat_inspector_attachment_removals WHERE conversation_id = ?').run(conversationId)
     this.db.prepare('DELETE FROM chat_inspector_attachments WHERE conversation_id = ?').run(conversationId)
     this.db.prepare('DELETE FROM chat_inspector_preferences WHERE conversation_id = ?').run(conversationId)
   }
