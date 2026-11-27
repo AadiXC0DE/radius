@@ -23,6 +23,7 @@
     "test/file-viewer/write-text-file.test.ts",
     "test/internal-pages/chat-receipts-electron.test.mjs",
     "test/internal-pages/loading-presentation-electron.test.mjs",
+    "test/native-shell/find-in-page-appearance-native.test.ts",
     "test/native-shell/focus-sidebar-interaction-electron.test.mjs",
     "test/native-shell/native-chat-split-focus-electron.test.mjs",
     "test/native-shell/native-inline-rename-electron.test.mjs",

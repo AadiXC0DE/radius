@@ -101,18 +101,24 @@ BOOL ViewUsesDarkAppearance(NSView* view) {
 }
 
 NSColor* PanelBackgroundColor(NSView* view) {
-  return ViewUsesDarkAppearance(view) ? ColorRGB(31, 31, 34, 0.98)
-                                      : ColorRGB(255, 255, 255, 0.98);
+  return ViewUsesDarkAppearance(view) ? ColorRGB(31, 31, 34)
+                                      : ColorRGB(247, 247, 248);
+}
+
+BOOL FindUsesIncreasedContrast(NSView* view) {
+  // bestMatch folds accessibility appearances into Aqua/Dark Aqua on macOS.
+  NSAppearanceName match = view.effectiveAppearance.name;
+  return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast ||
+         [match isEqualToString:NSAppearanceNameAccessibilityHighContrastAqua] ||
+         [match isEqualToString:NSAppearanceNameAccessibilityHighContrastDarkAqua];
 }
 
 NSColor* PrimaryTextColor(NSView* view) {
-  return ViewUsesDarkAppearance(view) ? ColorRGB(245, 245, 245)
-                                      : ColorRGB(31, 35, 40);
+  return NSColor.labelColor;
 }
 
 NSColor* SecondaryTextColor(NSView* view) {
-  return ViewUsesDarkAppearance(view) ? [NSColor.whiteColor colorWithAlphaComponent:0.58]
-                                      : [NSColor.blackColor colorWithAlphaComponent:0.48];
+  return FindUsesIncreasedContrast(view) ? NSColor.labelColor : NSColor.secondaryLabelColor;
 }
 
 NSColor* ButtonIconColor(NSView* view, BOOL enabled) {
@@ -159,6 +165,13 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 @end
 
 @implementation BSFindInPagePanel
+- (instancetype)initWithContentRect:(NSRect)rect styleMask:(NSWindowStyleMask)style
+                            backing:(NSBackingStoreType)backing
+                              defer:(BOOL)flag {
+  self = [super initWithContentRect:rect styleMask:style backing:backing defer:flag];
+  if (self) self.hasShadow = NO;
+  return self;
+}
 - (BOOL)canBecomeKeyWindow {
   return YES;
 }
@@ -360,6 +373,7 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 @property(nonatomic, assign) NSInteger matchCount;
 @property(nonatomic, assign) NSInteger activeMatchOrdinal;
 - (void)applyAppearanceColors;
+- (void)applyAppearanceColorsWithIncreasedContrast:(BOOL)increasedContrast;
 - (void)updateValue:(NSString*)value matchCount:(NSInteger)matchCount active:(NSInteger)active;
 @end
 
@@ -370,10 +384,13 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   if (!self) return nil;
 
   self.wantsLayer = YES;
-  self.layer.cornerRadius = 6.0;
+  self.layer.cornerRadius = 8.0;
   self.layer.masksToBounds = YES;
-  self.layer.borderWidth = 0.0;
   self.layer.backgroundColor = PanelBackgroundColor(self).CGColor;
+  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
+                                                     selector:@selector(accessibilityDisplayOptionsChanged:)
+                                                         name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                                                       object:nil];
 
   _searchIconView = [[NSImageView alloc] initWithFrame:NSMakeRect(11, 8, 15, 15)];
   _searchIconView.imageScaling = NSImageScaleProportionallyDown;
@@ -449,6 +466,20 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   [self applyAppearanceColors];
 }
 
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [self applyAppearanceColors];
+}
+
+- (void)viewDidChangeBackingProperties {
+  [super viewDidChangeBackingProperties];
+  [self applyAppearanceColors];
+}
+
+- (void)accessibilityDisplayOptionsChanged:(NSNotification*)notification {
+  [self applyAppearanceColors];
+}
+
 - (BSFindInPageIconButton*)makeImageButton:(NSString*)symbol action:(SEL)action {
   BSFindInPageIconButton* button = [[BSFindInPageIconButton alloc] initWithFrame:NSZeroRect];
   button.bezelStyle = NSBezelStyleRegularSquare;
@@ -470,15 +501,23 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 }
 
 - (void)applyAppearanceColors {
+  [self applyAppearanceColorsWithIncreasedContrast:FindUsesIncreasedContrast(self)];
+}
+
+- (void)applyAppearanceColorsWithIncreasedContrast:(BOOL)increasedContrast {
+  NSColor* edge = ViewUsesDarkAppearance(self) ? NSColor.whiteColor : NSColor.blackColor;
+  NSColor* secondary = increasedContrast ? NSColor.labelColor : NSColor.secondaryLabelColor;
+  self.layer.borderWidth = increasedContrast ? 1.0 : 1.0 / MAX(1.0, self.window ? self.window.backingScaleFactor : 2.0);
+  self.layer.borderColor = [edge colorWithAlphaComponent:increasedContrast ? 0.55 : (ViewUsesDarkAppearance(self) ? 0.18 : 0.12)].CGColor;
   self.layer.backgroundColor = PanelBackgroundColor(self).CGColor;
-  self.searchIconView.contentTintColor = SecondaryTextColor(self);
+  self.searchIconView.contentTintColor = secondary;
   self.searchField.textColor = PrimaryTextColor(self);
   self.searchField.placeholderAttributedString =
-      [[NSAttributedString alloc] initWithString:@"Find in page..."
-                                      attributes:@{
-                                        NSForegroundColorAttributeName : SecondaryTextColor(self),
-                                      }];
-  self.countLabel.textColor = SecondaryTextColor(self);
+    [[NSAttributedString alloc] initWithString:@"Find in page..."
+                                    attributes:@{
+                                      NSForegroundColorAttributeName : secondary,
+                                    }];
+  self.countLabel.textColor = secondary;
   [self.previousButton updateVisualState];
   [self.nextButton updateVisualState];
   [self.closeButton updateVisualState];
@@ -716,7 +755,6 @@ bool ShowImpl(NSString* sessionId, NSView* sourceView, NSDictionary* payload,
   panel.releasedWhenClosed = NO;
   panel.opaque = NO;
   panel.backgroundColor = NSColor.clearColor;
-  panel.hasShadow = YES;
   panel.alphaValue = 0.0;
   panel.level = sourceView.window.level + 1;
   panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
