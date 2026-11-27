@@ -2,12 +2,13 @@
 import * as React from 'react'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { AgentConnectionStatusMap } from '../../src/shared/agent-auth/connect-prompt'
 import type { BrowserShellAgentHarnessConnectResponse } from '../../src/shared/agent-auth/contracts'
 import { AgentConnectBanner } from '../../src/renderer/features/chat/components/agent-connect-banner'
 import {
+  CONNECT_BANNER_DEBOUNCE_MS,
   deliverConnectHeldSend,
   heldSendOwnsDraft,
   useAgentConnectGate,
@@ -26,9 +27,13 @@ function deferred<T>() {
 }
 
 const cleanups: Array<() => void> = []
+beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
 afterEach(() => {
   while (cleanups.length) cleanups.pop()?.()
+  vi.useRealTimers()
 })
+
+const advanceBannerDelay = (ms = CONNECT_BANNER_DEBOUNCE_MS) => act(() => { vi.advanceTimersByTime(ms) })
 
 function mountGate(initial: { connectionStatus: AgentConnectionStatusMap | null; scopeKey?: string }) {
   const container = document.createElement('div')
@@ -65,12 +70,17 @@ function mountGate(initial: { connectionStatus: AgentConnectionStatusMap | null;
   }
   const render = () => act(() => { root.render(<Harness {...props} />) })
   render()
-  cleanups.push(() => {
+  let mounted = true
+  const unmount = () => {
+    if (!mounted) return
+    mounted = false
     act(() => root.unmount())
     container.remove()
-  })
+  }
+  cleanups.push(unmount)
 
   return {
+    unmount,
     connect,
     connects,
     check,
@@ -313,13 +323,19 @@ it('drops an older held message when a newer send goes out on a connected provid
   expect(view.onProceed).not.toHaveBeenCalled()
 })
 
-it('starts the sign-in from the model picker and shows the banner with nothing held', async () => {
+it('starts sign-in immediately and debounces the model picker fallback banner', async () => {
   const view = mountGate({ connectionStatus: { 'codex-bridge': false, 'claude-code': false } })
 
   view.requestConnect('codex-bridge')
 
   expect(view.connect).toHaveBeenCalledWith('codex-bridge')
   expect(view.openSettings).not.toHaveBeenCalled()
+  expect(view.banner()).toBeNull()
+  expect(view.text()).toBe('')
+  await view.settle(0, { status: 'started' })
+  advanceBannerDelay(CONNECT_BANNER_DEBOUNCE_MS - 1)
+  expect(view.text()).toBe('')
+  advanceBannerDelay(1)
   expect(view.text()).toContain('Connect your ChatGPT plan')
   expect(view.text()).toContain('Finish signing in to start chatting.')
   expect(view.text()).not.toContain('Your message sends')
@@ -345,11 +361,76 @@ it('keeps a message held for the provider the model picker connects', async () =
   expect(view.onProceed).toHaveBeenCalledWith({ text: 'hello' })
 })
 
+it('restarts the banner debounce when sign-in is requested again', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  view.requestConnect('codex-bridge')
+  advanceBannerDelay(CONNECT_BANNER_DEBOUNCE_MS - 1)
+  view.requestConnect('codex-bridge')
+  expect(view.connect).toHaveBeenCalledTimes(2)
+  // The superseded attempt cannot surface an error or end the new delay.
+  await view.settle(0, { status: 'error', message: 'Superseded sign-in' })
+  advanceBannerDelay(CONNECT_BANNER_DEBOUNCE_MS - 1)
+  expect(view.text()).toBe('')
+  advanceBannerDelay(1)
+  expect(view.text()).toContain('Open sign-in again')
+  expect(view.text()).not.toContain('Superseded sign-in')
+  // Once shown, reopening sign-in should not hide the banner again.
+  view.requestConnect('codex-bridge')
+  expect(view.text()).toContain('Open sign-in again')
+})
+
+it.each(['result', 'broadcast'] as const)('never shows the banner after connecting during the debounce via %s', async (via) => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  view.requestConnect('codex-bridge')
+  if (via === 'result') await view.settle(0, { status: 'connected' })
+  else view.update({ connectionStatus: { 'codex-bridge': true } })
+  advanceBannerDelay()
+  expect(view.banner()).toBeNull()
+  expect(view.text()).toBe('')
+  expect(view.onProceed).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('cancels a delayed banner when the conversation changes', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  view.requestConnect('codex-bridge')
+  view.update({ scopeKey: 'chat-2' })
+  await view.settle(0, { status: 'error', message: 'Old conversation' })
+  advanceBannerDelay()
+  expect(view.text()).toBe('')
+  expect(view.banner()).toBeNull()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('gives a replacement provider its own full banner debounce', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false, 'claude-code': false } })
+  view.requestConnect('codex-bridge')
+  advanceBannerDelay(CONNECT_BANNER_DEBOUNCE_MS - 1)
+  view.requestConnect('claude-code')
+  await view.settle(0, { status: 'connected' })
+  advanceBannerDelay(CONNECT_BANNER_DEBOUNCE_MS - 1)
+  expect(view.text()).toBe('')
+  advanceBannerDelay(1)
+  expect(view.text()).toContain('Connect your Claude plan')
+  expect(view.text()).not.toContain('ChatGPT')
+})
+
+it('clears the debounce and ignores sign-in completion after unmount', async () => {
+  const view = mountGate({ connectionStatus: { 'codex-bridge': false } })
+  view.requestConnect('codex-bridge')
+  expect(vi.getTimerCount()).toBe(1)
+  view.unmount()
+  expect(vi.getTimerCount()).toBe(0)
+  await view.settle(0, { status: 'needs-settings' })
+  expect(view.openSettings).not.toHaveBeenCalled()
+})
+
 it('drops a message held for one provider when the model picker connects another', async () => {
   const view = mountGate({ connectionStatus: { 'codex-bridge': false, 'claude-code': false } })
   await view.hold({ text: 'for claude' }, 'claude-code')
 
   view.requestConnect('codex-bridge')
+  advanceBannerDelay()
   expect(view.text()).toContain('Connect your ChatGPT plan')
   expect(view.text()).not.toContain('Your message sends')
 
@@ -457,6 +538,7 @@ it('does not hold a send when the model picker connected another provider during
     await pending
   })
 
+  advanceBannerDelay()
   expect(view.banner()?.prompt.provider).toBe('codex-bridge')
   expect(view.banner()?.holdsMessage).toBe(false)
   view.update({ connectionStatus: { 'codex-bridge': true, 'claude-code': true } })
@@ -617,6 +699,7 @@ it('ignores draft changes when nothing is held', async () => {
 
   view.requestConnect('codex-bridge')
   view.draftChanged()
+  advanceBannerDelay()
   expect(view.banner()?.prompt.provider).toBe('codex-bridge')
   expect(view.text()).toContain('Open sign-in again')
 })

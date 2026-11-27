@@ -13,8 +13,8 @@
 // connect.
 //
 // The model picker's "Connect <provider>" button opens the same banner with
-// the sign-in already running and nothing held; it closes once the provider
-// is connected.
+// the sign-in already running and nothing held, after giving the sign-in
+// pop-up time to appear; it closes once the provider is connected.
 //
 // The status the composer holds can lag a login done outside Radius, which
 // nothing broadcasts. So before holding, and whenever the window regains focus
@@ -61,7 +61,7 @@ export interface UseAgentConnectGateOptions<T> {
   check: (provider: string) => Promise<BrowserShellAgentHarnessConnectResponse>
   openSettings: () => void
   onProceed: (held: T) => void
-  /** Called when the banner opens, e.g. to clear an error left by an earlier try. */
+  /** Called when connecting becomes pending, even while the banner is deferred. */
   onHold?: () => void
 }
 
@@ -77,7 +77,7 @@ export interface AgentConnectGate<T> {
   gate: (held: T, provider: string | null | undefined) => Promise<boolean>
   /**
    * Start connecting a provider without a send, as the model picker's connect
-   * button does: the banner opens with the sign-in running. A send already
+   * button does: sign-in starts immediately and the banner is debounced. A send already
    * held for this provider stays held; one held for another provider is
    * dropped, since connecting this provider cannot deliver it.
    */
@@ -139,6 +139,9 @@ export function heldSendOwnsDraft(
 /** A status read must not stall a send for longer than this. */
 const CONNECT_CHECK_TIMEOUT_MS = 4_000
 
+/** Give the authentication pop-up time to appear before showing its fallback. */
+export const CONNECT_BANNER_DEBOUNCE_MS = 1_000
+
 interface PendingConnect<T> {
   /** The send waiting on the provider; null when the banner was opened without one. */
   held: { value: T } | null
@@ -153,6 +156,13 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
   const [pending, setPendingState] = React.useState<PendingConnect<T> | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const [bannerDelayed, setBannerDelayed] = React.useState(false)
+  const bannerTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearBannerDelay = React.useCallback(() => {
+    if (bannerTimerRef.current !== null) clearTimeout(bannerTimerRef.current)
+    bannerTimerRef.current = null
+    setBannerDelayed(false)
+  }, [])
   // Mirrors `pending` so a release can never deliver the same send twice (the
   // sign-in result and the status broadcast both arrive on success).
   const pendingRef = React.useRef<PendingConnect<T> | null>(null)
@@ -164,17 +174,25 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
   // answer is about an older state.
   const epochRef = React.useRef(0)
 
+  React.useEffect(() => () => {
+    if (bannerTimerRef.current !== null) clearTimeout(bannerTimerRef.current)
+    connectAttemptRef.current += 1
+  }, [])
+
   const setPending = React.useCallback((next: PendingConnect<T> | null) => {
     // The same provider is still being connected: a sign-in in flight carries on.
     const sameProvider = !!next && pendingRef.current?.prompt.provider === next.prompt.provider
     pendingRef.current = next
     epochRef.current += 1
     setPendingState(next)
+    // A held send needs an actionable prompt immediately. Replacing or
+    // clearing the pending connection must also cancel its delayed banner.
+    if (!sameProvider || next?.held) clearBannerDelay()
     if (sameProvider) return
     connectAttemptRef.current += 1
     setBusy(false)
     setError(null)
-  }, [])
+  }, [clearBannerDelay])
 
   const release = React.useCallback(() => {
     const current = pendingRef.current
@@ -281,12 +299,13 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
         if (connectAttemptRef.current !== attempt || pendingRef.current?.prompt.provider !== provider) return
         // `started`: the user is signing in; the status change releases the send.
         if (result.status === 'started') return
+        clearBannerDelay()
         setBusy(false)
         if (result.status === 'connected') release()
         else if (result.status === 'needs-settings') optionsRef.current.openSettings()
         else if (result.status === 'error') setError(result.message || 'Sign-in failed. Try again.')
       })
-  }, [optionsRef, release])
+  }, [clearBannerDelay, optionsRef, release])
 
   const onConnect = React.useCallback(() => {
     const current = pendingRef.current
@@ -304,12 +323,21 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
       optionsRef.current.openSettings()
       return
     }
-    if (pendingRef.current?.prompt.provider !== provider) {
+    const sameProvider = pendingRef.current?.prompt.provider === provider
+    const delayBanner = !sameProvider || bannerTimerRef.current !== null
+    if (!sameProvider) {
       setPending({ held: null, prompt, scopeKey: optionsRef.current.scopeKey ?? null })
       optionsRef.current.onHold?.()
     }
+    // Repeated requests restart the debounce, but an already visible prompt
+    // stays visible. Only presentation waits; the sign-in call starts now.
+    if (delayBanner) {
+      clearBannerDelay()
+      setBannerDelayed(true)
+      bannerTimerRef.current = setTimeout(clearBannerDelay, CONNECT_BANNER_DEBOUNCE_MS)
+    }
     startSignIn(provider)
-  }, [optionsRef, setPending, startSignIn])
+  }, [clearBannerDelay, optionsRef, setPending, startSignIn])
 
   const draftVersionRef = React.useRef(0)
   const draftVersion = React.useCallback(() => draftVersionRef.current, [])
@@ -324,10 +352,10 @@ export function useAgentConnectGate<T>(options: UseAgentConnectGateOptions<T>): 
   const onDismiss = React.useCallback(() => setPending(null), [setPending])
 
   const banner = React.useMemo<AgentConnectBannerState | null>(() => (
-    pending
+    pending && !bannerDelayed
       ? { prompt: pending.prompt, holdsMessage: !!pending.held, busy, error, onConnect, onDismiss }
       : null
-  ), [busy, error, onConnect, onDismiss, pending])
+  ), [bannerDelayed, busy, error, onConnect, onDismiss, pending])
 
   return { gate, requestConnect, draftChanged, draftVersion, banner }
 }
