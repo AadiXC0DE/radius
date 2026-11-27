@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { balancedShard } from '../../scripts/lib/ci-timings.mjs'
@@ -30,7 +31,7 @@ test('items with no recorded time count as the median and the split is determini
 
 test('the timing reporter records each test file it ran, relative to radius/', async (t) => {
   const { spawnSync } = await import('node:child_process')
-  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs')
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const path = await import('node:path')
   const radiusRoot = path.resolve(import.meta.dirname, '../..')
@@ -53,4 +54,17 @@ test('the timing reporter records each test file it ran, relative to radius/', a
   assert.deepEqual(Object.keys(timings).sort(), [`${relative}/one.test.mjs`, `${relative}/two.test.mjs`])
   assert.ok(timings[`${relative}/one.test.mjs`].slowestTestSeconds >= 0.2)
   assert.equal(timings[`${relative}/two.test.mjs`].passed, false)
+})
+
+test('the split current-window end-to-end files register every case exactly once', async () => {
+  // The e2e step is advisory, so a case dropped from PARTS would otherwise go
+  // quietly unrun.
+  const { PARTS, unassignedCases } = await import('../tabs/lib/current-window-e2e-cases.mjs')
+  assert.deepEqual(unassignedCases(), { missing: [], unknown: [], duplicated: [] })
+  const { e2e } = JSON.parse(readFileSync(new URL('../macos-only.json', import.meta.url), 'utf8'))
+  for (const part of Object.keys(PARTS)) {
+    const file = `test/tabs/current-window-${part}-radius-e2e.test.mjs`
+    assert.ok(e2e.includes(file), `${file} must be listed in test/macos-only.json e2e`)
+    assert.match(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'), new RegExp(`registerPart\\('${part}'\\)`))
+  }
 })
