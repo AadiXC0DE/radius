@@ -42,7 +42,6 @@ final class RadiusNativeGroupHeaderView: NSView {
     label.font = .systemFont(ofSize: 13, weight: .semibold)
     label.lineBreakMode = .byTruncatingTail
     label.setAccessibilityElement(false)
-    disclosure.alignsGlyphToLeadingEdge = true
     for view in [leading, label, worktree, disclosure, projectMenu, trailing] { addSubview(view) }
     addSubview(nameSkeleton)
     nameSkeleton.onVisualStateChanged = { [weak self] in

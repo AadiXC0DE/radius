@@ -96,9 +96,9 @@ final class RadiusNativeGroupHeaderDisclosureTests: XCTestCase {
           // Tail truncation can leave up to one glyph advance after the last
           // ellipsis pixel. Short names have no such layout slack.
           let truncated = (title as NSString).size(withAttributes: [.font: label.font]).width > label.bounds.width
-          let maximumGap: CGFloat = (truncated ? 13 : 7) + (collapsed ? 2 : 0)
+          let maximumGap: CGFloat = (truncated ? 13 : 8) + (collapsed ? 2 : 0)
           XCTAssertLessThanOrEqual(gap, maximumGap,
-            "Actual \(title) ink gap \(gap)pt must not include centered hit-target padding")
+            "Actual \(title) ink gap \(gap)pt must stay close to the name")
           XCTAssertEqual(button.frame.size, CGSize(width: 22, height: 22))
           XCTAssertGreaterThanOrEqual(arrowInk.minX, button.frame.minX)
           XCTAssertLessThanOrEqual(arrowInk.maxX, button.frame.maxX)
@@ -107,25 +107,25 @@ final class RadiusNativeGroupHeaderDisclosureTests: XCTestCase {
     }
   }
 
-  func testOpticalAlignmentKeepsRotationPivotStableAndOtherButtonsCentered() throws {
+  func testDisclosureIsCenteredInHoverBackgroundAndKeepsRotationPivotStable() throws {
     try withHeader { header, _ in
       apply(model(), to: header, reducedMotion: true)
       let arrow = try disclosure(in: header)
       let layer = try glyph(in: arrow)
       let pivot = layer.position
-      XCTAssertLessThan(pivot.x, arrow.bounds.midX)
+      arrow.mouseEntered(with: NSEvent())
+      let background = try XCTUnwrap(arrow.layer)
+      XCTAssertGreaterThan(try XCTUnwrap(background.backgroundColor).alpha, 0)
+      XCTAssertEqual(pivot, CGPoint(x: background.bounds.midX, y: background.bounds.midY))
       apply(model(collapsed: true), to: header, reducedMotion: true)
       XCTAssertEqual(layer.position, pivot, "Rotate in place; do not orbit the target center")
       for button in header.accessibleControls.compactMap({ $0 as? RadiusNativeTabChromeButton }) where button !== arrow {
         XCTAssertEqual(try glyph(in: button).position, CGPoint(x: button.bounds.midX, y: button.bounds.midY))
       }
-      arrow.alignsGlyphToLeadingEdge = false
-      arrow.layoutSubtreeIfNeeded()
-      XCTAssertEqual(layer.position, CGPoint(x: arrow.bounds.midX, y: arrow.bounds.midY))
     }
   }
 
-  func testLeadingDisclosureInkStaysInsideTargetThroughoutInterruptedRotation() throws {
+  func testCenteredDisclosureInkStaysInsideTargetThroughoutInterruptedRotation() throws {
     try withHeader { header, _ in
       apply(model(), to: header, reducedMotion: true)
       let arrow = try disclosure(in: header)
@@ -167,13 +167,13 @@ final class RadiusNativeGroupHeaderDisclosureTests: XCTestCase {
             XCTAssertEqual(label.lineBreakMode, .byTruncatingTail)
             XCTAssertEqual(label.stringValue, title)
             XCTAssertGreaterThan(label.frame.width, 0)
-            XCTAssertLessThanOrEqual(label.frame.maxX + 4, arrow.frame.minX)
+            XCTAssertLessThanOrEqual(label.frame.maxX, arrow.frame.minX)
             XCTAssertEqual(arrow.frame.size, CGSize(width: 22, height: 22))
             XCTAssertLessThanOrEqual(arrow.frame.maxX + 2, action.frame.minX)
             let naturalWidth = ceil((title as NSString).size(withAttributes: [.font: label.font]).width)
-            let availableWidth = action.frame.minX - 2 - arrow.frame.width - 4 - label.frame.minX
+            let availableWidth = action.frame.minX - 2 - arrow.frame.width - label.frame.minX
             XCTAssertEqual(label.frame.width, min(naturalWidth, availableWidth), accuracy: 0.001)
-            XCTAssertEqual(arrow.frame.minX, label.frame.maxX + 4, accuracy: 0.001,
+            XCTAssertEqual(arrow.frame.minX, label.frame.maxX, accuracy: 0.001,
               "Disclosure follows the visible title, not the trailing action column")
             XCTAssertEqual(arrow.alphaValue, 1, "Disclosure remains discoverable without hovering Close")
             XCTAssertFalse(arrow.isHidden)
@@ -204,9 +204,9 @@ final class RadiusNativeGroupHeaderDisclosureTests: XCTestCase {
         for width: CGFloat in [350, 170, 256] {
           header.frame.size.width = width
           header.layoutSubtreeIfNeeded()
-          let availableWidth = action.frame.minX - 2 - 22 - 4 - label.frame.minX
+          let availableWidth = action.frame.minX - 2 - 22 - label.frame.minX
           XCTAssertEqual(label.frame.width, min(naturalWidth, availableWidth), accuracy: 0.001)
-          XCTAssertEqual(arrow.frame.minX, label.frame.maxX + 4, accuracy: 0.001)
+          XCTAssertEqual(arrow.frame.minX, label.frame.maxX, accuracy: 0.001)
           XCTAssertEqual(action.frame.maxX, width - 7, accuracy: 0.001)
           XCTAssertEqual(leading.frame, CGRect(x: 4, y: 5, width: 26, height: 24))
           XCTAssertGreaterThanOrEqual(arrow.frame.minX, leading.frame.maxX)

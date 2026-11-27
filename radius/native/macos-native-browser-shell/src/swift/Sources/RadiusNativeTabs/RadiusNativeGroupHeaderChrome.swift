@@ -154,7 +154,10 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
       dx: -RadiusNativeProjectSectionControls.actionCenterSpacing, dy: 0)
     let titleEnd = disclosure.minX
     var badge = worktree ? CGRect(x: titleEnd - 18, y: y - 7, width: 14, height: 14) : .zero
-    let maximumTitleWidth = max(0, (worktree ? badge.minX : titleEnd) - 4 - titleX)
+    // A centered chevron already has padding inside its button. Let that
+    // padding separate it from the title; badges and menus keep their gap.
+    let titleGap: CGFloat = worktree || showsProjectMenu ? 4 : 0
+    let maximumTitleWidth = max(0, (worktree ? badge.minX : titleEnd) - titleGap - titleX)
     var titleWidth = maximumTitleWidth
     if let naturalTitleWidth, !showsProjectMenu {
       titleWidth = min(maximumTitleWidth, max(0, naturalTitleWidth))

@@ -63,12 +63,12 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     let plain = model().geometry(in: bounds)
     XCTAssertEqual(plain.leading, CGRect(x: 4, y: 5, width: 26, height: 24))
     XCTAssertEqual(plain.trailing, CGRect(x: 175, y: 6, width: 22, height: 22))
-    XCTAssertEqual(plain.title, CGRect(x: 34, y: 0, width: 113, height: 34))
+    XCTAssertEqual(plain.title, CGRect(x: 34, y: 0, width: 117, height: 34))
     XCTAssertEqual(plain.disclosure, CGRect(x: 151, y: 6, width: 22, height: 22))
     let project = model(projectID: "project").geometry(in: bounds)
     XCTAssertEqual(project.trailing, plain.trailing)
     XCTAssertEqual(project.disclosure, CGRect(x: 151, y: 6, width: 22, height: 22))
-    XCTAssertEqual(project.title, CGRect(x: 34, y: 0, width: 113, height: 34))
+    XCTAssertEqual(project.title, CGRect(x: 34, y: 0, width: 117, height: 34))
     let tree = model(projectID: "project", workspace: "worktree").geometry(in: bounds)
     XCTAssertEqual(tree.worktree, CGRect(x: 133, y: 10, width: 14, height: 14))
     XCTAssertEqual(tree.title, CGRect(x: 34, y: 0, width: 95, height: 34))
@@ -91,7 +91,7 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
             XCTAssertEqual(boxes.worktree.minX, boxes.title.maxX + 4)
             XCTAssertEqual(boxes.disclosure.minX, boxes.worktree.maxX + 4)
           } else {
-            XCTAssertEqual(boxes.disclosure.minX, boxes.title.maxX + 4)
+            XCTAssertEqual(boxes.disclosure.minX, boxes.title.maxX)
           }
         }
       }
