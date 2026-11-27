@@ -47,7 +47,15 @@ test('a Space window can neither appear on its own nor hold its surface closing'
   const report = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'))
   assert.equal(code, 0, JSON.stringify(report.errors))
   assert.equal(report.passed, true)
+  // Forced fault-injection exposures are caught and hidden by the JS guard.
   assert.equal(report.exposuresHidden, 2)
+  // Each refused native order is reported with the native stack that asked for it.
+  for (const window of ['a', 'b']) {
+    const refusal = report.exposureRefusals.find(entry => entry.window === window)
+    assert.ok(refusal, `no refusal event for ${window}: ${JSON.stringify(report.exposureRefusals)}`)
+    assert.match(refusal.method, /^orderWindow:|^orderFrontRegardless$/)
+    assert.ok(refusal.frames > 0 && refusal.callerFrame, JSON.stringify(refusal))
+  }
   assert.equal(report.unanswered.accepted, false)
   assert.deepEqual(report.restartClosed.slice(0, 2).sort(), ['a', 'b'])
   assert.equal(report.restartClosed.at(-1), 'host')

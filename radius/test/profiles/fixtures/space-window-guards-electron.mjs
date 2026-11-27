@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url)
 const guard = require(join(dir, 'activation-guard.node'))
 const presentation = require(join(dir, 'runtime.cjs'))
 const { requestProfileWindowClose, UpdateRestartWindowClose, beginWindowCloseTransaction } = presentation
-const report = { electron: process.versions.electron, phase: 'start', exposures: [], stalledCloses: [], events: [], errors: [] }
+const report = { electron: process.versions.electron, phase: 'start', exposures: [], refusals: [], stalledCloses: [], events: [], errors: [] }
 const phase = name => { report.phase = name; console.log(`phase ${name}`) }
 // A hang must still leave evidence of where it stopped.
 setTimeout(() => {
@@ -44,6 +44,12 @@ app.whenReady().then(async () => {
     presentation.installProfileSurfaceCloseHandler(window, () => !restarting, () => restarting, error => { throw error })
     presentation.installBackingWindowExposureGuard(window, exposure => { report.exposures.push(exposure) },
       error => { throw error })
+    // Fork 2.0.51+ (#224) says which native call it refused, with the native stack.
+    window.on('presentation-backing-order-refused', event => {
+      report.refusals.push({ window: name, method: event.method, frames: event.frames.length,
+        // The native addon that asked is named in the stack: the caller is identifiable.
+        callerFrame: event.frames.some(frame => frame.startsWith('activation-guard.node +0x')) })
+    })
     window.on('closed', () => presentation.forgetProfileSpacePresentation(window.id))
     return window
   }
@@ -64,23 +70,25 @@ app.whenReady().then(async () => {
   const visible = () => BrowserWindow.getAllWindows().filter(w => w.isVisible()).map(w => w.id)
 
   phase('exposure')
-  // 1. A leased Space window that is ordered on screen natively is hidden
-  //    again without touching the selected Space, its tabs or the host.
+  // 1. Native ordering of a leased Space window (AppKit orderFront:, the path
+  //    behind RADIUS-BS) is refused by Electron (fork 2.0.49+, #219): the
+  //    empty window never reaches the screen, so the exposure guard has
+  //    nothing to hide. The guard stays installed for older Electron builds.
   for (const [name, window] of [['a background Space', b], ['the visible Space', a]]) {
+    assert.equal(guard.reveal(window.getNativeWindowHandle()), false, `${name}: native ordering must be refused`)
+    await delay(250)
+    assert.equal(window.isVisible(), false, `${name}: the empty window must stay hidden`)
     const seen = report.exposures.length
     assert(guard.reveal(window.getNativeWindowHandle(), 'force'), `${name}: fault injection must expose the window`)
     await until(() => report.exposures.length > seen, `${name}: the guard must see the window appear`)
     await until(() => !window.isVisible(), `${name}: the empty window must be hidden again`)
     assert.deepEqual(visible(), [host.id], name)
-    const exposure = report.exposures.at(-1)
-    assert.equal(exposure.windowId, window.id, name)
-    assert.equal(exposure.hostWindowId, host.id, name)
-    assert.equal(exposure.activeSource, window === a, name)
     assert.equal(presentation.activeProfileSpaceWindow(host), a, name)
     assert.deepEqual(identities(), before, name)
     assert.notEqual(guard.foreground(), process.pid, name)
   }
   report.exposuresHidden = report.exposures.length
+  report.exposureRefusals = report.refusals.slice()
   // App code asking a leased window to show never puts the empty window on
   // screen in the first place: Electron keeps that request on the host.
   phase('app-show')

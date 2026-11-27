@@ -9,7 +9,7 @@ import process from 'node:process'
 import console from 'node:console'
 import { setTimeout, clearTimeout } from 'node:timers'
 
-test('closing an exposed retained Space window never destroys its tabs', {
+test('a retained Space window cannot be exposed, and Delete Space still closes it', {
   skip: process.platform !== 'darwin' || !process.env.RADIUS_ELECTRON_EXEC_PATH || !process.env.CODEX_VIRTUAL_DISPLAY_ID,
   timeout: 60_000,
 }, async () => {

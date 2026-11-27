@@ -1264,7 +1264,7 @@ import {
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
 import { beginSpaceOperation } from '@main/lib/observability/space-lifecycle'
-import { reportSpaceWindowAnomaly } from '@main/lib/observability/space-window-anomalies'
+import { reportBackingOrderRefused, reportSpaceWindowAnomaly } from '@main/lib/observability/space-window-anomalies'
 import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
 import { quitDiagnostics, reportInterruptedQuit } from '@main/lib/observability/quit-sentry'
 import {
@@ -4842,6 +4842,15 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
           reportSpaceWindowAnomaly('backing-window-exposed', exposure)
         },
         error => console.error('[spaces] Could not hide an exposed Space window', error))
+      // The fork refused to order this leased window onscreen; its native stack names the caller.
+      createdWindow.on('presentation-backing-order-refused', refusal => {
+        let hostWindowId: number | undefined
+        try {
+          const host = profileSpaceHost(createdWindow)
+          if (host !== createdWindow && !host.isDestroyed()) hostWindowId = host.id
+        } catch { /* The window ids are enough without the host. */ }
+        reportBackingOrderRefused({ windowId: createdWindow.id, hostWindowId }, refusal)
+      })
       options.beforeLoad?.(createdWindow)
     },
     onClosed: (windowId, details) => {

@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import ts from 'typescript'
-import type { reportSpaceWindowAnomaly } from '../../src/main/lib/observability/space-window-anomalies'
+import type { reportBackingOrderRefused, reportSpaceWindowAnomaly } from '../../src/main/lib/observability/space-window-anomalies'
 
-type Issue = { error: Error; context: { level: string; fingerprint: string[]; tags: Record<string, string>; extra: Record<string, unknown> } }
+type Issue = { error?: Error; message?: string; context: { level: string; fingerprint: string[]; tags: Record<string, string>; extra: Record<string, unknown> } }
 function monitor() {
   const logs: Array<{ message: string; data: Record<string, unknown> }> = [], issues: Issue[] = [], crumbs: unknown[] = []
   let enabled = true, throws = false
@@ -16,16 +16,17 @@ function monitor() {
     } },
     addBreadcrumb: (crumb: unknown) => { crumbs.push(crumb) },
     captureException: (error: Error, context: Issue['context']) => { issues.push({ error, context }) },
+    captureMessage: (message: string, context: Issue['context']) => { issues.push({ message, context }) },
   }
-  const exports = {} as { reportSpaceWindowAnomaly: typeof reportSpaceWindowAnomaly }
+  const exports = {} as { reportSpaceWindowAnomaly: typeof reportSpaceWindowAnomaly; reportBackingOrderRefused: typeof reportBackingOrderRefused }
   const code = ts.transpileModule(readFileSync(new URL('../../src/main/lib/observability/space-window-anomalies.ts', import.meta.url), 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText
-  vm.runInNewContext(code, { exports, Error, require: (id: string) => {
+  vm.runInNewContext(code, { exports, Error, Array, require: (id: string) => {
     assert.ok(id.endsWith('sentry-runtime'), id)
     return { withSentryMain: (run: (s: typeof sdk) => void) => { if (enabled) run(sdk) } }
   } })
-  return { report: exports.reportSpaceWindowAnomaly, logs, issues, crumbs,
+  return { report: exports.reportSpaceWindowAnomaly, refused: exports.reportBackingOrderRefused, logs, issues, crumbs,
     disable: () => { enabled = false }, fail: () => { throws = true } }
 }
 
@@ -37,7 +38,7 @@ test('an exposed Space window is reported with the window ids ordinary window lo
   assert.deepEqual({ ...m.logs[0].data }, { windowId: 244, hostWindowId: 240, activeSource: true, focused: true,
     hostVisible: true, hostFocused: false, closing: false, msSincePresented: 648, occurrence: 1 })
   assert.equal(m.issues.length, 1)
-  assert.equal(m.issues[0].error.message, 'A hidden Space window became visible')
+  assert.equal(m.issues[0].error?.message, 'A hidden Space window became visible')
   assert.deepEqual([...m.issues[0].context.fingerprint], ['space-window', 'backing-window-exposed'])
   assert.equal(m.issues[0].context.tags.anomaly, 'backing-window-exposed')
   assert.equal(m.issues[0].context.extra.windowId, 244)
@@ -52,7 +53,7 @@ test('issues and logs are bounded per kind so a repeating fault cannot spend the
   assert.equal(m.logs.filter(log => log.message === 'radius.space.backing-window-exposed').length, 25)
   const stalled = m.issues.filter(issue => issue.context.tags.anomaly === 'close-stalled')
   assert.equal(stalled.length, 1, 'one kind running out does not silence the other')
-  assert.equal(stalled[0].error.message, 'A Space window close did not complete')
+  assert.equal(stalled[0].error?.message, 'A Space window close did not complete')
   assert.equal(stalled[0].context.extra.tabPrompts, 1)
   assert.equal(stalled[0].context.extra.updateRestart, true)
 })
@@ -73,4 +74,32 @@ test('disabled and throwing Sentry never affect the window', () => {
   const broken = monitor()
   broken.fail()
   assert.doesNotThrow(() => broken.report('backing-window-exposed', { windowId: 1 }))
+})
+
+test('a refused native order is reported with the native stack from the fork, grouped by method', () => {
+  const m = monitor()
+  const frames = ['Electron Framework +0x7b0b08 _ZN8electron15NativeWindowMac37ReportPresentationBackingOrderRefusalEPKc',
+    'AppKit +0x1a2b3c -[NSApplication _orderFrontWindows]', '? 0x1234', 42, 'x'.repeat(500)]
+  m.refused({ windowId: 244, hostWindowId: 240 }, { method: 'orderWindow:above', frames, suppressedCount: 2 })
+  assert.equal(m.logs[0].message, 'radius.space.backing-order-refused')
+  assert.deepEqual({ ...m.logs[0].data }, { windowId: 244, hostWindowId: 240, suppressedCount: 2,
+    method: 'orderWindow:above', occurrence: 1 })
+  assert.equal(m.issues[0].message, 'Something asked to show a hidden Space window')
+  assert.deepEqual([...m.issues[0].context.fingerprint], ['space-window', 'backing-order-refused', 'orderWindow:above'])
+  assert.equal(m.issues[0].context.tags.method, 'orderWindow:above')
+  const sent = m.issues[0].context.extra.frames as string[]
+  assert.equal(sent.length, 4, 'non-string frames are dropped')
+  assert.equal(sent[1], 'AppKit +0x1a2b3c -[NSApplication _orderFrontWindows]')
+  assert.equal(sent[3].length, 300)
+})
+
+test('an unexpected method name or frame list cannot carry arbitrary text', () => {
+  const m = monitor()
+  m.refused({ windowId: 1 }, { method: 'https://private.test/path', frames: 'not a list', suppressedCount: 'many' })
+  assert.equal(m.issues[0].context.tags.method, 'unknown')
+  assert.deepEqual([...(m.issues[0].context.extra.frames as string[])], [])
+  assert.deepEqual({ ...m.logs[0].data }, { windowId: 1, method: 'unknown', occurrence: 1 })
+  for (let i = 0; i < 40; i++) m.refused({ windowId: 1 }, { method: 'restore', frames: [] })
+  assert.equal(m.issues.length, 3)
+  assert.equal(m.logs.length, 25)
 })
