@@ -11,6 +11,7 @@ import type {
   BrowserRunKeypressInput,
   BrowserRunScrollInput,
 } from './inputs.ts'
+import { pressKeyForAgent, type AgentKeypressOutcome } from '../page-session/agent-keypress.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
 
 export type BrowserRunCursorMoveInput = {
@@ -65,8 +66,8 @@ export async function sendDragToWebContents(
   await getBrowserPageSession(wc).dispatchDrag(input)
 }
 
-export async function sendKeypressToWebContents(wc: WebContents, input: BrowserRunKeypressInput): Promise<void> {
-  await getBrowserPageSession(wc).dispatchKeypress(input)
+export async function sendKeypressToWebContents(wc: WebContents, input: BrowserRunKeypressInput): Promise<AgentKeypressOutcome | undefined> {
+  return pressKeyForAgent(wc, input)
 }
 
 export async function sendScrollToWebContents(

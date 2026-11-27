@@ -35,6 +35,7 @@ import {
 } from './action-trace.ts'
 import { browserRunTabCapabilities } from './capabilities.ts'
 import { describeNewPageData, type PageDataNotice } from './page-data-notice.ts'
+import { takeAgentKeyNotes } from '../page-session/agent-keypress.ts'
 import {
   BROWSER_RUN_NAVIGATE_TIMEOUT_MS,
   BROWSER_RUN_VISIBLE_DOM_LIMIT,
@@ -730,6 +731,10 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     : undefined
 
   const staleCellEffects = session.staleCellNotices.splice(0, session.staleCellNotices.length)
+  // Browser shortcuts the harness ran for the page and modified keypresses
+  // that did nothing (agent-keypress.ts). Carried on the envelope so the model
+  // sees them even when the script dropped the keypress's return value.
+  const keyNotes = options.wc.isDestroyed() ? [] : takeAgentKeyNotes(options.wc.id)
   const reviewSnapshot = operationReview.snapshot()
   const hostIsCurrent = () => session.cellEpoch === cellGuard.epoch
   const evidenceRemainingMs = () => hostIsCurrent() ? cellDeadline.remainingMs() : 0
@@ -812,6 +817,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     ...(finalCheck ? { finalCheck } : {}),
     ...(observed ? { observed } : {}),
     ...(pageData ? { pageData } : {}),
+    ...(keyNotes.length > 0 ? { keyNotes } : {}),
     ...(afterAction ? { afterAction } : {}),
     // Echo the constraint checklist every cell so it lives in context, not in
     // the model's working memory (which demonstrably drops entries under load).

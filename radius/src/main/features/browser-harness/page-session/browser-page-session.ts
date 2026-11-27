@@ -19,6 +19,7 @@ import {
 import { HelperWorld, type EvaluatePageFunctionOptions } from './helper-world.ts'
 import { announceSyntheticKeyInput } from './synthetic-input-announcer.ts'
 import { recordSyntheticKey } from './synthetic-key-log.ts'
+import { pressKeyForAgent } from './agent-keypress.ts'
 import { BROWSER_HARNESS_SYNTHETIC_KEY_HOLD_MAX_MS } from '@shared/browser-harness/synthetic-input-contracts'
 import {
   dispatchDoubleClick,
@@ -615,10 +616,11 @@ export class BrowserPageSession {
             modifier === 'shift'
           ))
           : []
-        await this.dispatchKeypress({
+        const outcome = await pressKeyForAgent(this.wc, {
           key: String(payload.key || ''),
           modifiers,
-        })
+        }, { session: this })
+        if (outcome) return { ...prep, keyEffect: outcome }
       }
       return prep
     }
