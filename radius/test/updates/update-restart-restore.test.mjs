@@ -110,6 +110,8 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
   const readLastActiveSpace = () => JSON.parse(readFileSync(selectionPath, 'utf8')).activeSpaceId
   select(activeSpaceId)
   const restored = []
+  const failures = []
+  const emptyIntents = []
   const context = vm.createContext({
     ...restore, readLastActiveSpace, startupDebug() {}, recordUpdateRestartReadiness() {},
     BrowserWindow: { getAllWindows: () => [window] },
@@ -120,7 +122,8 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
     shouldPersistWindowTabSession: () => true,
     getSpaceSessionRouter: () => ({ additionalStartupRoots: () => [] }),
     reserveBrowserSessionRestore() {},
-    reportTabSessionFailure() {},
+    reportTabSessionFailure: (...args) => { failures.push(args) },
+    logUpdateRestartIntentEmpty: counts => { emptyIntents.push(counts) },
     flushTabSessionForWindow: async () => { prepareCount++; await beforeFlush?.() },
     getTabSessionWindowId: () => `window-${activeSpaceId}`,
     readTabSessionSnapshot: () => snapshot,
@@ -196,7 +199,7 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
   })
   if (realSdk && ready) emit('update-downloaded', { version: nextVersion })
   return {
-    controller, restore, publish, select, intentPath, context, updates, emit,
+    controller, restore, publish, select, intentPath, context, updates, emit, failures, emptyIntents,
     vetoRestart() {
       vm.runInNewContext(nativeCloseCancellationCallback(), {
         appQuitLifecycle: { phase: 'idle', cancel: () => false }, appQuitRequested: false,
@@ -267,6 +270,17 @@ test('a newer selection wins even if the intended update was subsequently instal
   await h.controller.installBrowserShellUpdate()
   h.select('work')
   assert.deepEqual(await h.restart(nextVersion), ['work'])
+})
+
+test('an update restart with no window to restore logs it instead of reporting a write failure', async t => {
+  const h = harness(t, { ready: true })
+  // RADIUS-BT: by quit-for-update the window has no saved snapshot left to name.
+  h.context.readTabSessionSnapshot = () => null
+  assert.equal((await h.controller.installBrowserShellUpdate()).ok, true)
+  assert.equal(existsSync(h.intentPath), false)
+  assert.equal(h.failures.length, 0)
+  // Objects built inside the vm context have another realm's prototype.
+  assert.deepEqual(h.emptyIntents.map(counts => ({ ...counts })), [{ windowCount: 1, inactive: 0, withoutSessionId: 0, withoutSnapshot: 1 }])
 })
 
 test('successful update restores the captured session once', async t => {

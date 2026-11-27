@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { sanitizeDiagnosticData, sanitizeSentryBreadcrumb, sanitizeSentryEvent, sanitizeSentryLog, validTraceCarrier, withOptionalInstrumentation } from '../../../packages/observability/src/index.ts'
+import { redactDiagnosticText, sanitizeDiagnosticData, sanitizeSentryBreadcrumb, sanitizeSentryEvent, sanitizeSentryLog, validTraceCarrier, withOptionalInstrumentation } from '../../../packages/observability/src/index.ts'
 import { installOperationalWarningReporter, inDiagnosticCohort } from '../../src/shared/observability/operational-warnings.ts'
 
 test('large and circular diagnostic data is bounded without losing stack identity or trace IDs', () => {
@@ -113,4 +113,13 @@ test('optional server instrumentation preserves work and original failures exact
     await assert.rejects(withOptionalInstrumentation(async () => { calls++; throw original }, instrument), error => error === original)
     assert.equal(calls, 2)
   }
+})
+
+test('diagnostic text keeps the 1,024 event bound by default, and redacts the same way at an explicit attachment bound', () => {
+  const text = `/Users/alice/project?token=secret ${'x'.repeat(5_000)}`
+  const event = redactDiagnosticText(text)
+  const attachment = redactDiagnosticText(text, 64_000)
+  assert.equal(event.length, 1_024)
+  assert.ok(attachment.length > 5_000)
+  for (const value of [event, attachment]) assert.doesNotMatch(value, /alice|secret/)
 })

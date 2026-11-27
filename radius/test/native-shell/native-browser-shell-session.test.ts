@@ -16,6 +16,7 @@ import {
   type NativeBrowserShellState,
 } from '../../src/shared/native-shell/contracts.ts'
 import {
+  nativeTabCloseFailureAttachment,
   nativeTabCloseFailureEvent,
   type NativeTabCloseFailure,
 } from '../../src/renderer/features/native-shell/native-tab-close-failure.ts'
@@ -234,7 +235,7 @@ test('both sidebar close routes report every acknowledged rejection in one Sentr
       error: { name: 'Error', message: 'm'.repeat(4_000), stack: 's'.repeat(4_000) },
     })),
   }
-  const bounded = nativeTabCloseFailureEvent(oversized).extra.diagnostics
+  const bounded = nativeTabCloseFailureAttachment(oversized).data
   assert.ok(bounded.length <= 64_000)
   const parsed = JSON.parse(bounded)
   assert.ok(parsed.omittedCloseAttempts > 0)
@@ -269,10 +270,87 @@ test('failure reports freeze before/after state, overlapping close attempts and 
   assert.ok(attempt.sequence > failure.closeAttemptSequenceAtDispatch)
   assert.equal(failure.closeAttempts.at(-1)?.status, 'deduplicated')
   assert.equal(failure.before.targets[0]?.pageKind, 'https')
-  const serialized = nativeTabCloseFailureEvent(failure).extra.diagnostics
+  const serialized = nativeTabCloseFailureAttachment(failure).data
   assert.doesNotMatch(serialized, /secret|password|example.test|private\?token/)
+  assert.doesNotMatch(JSON.stringify(nativeTabCloseFailureEvent(failure)), /secret|password|example.test|private\?token/)
   state.nativeRevision = 10
   assert.equal(failure.after?.nativeRevision, 9)
+  session.stop()
+})
+
+test('close failure tags name the refusing step, and the full report travels as an attachment', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  const pending = deferred<NativeBrowserShellIntentDispatchOutcome>()
+  const state = makeState()
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId, getState: () => state,
+    onIntent: () => pending.promise,
+    onUnavailable: () => assert.fail('unexpected unavailable'),
+  })
+  session.start()
+  transport.emit({ ...makeIntent('ghost-row'), action: 'close-tab', tabId: 2 })
+  // The ISSUE-0 shape: the row is still listed but its WebContents is gone.
+  const attempt = rendererTabCloseDiagnostics.begin({ path: 'runtime.close-tab', tabIds: [2], closingTabIds: [] })
+  attempt.phase = 'resolve-handles'
+  attempt.handles = []
+  rendererTabCloseDiagnostics.finish(attempt, 'handle-unavailable')
+  pending.resolve({ status: 'rejected', message: 'The tab could not be closed.', acceptedRevision: null, acceptedLayoutRevision: null })
+  await flushPromises()
+  const failure: NativeTabCloseFailure = {
+    ...transport.closeFailures[0]!,
+    native: {
+      capturedAt: Date.now(), revision: 3, layoutRevision: 3, membershipComplete: true, activeTabId: 1,
+      tabCount: 1, orderedTabIds: [1], targets: [], layout: transport.closeFailures[0]!.before.layout,
+    } as unknown as NativeTabCloseFailure['native'],
+  }
+  const event = nativeTabCloseFailureEvent(failure)
+  assert.equal(event.tags.closeStatus, 'handle-unavailable')
+  assert.equal(event.tags.closeHandle, 'missing')
+  assert.equal(event.tags.nativeListsTab, 'no')
+  assert.equal(event.extra.closePhase, 'resolve-handles')
+  assert.equal('diagnostics' in event.extra, false, 'no long string left for Sentry to cut at 1,024')
+  for (const value of Object.values({ ...event.tags, ...event.extra })) {
+    assert.ok(String(value).length <= 200)
+  }
+  // Unknown when native authority was unreadable or the id list was capped.
+  assert.equal(nativeTabCloseFailureEvent({ ...failure, native: { capturedAt: 0, error: { name: 'Error', message: 'x' } } as unknown as NativeTabCloseFailure['native'] }).tags.nativeListsTab, 'unknown')
+
+  // A queued duplicate and a group close's closed tab are not the refusal.
+  const at = failure.command.receivedAt
+  const attemptAt = (sequence: number, status: string, startedAt = at + 1) => ({
+    sequence, startedAt, path: 'runtime.close-tab', tabIds: [2], closingTabIds: [], phase: 'done', status,
+  })
+  const overlapping: NativeTabCloseFailure = {
+    ...failure, closeAttemptSequenceAtDispatch: 10, durationMs: 50,
+    closeAttempts: [attemptAt(9, 'exception'), attemptAt(11, 'closed'), attemptAt(12, 'native-blocked'),
+      attemptAt(13, 'deduplicated'), attemptAt(14, 'exception', at + 500)],
+  }
+  assert.equal(nativeTabCloseFailureEvent(overlapping).tags.closeStatus, 'native-blocked')
+  // A home path at the end of a message must not swallow the JSON around it.
+  const withPath: NativeTabCloseFailure = { ...overlapping, error: { name: 'Error', message: 'failed in /Users/alice', stack: 'at /Users/alice' } as NativeTabCloseFailure['error'] }
+  const redacted = nativeTabCloseFailureAttachment(withPath).data
+  assert.doesNotMatch(redacted, /alice/)
+  assert.equal(JSON.parse(redacted).closeAttempts.length, 5)
+
+  const sent: unknown[] = []
+  Sentry.init({
+    dsn: 'https://public@example.invalid/1',
+    transport: () => ({
+      send: async (envelope) => { sent.push(envelope); return { statusCode: 200 } },
+      flush: async () => true,
+    }),
+  })
+  const attachment = nativeTabCloseFailureAttachment(failure)
+  Sentry.captureEvent(event, { attachments: [attachment] })
+  await Sentry.flush(1_000)
+  await Sentry.close()
+  const items = (sent[0] as [unknown, Array<[{ type: string; filename?: string }, unknown]>])[1]
+  const attached = items.find(([header]) => header.type === 'attachment')
+  assert.equal(attached?.[0].filename, 'tab-close-diagnostics.json')
+  const payload = attached?.[1]
+  const report = JSON.parse(typeof payload === 'string' ? payload : new TextDecoder().decode(payload as Uint8Array))
+  assert.ok(attachment.data.length > 1_024, 'the report this test sends is longer than the old cut')
+  assert.equal(report.closeAttempts.at(-1).status, 'handle-unavailable')
   session.stop()
 })
 
@@ -308,8 +386,10 @@ test('Sentry group aliases hide project paths while preserving references across
 
   const failure = transport.closeFailures[0]!
   const event = nativeTabCloseFailureEvent(failure)
-  const report = JSON.parse(event.extra.diagnostics)
+  const attachment = nativeTabCloseFailureAttachment(failure)
+  const report = JSON.parse(attachment.data)
   assert.doesNotMatch(JSON.stringify(event), /alice|bob|Private|Secret|%2F|%5C|project-chat:project:/)
+  assert.doesNotMatch(attachment.data, /alice|bob|Private|Secret|%2F|%5C|project-chat:project:/)
   assert.match(report.command.groupId, /^group-\d+$/)
   assert.equal(report.before.groups[0].id, report.command.groupId)
   assert.equal(report.after.groups[1].id, report.command.groupId)
@@ -321,14 +401,15 @@ test('Sentry group aliases hide project paths while preserving references across
   assert.equal(failure.command.groupId, groupIds[0], 'reporting must not mutate the command used for routing')
 
   // A failure of an unrelated, ungrouped tab still includes the window's groups.
-  const unrelated = nativeTabCloseFailureEvent({
+  const unrelatedFailure: NativeTabCloseFailure = {
     ...failure, command: { ...failure.command, action: 'close-tab', command: undefined, groupId: undefined, tabId: 2 },
-  })
-  assert.doesNotMatch(JSON.stringify(unrelated), /alice|bob|Private|Secret|%2F|%5C|project-chat:project:/)
+  }
+  assert.doesNotMatch(JSON.stringify(nativeTabCloseFailureEvent(unrelatedFailure)), /alice|bob|Private|Secret|%2F|%5C|project-chat:project:/)
+  assert.doesNotMatch(nativeTabCloseFailureAttachment(unrelatedFailure).data, /alice|bob|Private|Secret|%2F|%5C|project-chat:project:/)
   // Alias allocation belongs to a report, not a persistent window-global map.
-  const next = JSON.parse(nativeTabCloseFailureEvent({
+  const next = JSON.parse(nativeTabCloseFailureAttachment({
     ...failure, command: { ...failure.command, groupId: groupIds[1] },
-  }).extra.diagnostics)
+  }).data)
   assert.equal(next.command.groupId, report.command.groupId)
   session.stop()
 })

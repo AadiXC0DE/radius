@@ -1,3 +1,4 @@
+import { redactDiagnosticText } from '@inspector/observability'
 import type {
   NativeBrowserShellCommandResult,
   NativeBrowserShellIntent,
@@ -80,6 +81,72 @@ function aliasFailureGroupIds(failure: NativeTabCloseFailure): NativeTabCloseFai
   }
 }
 
+/** Same budget the serializer enforces; the attachment is never cut shorter than the report. */
+const DIAGNOSTICS_MAX_CHARS = 64_000
+export const TAB_CLOSE_DIAGNOSTICS_ATTACHMENT = 'tab-close-diagnostics.json'
+
+/**
+ * The attempt that refused this command. Its attempts start after dispatch and before the
+ * acknowledgement; a later or overlapping close (a queued duplicate, another command) is
+ * history, not the cause. A command can start several attempts (a group close), so the
+ * first one that did not close is the refusal; fall back to the first of them.
+ */
+function closeAttemptForCommand(failure: NativeTabCloseFailure) {
+  const acknowledgedAt = failure.command.receivedAt + failure.durationMs
+  const tabId = failure.command.tabId
+  const owned = failure.closeAttempts.filter((attempt) => (
+    attempt.sequence > failure.closeAttemptSequenceAtDispatch &&
+    attempt.startedAt <= acknowledgedAt &&
+    (tabId === undefined || attempt.tabIds.includes(tabId))
+  ))
+  return owned.find((attempt) => attempt.status !== 'closed' && attempt.status !== 'pending') ?? owned[0]
+}
+
+/**
+ * The three facts that say which close step refused, as tags. Sentry cuts every string in
+ * `extra` to 1,024 characters (SDK maxValueLength and the shared sanitizer), which used to
+ * drop these from the end of the serialized report on every event.
+ */
+export function closeFailureFacts(failure: NativeTabCloseFailure) {
+  const attempt = closeAttemptForCommand(failure)
+  const handles = attempt?.handles
+  const handle = !attempt ? 'no-attempt'
+    : handles === undefined ? 'not-resolved'
+    : handles.length === 0 ? 'missing'
+    : handles.some((entry) => 'unavailable' in entry || entry.destroyed) ? 'destroyed'
+    : 'live'
+  const native = failure.native
+  const tabId = failure.command.tabId
+  let nativeListsTab = 'unknown'
+  // Unreadable native authority carries only `error`; a capped id list cannot prove absence.
+  const ids = native && 'orderedTabIds' in native ? native.orderedTabIds : undefined
+  const count = native && 'tabCount' in native ? native.tabCount : undefined
+  if (tabId !== undefined && Array.isArray(ids)) {
+    if (ids.includes(tabId)) nativeListsTab = 'yes'
+    else if (typeof count === 'number' && ids.length >= count) nativeListsTab = 'no'
+  }
+  return {
+    closeStatus: attempt?.status ?? 'no-attempt',
+    closePhase: attempt?.phase ?? 'none',
+    closePath: attempt?.path ?? 'none',
+    closeHandle: handle,
+    nativeListsTab,
+  }
+}
+
+/** Longest single string kept in the attachment (error stacks run to a few thousand). */
+const DIAGNOSTIC_STRING_MAX_CHARS = 8_000
+
+/**
+ * Attachments skip beforeSend, so redact here. Redact each string value, never the
+ * serialized JSON: the patterns do not stop at quotes and would break the document.
+ */
+function stringifyRedacted(report: unknown): string {
+  return JSON.stringify(report, (_key, value: unknown) => (
+    typeof value === 'string' ? redactDiagnosticText(value, DIAGNOSTIC_STRING_MAX_CHARS) : value
+  ))
+}
+
 function serializeFailure(failure: NativeTabCloseFailure): string {
   // Stay comfortably below Sentry's event limit even for very large groups or
   // repeated long exception stacks. Preserve this command's snapshots first.
@@ -87,13 +154,13 @@ function serializeFailure(failure: NativeTabCloseFailure): string {
     ...aliasFailureGroupIds(failure), closeAttempts: [...failure.closeAttempts],
     omittedCloseAttempts: 0, structureTruncated: false,
   }
-  let serialized = JSON.stringify(report)
-  while (serialized.length > 64_000 && report.closeAttempts.length > 1) {
+  let serialized = stringifyRedacted(report)
+  while (serialized.length > DIAGNOSTICS_MAX_CHARS && report.closeAttempts.length > 1) {
     report.closeAttempts.shift()
     report.omittedCloseAttempts++
-    serialized = JSON.stringify(report)
+    serialized = stringifyRedacted(report)
   }
-  if (serialized.length > 64_000) {
+  if (serialized.length > DIAGNOSTICS_MAX_CHARS) {
     const compact = (state: NativeTabCloseFailure['before']) => ({
       ...state,
       tabsTruncated: true,
@@ -105,12 +172,13 @@ function serializeFailure(failure: NativeTabCloseFailure): string {
     report.structureTruncated = true
     report.before = compact(report.before)
     report.after = report.after ? compact(report.after) : null
-    serialized = JSON.stringify(report)
+    serialized = stringifyRedacted(report)
   }
   return serialized
 }
 
 export function nativeTabCloseFailureEvent(failure: NativeTabCloseFailure) {
+  const facts = closeFailureFacts(failure)
   return {
     // Unique message prevents SDK consecutive-event deduplication. The explicit
     // fingerprint still groups every occurrence into the same actionable issue.
@@ -122,14 +190,30 @@ export function nativeTabCloseFailureEvent(failure: NativeTabCloseFailure) {
       operation: failure.command.action,
       command: failure.command.command ?? failure.command.action,
       status: failure.result.status,
+      closeStatus: facts.closeStatus,
+      closeHandle: facts.closeHandle,
+      nativeListsTab: facts.nativeListsTab,
     },
     extra: {
       commandId: failure.command.commandId,
       shellId: failure.shellId,
       popupMessage: failure.result.message,
-      // JSON preserves nested native results/layouts beyond Sentry's normal
-      // object normalization depth. All fields were explicitly projected.
-      diagnostics: serializeFailure(failure),
+      closePhase: facts.closePhase,
+      closePath: facts.closePath,
+      diagnosticsAttachment: TAB_CLOSE_DIAGNOSTICS_ATTACHMENT,
     },
+  }
+}
+
+/**
+ * The full report, sent as an event attachment: attachments are not subject to Sentry's
+ * per-value limit. They also skip beforeSend, so serializeFailure redacts every string
+ * value. Every field was already an explicit projection (no titles, URLs or project paths).
+ */
+export function nativeTabCloseFailureAttachment(failure: NativeTabCloseFailure) {
+  return {
+    filename: TAB_CLOSE_DIAGNOSTICS_ATTACHMENT,
+    contentType: 'application/json',
+    data: serializeFailure(failure),
   }
 }
