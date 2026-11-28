@@ -28,6 +28,7 @@ export type RadiusAutomationErrorCode =
   | 'INTERNAL_ERROR'
   | 'CHAT_NOT_FOUND'
   | 'CHAT_TURN_FAILED'
+  | 'OUTSIDE_AGENTS_DISABLED'
 
 export type RadiusAutomationError = {
   code: RadiusAutomationErrorCode
@@ -36,7 +37,7 @@ export type RadiusAutomationError = {
 }
 
 export type RadiusAutomationCommand = {
-  resource: 'app' | 'window' | 'space' | 'group' | 'tab' | 'chat'
+  resource: 'app' | 'window' | 'space' | 'group' | 'tab' | 'chat' | 'browser'
   verb: string
   subject?: string
   values?: string[]
@@ -117,6 +118,11 @@ export type RadiusAutomationInstanceDescriptor = {
 }
 
 export const RADIUS_AUTOMATION_CAPABILITIES: Record<string, number> = {
+  'browser.call': 1,
+  'browser.manual': 1,
+  'browser.session': 1,
+  'browser.status': 1,
+  'browser.tools': 1,
   'chat.cancel': 1,
   'chat.events': 1,
   'chat.reply': 1,
