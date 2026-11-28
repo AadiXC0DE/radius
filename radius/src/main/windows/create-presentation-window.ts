@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { buildBrowserWindowOptions, keepTrafficLightsVisibleInFullscreen } from './browser-window-options'
 import { initialWindowBoundsOverride } from './agent-window-mode'
 import { getNativeSettingsPreferences } from '../features/settings/settings-preferences-store'
+import { isNativeLowGraphicsMode } from '../features/native-shell/native-browser-shell-bridge'
 import { activeProfileSpaceWindow } from '../features/profiles/window-manager/profile-space-presentation'
 import { WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL } from '@shared/window-controls/contracts'
 
@@ -12,7 +13,8 @@ import { WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL } from '@shared/window
  * empty WebContents is deliberately not a profile runtime. */
 export function createPresentationWindow(bounds?: Rectangle): BrowserWindow {
   const options = buildBrowserWindowOptions(initialWindowBoundsOverride() ?? bounds,
-    '', '', false, getNativeSettingsPreferences().tabLayout)
+    '', '', false, getNativeSettingsPreferences().tabLayout,
+    [], null, undefined, 'browser', undefined, 'foreground', isNativeLowGraphicsMode())
   delete options.browserTabSessionOptions
   delete options.browserTabSessionWindow
   options.title = 'Radius'

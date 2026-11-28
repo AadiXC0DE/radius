@@ -17,6 +17,7 @@ import {
 } from '@main/windows/agent-window-mode'
 import { resolveInitialBrowserWindowState } from '@main/windows/window-session-state'
 import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
+import { isNativeLowGraphicsMode } from '@main/features/native-shell/native-browser-shell-bridge'
 import {
   assignTabSessionWindowId,
   releaseTabSessionWindowId,
@@ -174,6 +175,7 @@ export function buildWindowOptions(
     chromeStyle,
     hostPartition,
     restoreContentPolicy,
+    isNativeLowGraphicsMode(),
   )
 }
 

@@ -141,7 +141,13 @@ private final class RadiusNativeAgentControlBar: NSView {
   override var isFlipped: Bool { true }
 
   override init(frame: NSRect) {
-    if #available(macOS 26.0, *) {
+    if RadiusNativeLowGraphics.enabled {
+      let plain = NSView(frame: .zero)
+      plain.wantsLayer = true
+      plain.layer?.cornerRadius = 12
+      plain.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+      surface = plain
+    } else if #available(macOS 26.0, *) {
       let glass = NSGlassEffectView(frame: .zero)
       glass.style = .regular
       glass.cornerRadius = 16

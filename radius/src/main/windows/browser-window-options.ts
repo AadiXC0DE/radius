@@ -225,6 +225,16 @@ export function assertBrowserTabSessionRestoreSupport(
   }
 }
 
+export function resolveLowGraphicsMode(
+  envValue: string | undefined = process.env.RADIUS_LOW_GRAPHICS,
+  nativeLowGraphicsMode = false,
+): boolean {
+  const normalized = envValue?.trim().toLowerCase()
+  if (normalized === '1' || normalized === 'true') return true
+  if (normalized === '0' || normalized === 'false') return false
+  return nativeLowGraphicsMode
+}
+
 export function buildBrowserWindowOptions(
   bounds: Rectangle | undefined,
   hostPreloadPath: string,
@@ -237,10 +247,15 @@ export function buildBrowserWindowOptions(
   chromeStyle: BrowserWindowChromeStyle = 'browser',
   hostPartition?: string,
   restoreContentPolicy: BrowserShellTabSessionRestorePolicy = 'foreground',
+  nativeLowGraphicsMode = false,
 ): BrowserTabSessionWindowOptions {
   const resolvedBrowserTabSessionWindow = resolveBrowserTabSessionWindowUrls(browserTabSessionWindow)
   const disableWindowEffectsForResizeDebug =
     process.env.RADIUS_DISABLE_WINDOW_EFFECTS_FOR_RESIZE_DEBUG === '1'
+  const lowGraphicsMode = resolveLowGraphicsMode(
+    process.env.RADIUS_LOW_GRAPHICS,
+    nativeLowGraphicsMode,
+  )
   const isPagePopup = chromeStyle === 'page-popup'
   const options: BrowserTabSessionWindowOptions = {
     ...(bounds
@@ -276,13 +291,15 @@ export function buildBrowserWindowOptions(
     // 'under-window'` (and possibly `transparent: true`) restores
     // smooth resize at the cost of the translucent chrome look. We've
     // intentionally kept the aesthetic; resize freeze is by design.
-    transparent: !disableWindowEffectsForResizeDebug && !isPagePopup,
+    transparent: !disableWindowEffectsForResizeDebug && !lowGraphicsMode && !isPagePopup,
     backgroundColor: disableWindowEffectsForResizeDebug
       ? '#24272d'
-      : isPagePopup
-        ? '#f1f3f4'
-        : '#00000000',
-    ...(disableWindowEffectsForResizeDebug || isPagePopup
+      : lowGraphicsMode
+        ? '#f6f6f8'
+        : isPagePopup
+          ? '#f1f3f4'
+          : '#00000000',
+    ...(disableWindowEffectsForResizeDebug || lowGraphicsMode || isPagePopup
       ? {}
       : {
           vibrancy: 'under-window' as const,

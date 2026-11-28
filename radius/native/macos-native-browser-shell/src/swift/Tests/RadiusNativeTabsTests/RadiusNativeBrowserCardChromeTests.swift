@@ -553,4 +553,60 @@ final class RadiusNativeBrowserCardChromeTests: XCTestCase {
       }}
     }
   }
+
+  @MainActor func testLowGraphicsModePreservesSplitHeadersAndFocusOutlineWithoutMasksOrShadows() throws {
+    let splitPlan = try XCTUnwrap(split(splitInput(), dark: false))
+    let view = RadiusNativeBrowserCardChromeView(frame: splitPlan.bounds, lowGraphics: true)
+    view.update(splitPlan)
+    XCTAssertFalse(view.isHidden, "split panes need header fills and focus outline in low-graphics mode")
+    XCTAssertNil(view.layer?.mask, "low-graphics mode must skip the full-window exclusion mask")
+
+    let firstKey = try XCTUnwrap(splitPlan.cards.first(where: { $0.header != nil })?.key)
+    XCTAssertNotNil(view.debugHeaderColor(key: firstKey), "split header must keep a solid background fill")
+
+    let sampled = RadiusNativePaneHeaderAppearance(argb: 0xff14171f)
+    view.setHeaderAppearance(sampled, key: firstKey, animated: false)
+    XCTAssertEqual(view.debugHeaderColor(key: firstKey), sampled.background.cgColor,
+      "split header background must follow sampled page color so contrasting header text stays readable")
+
+    let sublayers = view.layer?.sublayers ?? []
+    var focusRingLayer: CAShapeLayer?
+    for container in sublayers {
+      if let shape = container.sublayers?.first as? CAShapeLayer, shape.fillRule == .evenOdd, shape.path != nil {
+        focusRingLayer = shape
+        break
+      }
+    }
+    XCTAssertNotNil(focusRingLayer, "focused split pane must retain its outline in low-graphics mode")
+    XCTAssertFalse(focusRingLayer?.superlayer?.isHidden ?? true)
+
+    let singlePlan = try XCTUnwrap(single(bookmarks: false, dark: false))
+    let singleNoChrome = RadiusNativeBrowserCardChromePlan(
+      bounds: singlePlan.bounds,
+      frame: singlePlan.frame,
+      cards: singlePlan.cards.map { card in
+        RadiusNativeBrowserCardPaint(
+          key: card.key,
+          frame: card.frame,
+          radius: 0,
+          fill: card.fill,
+          border: .rgb255(0, 0, 0, alpha: 0),
+          borderWidth: 0,
+          shadows: [],
+          shadowRadius: 0,
+          header: nil,
+          headerFill: card.headerFill,
+          separator: nil,
+          separatorColor: card.separatorColor,
+          topEdge: card.topEdge,
+          bottomEdge: card.bottomEdge,
+          clipToFrame: false)
+      },
+      focusRing: nil,
+      protectedContent: singlePlan.protectedContent,
+      paintRegions: singlePlan.paintRegions,
+      contentClips: singlePlan.contentClips)
+    view.update(singleNoChrome)
+    XCTAssertTrue(view.isHidden, "single-pane card with no header, border, or focus ring stays hidden in low-graphics mode")
+  }
 }

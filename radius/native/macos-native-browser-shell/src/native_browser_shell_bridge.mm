@@ -26,6 +26,7 @@ void* RadiusNativeTabsCreateWithModelOwner(void* source_view,
   RadiusNativeTabsGeometryCallback geometry_callback,
   void* geometry_callback_context);
 bool RadiusNativeTabsUpdate(void* controller, const char* state_json);
+bool RadiusNativeTabsIsLowGraphicsMode();
 bool RadiusNativeTabsUpdatePanePreview(void* controller, const char* operation, const char* data_uri);
 bool RadiusNativeTabsSetPaneColorCaptureAllowed(void* controller, bool allowed);
 bool RadiusNativeTabsUpdateAppUpdate(void* controller, const char* presentation_json);
@@ -2037,6 +2038,12 @@ napi_value HideNativeBrowserShellTabHoverCard(
   return BooleanValue(env, hidden);
 }
 
+napi_value IsNativeBrowserShellLowGraphicsMode(napi_env env, napi_callback_info) {
+  napi_value result = nullptr;
+  napi_get_boolean(env, RadiusNativeTabsIsLowGraphicsMode(), &result);
+  return result;
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor descriptors[] = {
     {"setNativeBrowserShellPaneColorCaptureAllowed", nullptr, SetNativeBrowserShellPaneColorCaptureAllowed,
@@ -2206,6 +2213,9 @@ napi_value Init(napi_env env, napi_value exports) {
       napi_default, nullptr},
     {"showNativeBrowserShellProfileMenu", nullptr,
       ShowNativeBrowserShellProfileMenu, nullptr, nullptr, nullptr,
+      napi_default, nullptr},
+    {"isNativeBrowserShellLowGraphicsMode", nullptr,
+      IsNativeBrowserShellLowGraphicsMode, nullptr, nullptr, nullptr,
       napi_default, nullptr},
   };
   napi_define_properties(

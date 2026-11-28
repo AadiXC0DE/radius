@@ -5,12 +5,24 @@ import RadiusBrowserBridge
 /// A split's toolbar supplies the top corners; the inset guest supplies the
 /// bottom corners, so there is no curved seam between toolbar and webpage.
 enum RadiusNativePageCorners {
-  static let radius: CGFloat = 10
+  static var radius: CGFloat { radius(lowGraphics: RadiusNativeLowGraphics.enabled) }
 
-  static func viewport(fullscreen: Bool, split: Bool, hasToolbar: Bool) -> NativeBrowserViewportCorners {
-    guard !fullscreen else { return .square }
+  static func radius(lowGraphics: Bool) -> CGFloat { lowGraphics ? 0 : 10 }
+
+  static func viewport(
+    fullscreen: Bool,
+    split: Bool,
+    hasToolbar: Bool,
+    lowGraphics: Bool = RadiusNativeLowGraphics.enabled
+  ) -> NativeBrowserViewportCorners {
+    guard !fullscreen, !lowGraphics else { return .square }
     let bottom: UInt32 = split ? 9 : 10 // Split content sits inside a one-point border.
     let top: UInt32 = hasToolbar || split ? 0 : bottom
     return .init(topLeft: top, topRight: top, bottomRight: bottom, bottomLeft: bottom)
   }
+}
+
+@_cdecl("RadiusNativeTabsIsLowGraphicsMode")
+public func RadiusNativeTabsIsLowGraphicsMode() -> Bool {
+  RadiusNativeLowGraphics.enabled
 }

@@ -3668,6 +3668,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     } else {
       container.addSubview(rootView, positioned: .above, relativeTo: nil)
     }
+    RadiusNativeLowGraphics.ensureBridgedHitTestForwarding(for: container)
     paneBackingView.attach(to: container)
     let windowAccessibilityChildren = window.accessibilityChildren() ?? []
     if !windowAccessibilityChildren.contains(where: { ($0 as AnyObject) === rootView }) {
@@ -5231,6 +5232,13 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarView.layer?.cornerRadius = sidebarView.floatingCornerRadius
     sidebarView.layer?.masksToBounds = floatingMaterial
     sidebarView.layer?.zPosition = floatingSidebarMode ? RadiusNativeChromeLayer.floatingSidebar : 0
+    if RadiusNativeLowGraphics.enabled {
+      let ground = state.dark
+        ? NSColor(srgbRed: 30/255, green: 30/255, blue: 32/255, alpha: 1)
+        : NSColor(srgbRed: 246/255, green: 246/255, blue: 248/255, alpha: 1)
+      sidebarView.layer?.backgroundColor = ground.cgColor
+      parentWindow?.backgroundColor = ground
+    }
     // The material and header controls follow the sidebar's presentation frame
     // in one callback; no independent fade can erase them during dismissal.
     floatingSidebarBackdrop.isHidden = !floatingMaterial

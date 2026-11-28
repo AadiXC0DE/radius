@@ -211,8 +211,10 @@ final class RadiusNativeWindowBackdropView: NSView {
       preferLiquidGlass: placement != .window)
     super.init(frame: frameRect)
     wantsLayer = true
-    exclusionMask.fillColor = NSColor.black.cgColor
-    layer?.mask = exclusionMask
+    if !RadiusNativeLowGraphics.enabled {
+      exclusionMask.fillColor = NSColor.black.cgColor
+      layer?.mask = exclusionMask
+    }
     glassView.frame = bounds
     glassView.autoresizingMask = [.width, .height]
     tintView.autoresizingMask = [.width, .height]
@@ -317,6 +319,11 @@ final class RadiusNativeWindowBackdropView: NSView {
   }
 
   func update(path: CGPath) {
+    if RadiusNativeLowGraphics.enabled {
+      paintedPath = path
+      isHidden = true
+      return
+    }
     let scale = window?.backingScaleFactor ?? 2
     guard path != paintedPath || exclusionMask.frame != bounds || exclusionMask.contentsScale != scale else { return }
     paintedPath = path

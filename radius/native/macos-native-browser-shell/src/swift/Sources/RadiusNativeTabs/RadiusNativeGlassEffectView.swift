@@ -1,5 +1,83 @@
 import AppKit
+import Foundation
+import Metal
+import ObjectiveC.runtime
 import QuartzCore
+
+/// Low-graphics mode for software-rendered macOS hosts (e.g. xnulinux / Mesa
+/// lavapipe on CPU-only ARM VMs). Auto-enables when the default Metal device is
+/// a known CPU/software renderer, and can be forced on or off via
+/// `RADIUS_LOW_GRAPHICS=1|0`. Drops full-window CAShapeLayer cutout masks,
+/// Liquid Glass / NSVisualEffectView blur layers, outer card shadows, and
+/// rounded viewport clipping so WindowServer composites on its fast path.
+///
+/// Defined alongside `RadiusNativeGlassEffectView` because `native/macos-settings`
+/// compiles this file directly without `RadiusNativePageCorners.swift`.
+enum RadiusNativeLowGraphics {
+  private static let softwareDeviceTokens = [
+    "llvmpipe",
+    "lavapipe",
+    "swiftshader",
+    "xnumetal",
+    "xnucpumetal",
+  ]
+
+  static func isSoftwareMetalDevice(name: String?) -> Bool {
+    guard let raw = name?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return false
+    }
+    let lower = raw.lowercased()
+    return softwareDeviceTokens.contains { lower.contains($0) }
+  }
+
+  static func resolve(envValue: String?, deviceName: String?) -> Bool {
+    switch envValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "1", "true":
+      return true
+    case "0", "false":
+      return false
+    default:
+      return isSoftwareMetalDevice(name: deviceName)
+    }
+  }
+
+  static let enabled: Bool = resolve(
+    envValue: ProcessInfo.processInfo.environment["RADIUS_LOW_GRAPHICS"],
+    deviceName: MTLCreateSystemDefaultDevice()?.name
+  )
+
+  // Without NSVisualEffectView (vibrancy: 'under-window'), Chromium's
+  // BridgedContentView.hitTest: sees bare views::RootView over the sidebar
+  // reservation (0..sidebarWidth) and returns `self` before AppKit can test our
+  // native shell subviews. Forward `self` hits to native shell subviews
+  // (zPosition >= 2000) so sidebar tabs, toolbar controls, and the full resize
+  // handle remain interactive in opaque low-graphics windows.
+  @MainActor private static var installedClasses: Set<ObjectIdentifier> = []
+
+  @MainActor static func ensureBridgedHitTestForwarding(for container: NSView) {
+    guard enabled else { return }
+    let cls: AnyClass = type(of: container)
+    let key = ObjectIdentifier(cls)
+    guard !installedClasses.contains(key) else { return }
+    let sel = #selector(NSView.hitTest(_:))
+    guard let method = class_getInstanceMethod(cls, sel) else { return }
+    installedClasses.insert(key)
+    let origImp = method_getImplementation(method)
+    typealias HitTestFn = @convention(c) (AnyObject, Selector, NSPoint) -> NSView?
+    let orig = unsafeBitCast(origImp, to: HitTestFn.self)
+    let block: @convention(block) (NSView, NSPoint) -> NSView? = { view, point in
+      let result = orig(view, sel, point)
+      if result === view {
+        let local = view.convert(point, from: view.superview)
+        for sub in view.subviews.reversed() where !sub.isHidden && (sub.layer?.zPosition ?? 0) >= 2_000 {
+          if let hit = sub.hitTest(local) { return hit }
+        }
+      }
+      return result
+    }
+    method_setImplementation(method, imp_implementationWithBlock(block))
+  }
+}
 
 /// Paint-only glass shared by shell chrome. Controls remain siblings, preserving
 /// their colors, accessibility tree, and first-responder ownership.
@@ -23,7 +101,12 @@ final class RadiusNativeGlassEffectView: NSView {
   // materials on newer systems. Production always prefers Liquid Glass.
   init(frame: NSRect = .zero, placement: Placement, cornerRadius: CGFloat = 0,
     preferLiquidGlass: Bool = true) {
-    if #available(macOS 26.0, *), preferLiquidGlass {
+    if RadiusNativeLowGraphics.enabled {
+      let plain = NSView(frame: frame)
+      plain.wantsLayer = true
+      effectView = plain
+      usesLiquidGlass = false
+    } else if #available(macOS 26.0, *), preferLiquidGlass {
       let glass = NSGlassEffectView(frame: frame)
       glass.style = .regular
       // Only contentView has a documented position inside Apple's effect.
@@ -99,7 +182,7 @@ final class RadiusNativeGlassEffectView: NSView {
   }
 
   func applyEnvironment(reduceTransparency: Bool, increaseContrast: Bool) {
-    usesOpaqueFallback = reduceTransparency || increaseContrast
+    usesOpaqueFallback = RadiusNativeLowGraphics.enabled || reduceTransparency || increaseContrast
     CATransaction.begin(); CATransaction.setDisableActions(true)
     effectView.isHidden = usesOpaqueFallback
     solidView.isHidden = !usesOpaqueFallback

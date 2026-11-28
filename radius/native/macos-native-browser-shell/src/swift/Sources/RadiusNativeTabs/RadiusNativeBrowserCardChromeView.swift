@@ -4,6 +4,7 @@ import QuartzCore
 /// A passive host-owned paint surface, not a browser content container. The
 /// global mask excludes hosted content; no guest view/layer is changed here.
 final class RadiusNativeBrowserCardChromeView: NSView {
+  private let lowGraphics: Bool
   private var current: RadiusNativeBrowserCardChromePlan?
   private var cards: [String: RadiusNativeBrowserCardLayerGroup] = [:]
   private var headerAppearances: [String: RadiusNativePaneHeaderAppearance] = [:]
@@ -11,10 +12,18 @@ final class RadiusNativeBrowserCardChromeView: NSView {
   private let focusContainer = CALayer()
   private let focusOuter = CAShapeLayer()
 
-  override init(frame: NSRect) {
+  convenience override init(frame: NSRect) {
+    self.init(frame: frame, lowGraphics: RadiusNativeLowGraphics.enabled)
+  }
+
+  init(frame: NSRect, lowGraphics: Bool) {
+    self.lowGraphics = lowGraphics
     super.init(frame: frame)
-    wantsLayer = true; layer?.mask = contentExclusionMask
-    contentExclusionMask.fillColor = NSColor.black.cgColor
+    wantsLayer = true
+    if !lowGraphics {
+      layer?.mask = contentExclusionMask
+      contentExclusionMask.fillColor = NSColor.black.cgColor
+    }
     focusOuter.fillRule = .evenOdd
     focusContainer.addSublayer(focusOuter)
     layer?.addSublayer(focusContainer)
@@ -36,13 +45,25 @@ final class RadiusNativeBrowserCardChromeView: NSView {
       return
     }
     let scale = window?.backingScaleFactor ?? 2
-    isHidden = false
-    contentExclusionMask.frame = bounds; contentExclusionMask.path = plan.paintPath
-    contentExclusionMask.contentsScale = scale
+    if lowGraphics {
+      let hasVisibleChrome = plan.focusRing != nil || plan.cards.contains {
+        $0.header != nil || $0.separator != nil || ($0.borderWidth > 0 && $0.border.alpha > 0)
+      }
+      if !hasVisibleChrome {
+        for group in cards.values { group.layer.removeFromSuperlayer() }
+        cards.removeAll(); focusContainer.isHidden = true; isHidden = true
+        return
+      }
+      isHidden = false
+    } else {
+      isHidden = false
+      contentExclusionMask.frame = bounds; contentExclusionMask.path = plan.paintPath
+      contentExclusionMask.contentsScale = scale
+    }
     let keys = Set(plan.cards.map(\.key))
     for key in cards.keys.filter({ !keys.contains($0) }) { cards.removeValue(forKey: key)?.layer.removeFromSuperlayer() }
     for (index, card) in plan.cards.enumerated() {
-      let group = cards[card.key] ?? RadiusNativeBrowserCardLayerGroup()
+      let group = cards[card.key] ?? RadiusNativeBrowserCardLayerGroup(lowGraphics: lowGraphics)
       if cards[card.key] == nil { cards[card.key] = group; layer?.addSublayer(group.layer) }
       group.layer.zPosition = CGFloat(index)
       group.update(card, bounds: bounds, outerFrame: plan.frame, scale: scale)
@@ -93,6 +114,7 @@ final class RadiusNativeBrowserCardChromeView: NSView {
 
 @MainActor
 private final class RadiusNativeBrowserCardLayerGroup {
+  private let lowGraphics: Bool
   let layer = CALayer()
   private let outerClip = CAShapeLayer()
   private let body = CALayer()
@@ -115,27 +137,53 @@ private final class RadiusNativeBrowserCardLayerGroup {
   func updateHeaderAppearance(_ appearance: RadiusNativePaneHeaderAppearance?, animated: Bool) {
     guard let current else { return }
     RadiusNativePaneHeaderMotion.fill(headerFill,
-      color: appearance?.background.cgColor ?? current.headerFill.chromeCGColor, animated: animated)
+      color: appearance?.background.cgColor ?? current.headerFill.chromeCGColor, animated: animated && !lowGraphics)
     CATransaction.begin(); CATransaction.setDisableActions(true)
-    topEdge.isHidden = appearance != nil
-    bottomEdge.isHidden = appearance != nil
+    topEdge.isHidden = lowGraphics || appearance != nil
+    bottomEdge.isHidden = lowGraphics || appearance != nil
     CATransaction.commit()
   }
 
-  init() {
-    for mask in [outerClip, bodyClip, headerClip] { mask.fillColor = NSColor.black.cgColor }
-    body.mask = bodyClip; header.mask = headerClip
-    body.addSublayer(fill); body.addSublayer(header); body.addSublayer(separator); body.addSublayer(border)
-    header.addSublayer(headerFill); header.addSublayer(topEdge); header.addSublayer(bottomEdge)
-    topEdge.fillRule = .evenOdd; bottomEdge.fillRule = .evenOdd
-    border.fillColor = nil; layer.addSublayer(body)
-    layer.insertSublayer(shadows.layer, below: body)
+  init(lowGraphics: Bool = RadiusNativeLowGraphics.enabled) {
+    self.lowGraphics = lowGraphics
+    if lowGraphics {
+      fill.isHidden = true; topEdge.isHidden = true; bottomEdge.isHidden = true
+      body.addSublayer(header); body.addSublayer(separator); body.addSublayer(border)
+      header.addSublayer(headerFill)
+      border.fillColor = nil; layer.addSublayer(body)
+    } else {
+      for mask in [outerClip, bodyClip, headerClip] { mask.fillColor = NSColor.black.cgColor }
+      body.mask = bodyClip; header.mask = headerClip
+      body.addSublayer(fill); body.addSublayer(header); body.addSublayer(separator); body.addSublayer(border)
+      header.addSublayer(headerFill); header.addSublayer(topEdge); header.addSublayer(bottomEdge)
+      topEdge.fillRule = .evenOdd; bottomEdge.fillRule = .evenOdd
+      border.fillColor = nil; layer.addSublayer(body)
+      layer.insertSublayer(shadows.layer, below: body)
+    }
   }
 
   func update(_ card: RadiusNativeBrowserCardPaint, bounds: CGRect, outerFrame: CGRect, scale: CGFloat) {
     guard current != card || currentBounds != bounds || currentOuter != outerFrame || currentScale != scale else { return }
     current = card; currentBounds = bounds; currentOuter = outerFrame; currentScale = scale
     layer.frame = bounds; body.frame = bounds; header.frame = bounds
+    if lowGraphics {
+      for shape in [border, headerFill, separator] {
+        shape.frame = bounds; shape.contentsScale = scale
+      }
+      border.isHidden = card.borderWidth <= 0 || card.border.alpha == 0
+      if !border.isHidden {
+        border.path = CGPath(rect: card.frame.insetBy(dx: card.borderWidth / 2, dy: card.borderWidth / 2), transform: nil)
+        border.lineWidth = card.borderWidth; border.strokeColor = card.border.chromeCGColor
+      }
+      header.isHidden = card.header == nil
+      separator.isHidden = card.separator == nil
+      if let rect = card.separator { separator.path = CGPath(rect: rect, transform: nil); separator.fillColor = card.separatorColor.chromeCGColor }
+      if let rect = card.header {
+        headerFill.path = CGPath(rect: rect, transform: nil)
+        headerFill.fillColor = card.headerFill.chromeCGColor
+      }
+      return
+    }
     for shape in [outerClip, bodyClip, fill, border, headerClip, headerFill, topEdge, bottomEdge, separator] {
       shape.frame = bounds; shape.contentsScale = scale
     }

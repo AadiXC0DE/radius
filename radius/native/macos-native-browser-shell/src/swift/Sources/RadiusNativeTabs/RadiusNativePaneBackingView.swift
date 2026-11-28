@@ -29,6 +29,10 @@ final class RadiusNativePaneBackingView: NSView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   func attach(to container: NSView) {
+    if RadiusNativeLowGraphics.enabled {
+      isHidden = true
+      return
+    }
     frame = container.bounds
     autoresizingMask = [.width, .height]
     if let material = container.subviews.compactMap({ $0 as? NSVisualEffectView }).first {
@@ -42,6 +46,11 @@ final class RadiusNativePaneBackingView: NSView {
   }
 
   func update(_ plan: RadiusNativeBrowserCardChromePlan?, terminalFrames: [CGRect], dark: Bool) {
+    if RadiusNativeLowGraphics.enabled {
+      current = plan
+      isHidden = true
+      return
+    }
     let scale = window?.backingScaleFactor ?? 2
     guard current != plan || currentTerminalFrames != terminalFrames || currentDark != dark
       || currentScale != scale else { return }

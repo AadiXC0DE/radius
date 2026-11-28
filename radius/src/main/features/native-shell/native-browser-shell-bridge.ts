@@ -113,6 +113,7 @@ export type NativeBrowserShellContextMenuRequest = {
 }
 
 interface NativeBrowserShellModule {
+  isNativeBrowserShellLowGraphicsMode?: () => boolean
   setNativeBrowserShellPaneColorCaptureAllowed?: (shellId: string, allowed: boolean) => boolean
   updateNativeBrowserShellPanePreview?: (shellId: string, operationId: string, dataURI: string) => boolean
   copyNativeBrowserShellTearOutSource: (shellId: string, operationId: string, tabId: number,
@@ -670,6 +671,18 @@ function load(): NativeBrowserShellModule | null {
     'macos-native-browser-shell',
     'native_browser_shell_bridge.node',
   )
+}
+
+let cachedNativeLowGraphicsMode: boolean | null = null
+
+export function isNativeLowGraphicsMode(): boolean {
+  if (cachedNativeLowGraphicsMode !== null) return cachedNativeLowGraphicsMode
+  const moduleRef = load()
+  if (typeof moduleRef?.isNativeBrowserShellLowGraphicsMode !== 'function') {
+    return false
+  }
+  cachedNativeLowGraphicsMode = Boolean(moduleRef.isNativeBrowserShellLowGraphicsMode())
+  return cachedNativeLowGraphicsMode
 }
 
 export function getNativeBrowserShellBridge(): NativeBrowserShellBridge {
