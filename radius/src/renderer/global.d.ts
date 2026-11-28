@@ -2521,7 +2521,7 @@ declare global {
       loadTabSession: () => Promise<BrowserShellTabSessionSnapshot | null>
       saveTabSession: (snapshot: BrowserShellTabSessionSnapshot) => Promise<boolean>
       onFlushTabSession: (callback: (requestId: string) => void) => () => void
-      completeTabSessionFlush: (requestId: string, ok: boolean) => void
+      completeTabSessionFlush: (requestId: string, ok: boolean, declineReason?: string) => void
       recordRecentlyClosedTab: (
         request: BrowserShellRecentlyClosedTabRecordRequest,
       ) => Promise<BrowserShellRecentlyClosedTabEntry | null>

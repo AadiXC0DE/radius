@@ -64,10 +64,10 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     XCTAssertEqual(plain.leading, CGRect(x: 4, y: 5, width: 26, height: 24))
     XCTAssertEqual(plain.trailing, CGRect(x: 175, y: 6, width: 22, height: 22))
     XCTAssertEqual(plain.title, CGRect(x: 34, y: 0, width: 117, height: 34))
-    XCTAssertEqual(plain.disclosure, CGRect(x: 151, y: 6, width: 22, height: 22))
+    XCTAssertEqual(plain.disclosure, CGRect(x: 151, y: 8, width: 22, height: 22))
     let project = model(projectID: "project").geometry(in: bounds)
     XCTAssertEqual(project.trailing, plain.trailing)
-    XCTAssertEqual(project.disclosure, CGRect(x: 151, y: 6, width: 22, height: 22))
+    XCTAssertEqual(project.disclosure, CGRect(x: 151, y: 8, width: 22, height: 22))
     XCTAssertEqual(project.title, CGRect(x: 34, y: 0, width: 117, height: 34))
     let tree = model(projectID: "project", workspace: "worktree").geometry(in: bounds)
     XCTAssertEqual(tree.worktree, CGRect(x: 133, y: 10, width: 14, height: 14))
@@ -102,8 +102,17 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
     let chrome = RadiusNativeGroupHeaderChrome(
       group: .init(id: "project", name: "Repo", tabIds: [], projectId: "project"),
       collapsed: false, preview: .init(), projectMenuSectionID: "section")
-    let bounds = CGRect(x: 0, y: 0, width: 350, height: 34)
-    XCTAssertEqual(chrome.geometry(in: bounds, naturalTitleWidth: 32), chrome.geometry(in: bounds))
+    for width: CGFloat in [170, 220, 350] {
+      let bounds = CGRect(x: 0, y: 0, width: width, height: 34)
+      let maximum = chrome.geometry(in: bounds)
+      for titleWidth: CGFloat in [32, 1_000] {
+        let boxes = chrome.geometry(in: bounds, naturalTitleWidth: titleWidth)
+        XCTAssertEqual(boxes.projectMenu, maximum.projectMenu)
+        XCTAssertEqual(boxes.trailing, maximum.trailing)
+        XCTAssertEqual(boxes.disclosure.minX, boxes.title.maxX)
+        XCTAssertLessThanOrEqual(boxes.disclosure.maxX + 2, boxes.projectMenu.minX)
+      }
+    }
   }
 
   func testHeaderBoundsOriginsAndNarrowTitleDoNotChangeControlSizes() {
@@ -135,7 +144,7 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
           XCTAssertEqual(boxes.trailing.size, CGSize(width: 22, height: 22))
           if projectID != nil {
             XCTAssertEqual(boxes.trailing.minX - boxes.disclosure.maxX, 2)
-            XCTAssertEqual(boxes.disclosure.midY, boxes.trailing.midY)
+            XCTAssertEqual(boxes.disclosure.midY, boxes.trailing.midY + 2)
           }
         }
       }
@@ -158,13 +167,14 @@ final class RadiusNativeGroupHeaderChromeTests: XCTestCase {
             // and menu columns are where New Chat and the project menu now sit.
             let metrics = style.metrics(sidebarWidth: width)
             let sectionMaxX = CGFloat(metrics.sidebarWidth - metrics.normalRightInset)
-            let chrome = RadiusNativeGroupHeaderChrome(group: group, collapsed: collapsed, preview: .init())
+            let chrome = RadiusNativeGroupHeaderChrome(group: group, collapsed: collapsed, preview: .init(),
+              projectMenuSectionID: "section")
             let boxes = chrome.geometry(in: CGRect(origin: .zero, size: header.frame.size),
               metrics: style.metrics(sidebarWidth: width))
             XCTAssertEqual(header.frame.minX + boxes.trailing.midX, sectionMaxX - 18,
               accuracy: 0.001, "New Chat must keep the old section plus column at width \(width)")
             XCTAssertEqual(boxes.trailing.size, CGSize(width: 22, height: 22))
-            XCTAssertEqual(header.frame.minX + boxes.disclosure.midX, sectionMaxX - 42,
+            XCTAssertEqual(header.frame.minX + boxes.projectMenu.midX, sectionMaxX - 42,
               accuracy: 0.001, "The project menu must keep the old section menu column at width \(width)")
             let plainGroup = RadiusNativeTabGroup(id: "plain", name: "Group", tabIds: [1])
             let plainBoxes = RadiusNativeGroupHeaderChrome(group: plainGroup, collapsed: collapsed, preview: .init())

@@ -490,6 +490,7 @@ export class SurfaceChatTurnRuntime {
   // Bumped whenever the live subscription is torn down, so an in-flight resume
   // from a detached attachment can't apply events to the wrong turn.
   private attachEpoch = 0
+  private cancelDeferredHydrate: (() => void) | null = null
 
   constructor(private readonly resolveApi: () => RadiusCoreChatTurnApi | null = getRadiusCoreChatTurnApi) {}
 
@@ -558,6 +559,8 @@ export class SurfaceChatTurnRuntime {
 
     this.offTurnStarted?.()
     this.offTurnStarted = null
+    this.cancelDeferredHydrate?.()
+    this.cancelDeferredHydrate = null
 
     if (!chatId) {
       this.reconcileSubscription()
@@ -575,6 +578,8 @@ export class SurfaceChatTurnRuntime {
     this.teardownSubscription()
     this.offTurnStarted?.()
     this.offTurnStarted = null
+    this.cancelDeferredHydrate?.()
+    this.cancelDeferredHydrate = null
     this.desiredViewportTurnIndexes = []
     this.desiredViewportTurnIndexSet.clear()
     this.desiredVisibleViewportTurnIndexes = []
@@ -725,10 +730,35 @@ export class SurfaceChatTurnRuntime {
         this.setEnd(latestEnd)
       }
     } catch (error) {
-      if (!this.isStale(token)) recordChatDeliveryDiagnostic('stream.hydrate_failed', {
-        conversationId: chatId, reason: chatStreamFailureReason(error),
-      })
+      if (!this.isStale(token)) {
+        const reason = chatStreamFailureReason(error)
+        if (reason === 'HOST_NOT_READY' && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          // Restored background tabs can outlive the initial host-ready
+          // deadline while hidden. Defer hydration until the tab becomes
+          // visible instead of reporting a startup failure.
+          this.scheduleHydrateOnVisible(chatId, token)
+          return
+        }
+        recordChatDeliveryDiagnostic('stream.hydrate_failed', {
+          conversationId: chatId, reason,
+        })
+      }
       // Hydration is best-effort; live subscription still recovers state.
+    }
+  }
+
+  private scheduleHydrateOnVisible(chatId: string, token: number): void {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+    this.cancelDeferredHydrate?.()
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return
+      this.cancelDeferredHydrate?.()
+      this.cancelDeferredHydrate = null
+      if (!this.isStale(token)) void this.hydrate(chatId, token)
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    this.cancelDeferredHydrate = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }
 
@@ -1483,6 +1513,7 @@ export class SurfaceChatTurnRuntime {
       }
     }
 
+    let hiddenBackfillTimeoutCount = 0
     const backfill = (): Promise<void> => {
       if (backfillInFlight) return backfillInFlight
       backfillInFlight = (async () => {
@@ -1497,6 +1528,7 @@ export class SurfaceChatTurnRuntime {
             recordChatDeliveryDiagnostic('stream.backfill_failed', { conversationId, turnId, afterSeq, reason: 'rejected' })
             return
           }
+          hiddenBackfillTimeoutCount = 0
           applyEvents(response.events)
           progressed = sequenceCursor.afterSeq() > afterSeq
           if (response.end) {
@@ -1504,9 +1536,25 @@ export class SurfaceChatTurnRuntime {
             this.markEnded(turnId, response.end)
           }
         } catch (error) {
-          if (live()) recordChatDeliveryDiagnostic('stream.backfill_failed', {
-            conversationId, turnId, afterSeq: sequenceCursor.afterSeq(), reason: chatStreamFailureReason(error),
-          })
+          if (live()) {
+            const reason = chatStreamFailureReason(error)
+            const hiddenTimeout = reason === 'REQUEST_TIMEOUT'
+              && typeof document !== 'undefined'
+              && document.visibilityState === 'hidden'
+            if (hiddenTimeout) {
+              hiddenBackfillTimeoutCount++
+              if (hiddenBackfillTimeoutCount >= 2) {
+                recordChatDeliveryDiagnostic('stream.backfill_failed', {
+                  conversationId, turnId, afterSeq: sequenceCursor.afterSeq(), reason,
+                })
+              }
+            } else {
+              hiddenBackfillTimeoutCount = 0
+              recordChatDeliveryDiagnostic('stream.backfill_failed', {
+                conversationId, turnId, afterSeq: sequenceCursor.afterSeq(), reason,
+              })
+            }
+          }
           // Live subscription remains the primary path.
         } finally {
           backfillInFlight = null

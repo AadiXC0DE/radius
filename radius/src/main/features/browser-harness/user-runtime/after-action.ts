@@ -44,6 +44,11 @@ const AFTER_ACTION_EMPTY_RETRY_MS = 500
 // by the empty diff, so the re-read still shows everything since the model's
 // last snapshot.
 const AFTER_ACTION_NO_CHANGE_RETRY_MS = 600
+// Below this, an AX walk cannot finish, so starting one only spends a CDP
+// round trip after the cell's budget is gone. Node timers can fire a
+// millisecond before Date.now() reaches their target, which used to leave the
+// quiet wait returning with ~1 ms of budget and an AX read starting anyway.
+const AFTER_ACTION_MIN_READ_MS = 10
 
 const ACTION_VERBS = new Set([
   'click', 'dblclick', 'hover', 'fill', 'clear', 'replaceText', 'type', 'press', 'pressSequentially',
@@ -205,7 +210,7 @@ export async function collectAfterActionObservation(
   await waitForPageQuiet(wc, Math.min(quietMs, remaining()))
   const take = async () => {
     const available = Math.min(budgetMs, remaining())
-    if (available <= 0 || wc.isDestroyed()) return null
+    if (available < AFTER_ACTION_MIN_READ_MS || wc.isDestroyed()) return null
     let active = true
     try {
       return await withTimeout(runWithBrowserOperation({

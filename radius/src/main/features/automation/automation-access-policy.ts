@@ -23,7 +23,7 @@ export function automationCapabilitiesForAccess(
   delete scoped['tabs.focus']
   delete scoped['windows.focus']
   for (const capability of Object.keys(scoped)) {
-    if (capability.startsWith('chat.')) delete scoped[capability]
+    if (capability.startsWith('chat.') || capability.startsWith('browser.')) delete scoped[capability]
   }
   return scoped
 }
@@ -38,4 +38,16 @@ export const AGENT_CHAT_ERROR =
  */
 export function isAgentChatCommand(command: RadiusAutomationCommand): boolean {
   return command.resource === 'chat'
+}
+
+export const AGENT_OUTSIDE_BROWSER_ERROR =
+  'Agents in Radius already have the browser tools. radius browser and radius mcp are for agents outside Radius, and switching that access on belongs to a person.'
+
+/**
+ * The outside-agent browser resource is a person's: an agent holding the agent
+ * token could otherwise turn outside access on, or open a second browser
+ * session that skips its own chat's approvals.
+ */
+export function isAgentOutsideBrowserCommand(command: RadiusAutomationCommand): boolean {
+  return command.resource === 'browser'
 }

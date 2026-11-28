@@ -1,6 +1,7 @@
 import { electronSourceTest as test } from '../helpers/electron-source'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import {
   cpSync,
@@ -157,7 +158,12 @@ app.whenReady().then(async () => {
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
-    function cleanup(): void {
+    const exited = new Promise<void>((resolveExit) => {
+      child.once('exit', () => resolveExit())
+      child.once('error', () => resolveExit())
+    })
+
+    async function cleanup(): Promise<void> {
       if (typeof child.pid === 'number') {
         try {
           process.kill(-child.pid, 'SIGKILL')
@@ -169,22 +175,25 @@ app.whenReady().then(async () => {
           }
         }
       }
-      // The processes that were just killed can still be writing here for a moment: a folder that
-      // is not empty yet is tried again, not failed on.
-      rmSync(appDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
-      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
+      // Electron keeps writing its user data folder until it is gone, so wait for it to exit
+      // (bounded, in case it never started). Use the asynchronous rm: its retry lists and removes
+      // the folder's contents again, while rmSync's retries only repeat the last rmdir, which keeps
+      // failing with ENOTEMPTY once anything was written after the first pass.
+      let exitWait: NodeJS.Timeout | undefined
+      await Promise.race([exited, new Promise((resolveWait) => { exitWait = setTimeout(resolveWait, 5_000) })])
+      clearTimeout(exitWait)
+      await rm(appDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      await rm(userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     }
 
     function finish(error: Error | null, result?: ElectronLoadResult): void {
       if (settled) return
       settled = true
       if (timer) clearTimeout(timer)
-      cleanup()
-      if (error) {
-        rejectLoad(error)
-      } else {
-        resolveLoad(result!)
-      }
+      void cleanup().then(
+        () => (error ? rejectLoad(error) : resolveLoad(result!)),
+        (cleanupError: unknown) => rejectLoad(error ?? cleanupError),
+      )
     }
 
     timer = setTimeout(() => {

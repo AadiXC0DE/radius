@@ -62,7 +62,8 @@ final class RadiusNativeGroupHeaderHoverTests: XCTestCase {
     file: StaticString = #filePath, line: UInt = #line) {
     for (index, header) in headers.enumerated() {
       for button in header.accessibleControls.dropFirst() {
-        XCTAssertEqual(button.alphaValue, index == visible ? 1 : 0, file: file, line: line)
+        let isDisclosure = button.accessibilityIdentifier().hasSuffix(".disclosure")
+        XCTAssertEqual(button.alphaValue, isDisclosure || index == visible ? 1 : 0, file: file, line: line)
       }
     }
   }

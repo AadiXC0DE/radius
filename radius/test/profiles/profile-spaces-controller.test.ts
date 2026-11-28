@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { BeginSpaceOperation, SpaceOperationAttributes } from '../../src/main/lib/observability/space-lifecycle'
-import { ProfileSpaceReadinessDeferredError, ProfileSpacesController } from '../../src/main/features/profiles/window-manager/profile-spaces-controller.ts'
+import {
+  ProfileSpaceReadinessDeferredError,
+  ProfileSpaceSwitchCancelledError,
+  ProfileSpacesController,
+} from '../../src/main/features/profiles/window-manager/profile-spaces-controller.ts'
 
 class Window {
   destroyed = false
@@ -674,10 +678,32 @@ for (const operation of ['switch', 'prepare-transfer', 'prepare-collection'] as 
 }
 
 test('readiness failures in a live target preserve the error and failed outcome', async () => {
-  const outcomes: string[] = []
-  const f = fixture(false, ['a', 'b'], () => ({ finish: outcome => { outcomes.push(outcome) } }))
+  const outcomes: Array<{ outcome: string; failureReason?: string }> = []
+  const f = fixture(false, ['a', 'b'], () => ({ finish: (outcome, attrs) => { outcomes.push({ outcome, failureReason: attrs?.failureReason }) } }))
   const failure = new Error('native attachment failed')
   f.waits.set('b', Promise.reject(failure))
   await assert.rejects(f.controller.switchTo(f.windows[0], 'b'), error => error === failure)
-  assert.deepEqual(outcomes, ['failed'])
+  assert.deepEqual(outcomes, [{ outcome: 'failed', failureReason: 'readiness-failed' }])
+})
+
+test('switch on a destroyed source cancels instead of failing, and unpublished index switches are no-ops', async () => {
+  const events: Array<{ operation: string; outcome: string; failureReason?: string }> = []
+  const f = collectionFixture((operation) => ({
+    finish: (outcome, attrs) => { events.push({ operation, outcome, failureReason: attrs?.failureReason }) },
+  }))
+  const source = f.windows[0]
+
+  // Unpublished Space via switchToIndex is a clean no-op (no failure emitted).
+  await f.controller.switchToIndex(source, ['a', 'b'], 1)
+  assert.deepEqual(events, [])
+
+  // Direct switchTo on an unpublished Space still rejects with a bounded failureReason.
+  await assert.rejects(f.controller.switchTo(source, 'b'), /not been published/)
+  assert.deepEqual(events, [{ operation: 'switch', outcome: 'failed', failureReason: 'space-unpublished' }])
+
+  // A destroyed source window reports cancellation rather than a Space failure.
+  events.length = 0
+  source.destroyed = true
+  await assert.rejects(f.controller.switchTo(source, 'b'), ProfileSpaceSwitchCancelledError)
+  assert.deepEqual(events, [{ operation: 'switch', outcome: 'cancelled', failureReason: undefined }])
 })

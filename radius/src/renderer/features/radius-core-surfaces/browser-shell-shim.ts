@@ -303,17 +303,13 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
   const subscriptions = new Map<string, ActiveSubscription>()
   const pendingSubscriptions = new Map<string, () => void>()
   let hostReady = false
+  let readyTimedOut = false
   let lastError: { message: string; code?: CoronaErrorCode } | null = null
   let readyIntervalId: number | null = null
   let readyTimeoutId: number | null = null
   let resolveReady: () => void = () => {}
   let rejectReady: (error: Error) => void = () => {}
-  const ready = new Promise<void>((resolve, reject) => {
-    resolveReady = resolve
-    rejectReady = reject
-  })
-
-  ready.catch(() => undefined)
+  let ready: Promise<void> = Promise.resolve()
 
   const clearReadyTimers = () => {
     if (readyIntervalId !== null) {
@@ -329,6 +325,7 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
   const markHostReady = () => {
     if (hostReady) return
     hostReady = true
+    readyTimedOut = false
     clearReadyTimers()
     if (lastError?.code === 'HOST_NOT_READY') lastError = null
     resolveReady()
@@ -373,25 +370,47 @@ function installCoronaBridgeClient(): CoronaBridgeClient {
     bridge.postMessage(RADIUS_CORE_API_READY_REQUEST_CHANNEL, { href: window.location.href })
   }
 
-  bridge.onMessage(RADIUS_CORE_API_READY_CHANNEL, markHostReady)
-  readyIntervalId = window.setInterval(requestHostReady, 50)
-  readyTimeoutId = window.setTimeout(() => {
+  const armReady = () => {
     if (hostReady) return
+    readyTimedOut = false
     clearReadyTimers()
-    const error = new CoronaApiError(
-      'HOST_NOT_READY',
-      'Corona host did not become ready before the deadline',
-      {
-        timeoutMs: CORONA_READY_TIMEOUT_MS,
-        pendingRequests: getDiagnostics().pendingRequests,
-        hint: 'Confirm the ContentView platform API bridge is installed for this surface.',
-      },
-    )
-    lastError = serializeError(error)
-    rejectReady(error)
-    logCoronaDiffDebug('shim:host-ready-timeout', { pendingRequestCount: pendingRequests.size })
-  }, CORONA_READY_TIMEOUT_MS)
-  requestHostReady()
+    ready = new Promise<void>((resolve, reject) => {
+      resolveReady = resolve
+      rejectReady = reject
+    })
+    ready.catch(() => undefined)
+    readyIntervalId = window.setInterval(requestHostReady, 50)
+    readyTimeoutId = window.setTimeout(() => {
+      if (hostReady) return
+      readyTimedOut = true
+      clearReadyTimers()
+      const error = new CoronaApiError(
+        'HOST_NOT_READY',
+        'Corona host did not become ready before the deadline',
+        {
+          timeoutMs: CORONA_READY_TIMEOUT_MS,
+          pendingRequests: getDiagnostics().pendingRequests,
+          hint: 'Confirm the ContentView platform API bridge is installed for this surface.',
+        },
+      )
+      lastError = serializeError(error)
+      rejectReady(error)
+      logCoronaDiffDebug('shim:host-ready-timeout', { pendingRequestCount: pendingRequests.size })
+    }, CORONA_READY_TIMEOUT_MS)
+    requestHostReady()
+  }
+
+  bridge.onMessage(RADIUS_CORE_API_READY_CHANNEL, markHostReady)
+  // Background restored tabs can time out before their host bridge attaches.
+  // Re-arm the handshake as soon as the tab becomes visible so requests recover.
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (!hostReady && readyTimedOut && document.visibilityState === 'visible') {
+        armReady()
+      }
+    })
+  }
+  armReady()
 
   bridge.onMessage(RADIUS_CORE_API_RESPONSE_CHANNEL, (payload: unknown) => {
     const response = toRecord(unwrapBridgePayload(payload)) as Partial<RadiusCoreApiResponse>

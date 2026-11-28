@@ -23,6 +23,19 @@ function failureFingerprint(message: string): string {
     .slice(0, 2_000)
 }
 
+/**
+ * User-facing configuration refusals that are intentional product policy rather
+ * than runtime bugs (e.g., trying to run a local-only Codex config/API key on
+ * another Mac). These are surfaced in the chat UI and counted via metrics, not
+ * captured as Sentry errors.
+ */
+function isExpectedChatPolicyError(message: string): boolean {
+  if (/^This Codex chat uses (?:the model provider ".+" from the person's own Codex configuration|an API key saved in Radius), which Radius (?:cannot|does not) take to another Mac/i.test(message)) {
+    return true
+  }
+  return false
+}
+
 export function captureChatFailure(
   client: ChatFailureClient,
   stage: 'stream' | 'run',
@@ -30,7 +43,9 @@ export function captureChatFailure(
 ): void {
   const details = getAgentErrorDetails(payload.errorMessage ?? payload.message)
   const code = details.code ?? (typeof payload.errorCode === 'string' ? payload.errorCode : undefined)
-  const error = new Error(details.message ?? 'The agent stopped without providing an error message.')
+  const message = details.message ?? 'The agent stopped without providing an error message.'
+  if (isExpectedChatPolicyError(message)) return
+  const error = new Error(message)
   error.name = details.type ?? (typeof payload.errorType === 'string' ? payload.errorType : 'AgentError')
   const tags: Record<string, string> = { component: 'chat', failureStage: stage, errorType: error.name }
   if (code) tags.errorCode = code

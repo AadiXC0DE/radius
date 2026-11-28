@@ -26,9 +26,13 @@ export function createProfileSpaceShortcutHandlers<W extends ProfileSpaceWindow>
       const window = deps.resolveWindow(options)
       if (!window || window.isDestroyed() || !deps.isBrowserWindow(window)) return
       const source = deps.spaces.activeWindowFor(window)
-      const id = deps.spaceIds(source)[index]
-      if (!id || source.isDestroyed() || !deps.isBrowserWindow(source)) return
-      void deps.spaces.switchTo(source, id).catch(error => {
+      if (source.isDestroyed() || !deps.isBrowserWindow(source)) return
+      const ids = deps.spaceIds(source)
+      const pending = typeof deps.spaces.switchToIndex === 'function'
+        ? deps.spaces.switchToIndex(source, ids, index)
+        : ids[index] ? deps.spaces.switchTo(source, ids[index]) : null
+      if (!pending) return
+      void pending.catch(error => {
         if (!(error instanceof ProfileSpaceSwitchCancelledError)) deps.onError(error)
       })
     },

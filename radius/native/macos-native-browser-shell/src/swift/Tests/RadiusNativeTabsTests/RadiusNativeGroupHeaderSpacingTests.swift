@@ -53,12 +53,14 @@ final class RadiusNativeGroupHeaderSpacingTests: XCTestCase {
     XCTAssertEqual(folder.convert(folder.bounds, to: canvas).midX, normal.convert(normalIcon, to: canvas).midX)
     XCTAssertEqual(headerRect.maxX-child.convert(child.bounds, to: canvas).maxX, 6)
     // No section header row: the project's `…` menu sits in the folder row,
-    // one column left of New Chat, where the disclosure chevron used to be.
+    // one column left of New Chat, with disclosure beside the title.
     XCTAssertFalse(views.contains {
       $0.accessibilityIdentifier() == "radius.native-shell.section.section:project.new-worktree"
     })
-    XCTAssertEqual(header.accessibleControls.count, 3)
-    let menu = try XCTUnwrap(header.accessibleControls[1] as? RadiusNativeSidebarActionButton)
+    XCTAssertEqual(header.accessibleControls.count, 4)
+    let disclosure = header.accessibleControls[1]
+    XCTAssertEqual(disclosure.alphaValue, 1)
+    let menu = try XCTUnwrap(header.accessibleControls[2] as? RadiusNativeSidebarActionButton)
     XCTAssertTrue(menu === header.projectMenu)
     XCTAssertEqual(menu.accessibilityLabel(), "Project settings for Radius")
     let newChat = try XCTUnwrap(header.accessibleControls.last)
@@ -67,6 +69,8 @@ final class RadiusNativeGroupHeaderSpacingTests: XCTestCase {
       RadiusNativeProjectSectionControls.actionCenterSpacing, accuracy: 0.001)
     XCTAssertEqual(newChat.convert(newChat.bounds, to: canvas).midX, headerRect.maxX - 18, accuracy: 0.001)
     XCTAssertEqual(newChat.frame.size, CGSize(width: 22, height: 22))
+    XCTAssertLessThanOrEqual(disclosure.frame.maxX + 2, menu.frame.minX)
+    XCTAssertTrue(header.hitTest(disclosure.convert(.init(x: disclosure.bounds.midX, y: disclosure.bounds.midY), to: headerRow)) === disclosure)
     XCTAssertTrue(header.hitTest(menu.convert(.init(x: menu.bounds.midX, y: menu.bounds.midY), to: headerRow)) === menu)
     // Hit target moves with the glyph, and still dispatches the same command.
     XCTAssertTrue(header.hitTest(folder.convert(.init(x: folder.bounds.midX, y: folder.bounds.midY), to: headerRow)) === folder)
@@ -179,7 +183,7 @@ final class RadiusNativeGroupHeaderSpacingTests: XCTestCase {
           XCTAssertGreaterThanOrEqual(action.frame.minX - disclosure.frame.maxX, 2)
           let label = try XCTUnwrap(header.subviews.compactMap { $0 as? RadiusNativeTabLabel }.first)
           XCTAssertEqual(disclosure.frame.minX, label.frame.maxX)
-          XCTAssertEqual(action.frame.midY, disclosure.frame.midY)
+          XCTAssertEqual(action.frame.midY + 2, disclosure.frame.midY)
           XCTAssertEqual(action.frame.size, CGSize(width: 22, height: 22))
           XCTAssertEqual(action.alphaValue, 1)
           let actionPoint = CGPoint(x: header.frame.minX + action.frame.midX,

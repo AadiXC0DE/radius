@@ -5,7 +5,12 @@ import type {
   SdkMcpToolDefinition,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
-import { browserHarnessToolResult, toolText } from '@main/lib/browser-use/redaction.ts'
+import { browserHarnessToolResult } from '@main/lib/browser-use/redaction.ts'
+import {
+  browserToolMcpDescription,
+  mcpCallToolResultFromToolResult,
+  type McpCallToolResult,
+} from '@main/lib/browser-use/mcp-result.ts'
 import { browserTranscriptDetails } from '@main/lib/browser-use/presentation-details.ts'
 import {
   createBrowserHarnessToolDefinitions,
@@ -15,15 +20,10 @@ import type {
   JsonSchema,
   ToolDefinition,
   ToolResult,
-  ToolResultContent,
 } from '@main/lib/browser-use/types.ts'
 
 /** MCP server name; the Claude tools are exposed as `mcp__radius_browser__<tool>`. */
 export const CLAUDE_CODE_BROWSER_MCP_SERVER = 'radius_browser'
-
-type McpToolContent =
-  | { type: 'text'; text: string }
-  | { type: 'image'; data: string; mimeType: string }
 
 /**
  * Structured outcome of one Claude browser tool call, delivered out of band.
@@ -37,12 +37,6 @@ export interface ClaudeCodeBrowserToolResultMetadata {
   toolName: string
   args: Record<string, unknown>
   details?: unknown
-}
-
-type McpCallToolResult = {
-  content: McpToolContent[]
-  isError?: boolean
-  structuredContent?: Record<string, unknown>
 }
 
 function executeBrowserHarnessToolWithContext(
@@ -131,53 +125,15 @@ export function zodRawShapeFromJsonSchema(schema: JsonSchema): z.ZodRawShape {
   return shape
 }
 
-function mcpContentFromToolResult(result: ToolResult): McpToolContent[] {
-  const items: McpToolContent[] = []
-  for (const content of (result.content ?? []) as ToolResultContent[]) {
-    if (content.type === 'text' && typeof content.text === 'string') {
-      items.push({ type: 'text', text: content.text })
-      continue
-    }
-    if (
-      content.type === 'image' &&
-      typeof content.data === 'string' &&
-      typeof content.mimeType === 'string' &&
-      content.mimeType.startsWith('image/')
-    ) {
-      const data = content.data.replace(/^data:[^,]*,/, '')
-      items.push({ type: 'image', data, mimeType: content.mimeType })
-    }
-  }
-  if (items.length === 0) {
-    items.push({ type: 'text', text: toolText(result.details ?? result) })
-  }
-  return items
-}
-
-/**
- * Never attach `structuredContent` here. When an MCP result carries it, Claude
- * Code shows the model that structured payload instead of the text content, so
- * a browser_run cell's return value, observation text, and error details all
- * vanished from the model's view (the "workbench isn't echoing return values"
- * symptom). The transcript gets the compact tab identity out of band through
- * `onResult` -> `recordBrowserToolResult` instead.
- */
-export function claudeMcpCallToolResultFromToolResult(result: ToolResult): McpCallToolResult {
-  return {
-    isError: result.isError === true,
-    content: mcpContentFromToolResult(result),
-  }
-}
+/** Kept under its old name: the shared converter lives in browser-use/mcp-result.ts. */
+export const claudeMcpCallToolResultFromToolResult = mcpCallToolResultFromToolResult
 
 function toSdkTool(
   definition: ToolDefinition,
   getPlanMode: () => boolean,
   onResult?: (metadata: ClaudeCodeBrowserToolResultMetadata) => void,
 ): SdkMcpToolDefinition {
-  const description = [
-    definition.description,
-    ...(definition.promptGuidelines ?? []),
-  ].join('\n')
+  const description = browserToolMcpDescription(definition)
 
   const handler = async (args: Record<string, unknown>): Promise<McpCallToolResult> => {
     if (getPlanMode()) {

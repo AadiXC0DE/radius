@@ -246,8 +246,7 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
 
     let geometries = Self.groupGeometries(
       state: state,
-      items: items,
-      bottomPadding: CGFloat(RadiusNativeTabMetrics.radiusDefaults.groupBackgroundBottomPadding)
+      items: items
     )
     let center = draggedFrame.midY
     let currentGroupId = placement?.groupId
@@ -593,8 +592,7 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
 
   private static func groupGeometries(
     state: RadiusNativeBrowserShellState,
-    items: [RadiusTabPresentationItem],
-    bottomPadding: CGFloat
+    items: [RadiusTabPresentationItem]
   ) -> [RadiusTabDragGroupGeometry] {
     state.tabGroups.compactMap { group in
       guard
@@ -607,6 +605,8 @@ public struct RadiusTabDragPlacementMachine: Equatable, Sendable {
         .filter { $0.kind == .tab && $0.groupId == group.id }
         .sorted { $0.frame.minY < $1.frame.minY }
       let visualBottom = members.last?.frame.maxY ?? header.frame.maxY
+      let bottomPadding = CGFloat(RadiusNativeTabMetrics.radiusDefaults
+        .groupSurfaceBottomPadding(collapsed: header.collapsed))
       return RadiusTabDragGroupGeometry(
         group: group,
         header: header,

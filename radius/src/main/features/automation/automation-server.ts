@@ -38,12 +38,16 @@ import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import {
   AGENT_FOREGROUND_FOCUS_ERROR,
   AGENT_CHAT_ERROR,
+  AGENT_OUTSIDE_BROWSER_ERROR,
   automationCapabilitiesForAccess,
   isAgentForegroundCommand,
   isAgentChatCommand,
+  isAgentOutsideBrowserCommand,
   type RadiusAutomationAccess,
 } from './automation-access-policy'
 import { executeChatCommand, isMainChatCommand, type ChatAutomationHost } from './chat-automation'
+import { executeOutsideBrowserCommand, isOutsideBrowserCommand } from './outside-browser-automation'
+import { closeAllOutsideBrowserSessions, closeOutsideBrowserSessionsForSocket, type OutsideBrowserHost } from './outside-browser-sessions'
 import {
   RadiusAutomationEventBroker,
   commandEventScope,
@@ -160,6 +164,15 @@ function resolveCommandTarget(command: RadiusAutomationCommand): ResolvedCommand
     window,
     ...(requestedId ? { windowId: requestedId } : window ? { windowId: encodeWindowId(window.id) } : {}),
   }
+}
+
+const outsideBrowserHost: OutsideBrowserHost = {
+  hostWindow: (windowId) => {
+    const window = requestedWindow({ resource: 'tab', verb: 'open', options: windowId ? { windowId } : {} })
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return null
+    return { windowId: encodeWindowId(window.id), webContents: window.webContents }
+  },
+  runCommand: (command) => executeCommand(command, 'user', resolveCommandTarget(command)),
 }
 
 function serializeWindow(window: BrowserWindow): Record<string, unknown> {
@@ -326,6 +339,31 @@ async function handleRequest(socket: Socket, request: RadiusAutomationRequest): 
     })
     return
   }
+  if (access === 'agent' && isAgentOutsideBrowserCommand(command)) {
+    writeResponse(socket, {
+      id: request.id,
+      ok: false,
+      error: automationError('CAPABILITY_UNAVAILABLE', AGENT_OUTSIDE_BROWSER_ERROR),
+    })
+    return
+  }
+  if (isOutsideBrowserCommand(command)) {
+    // Page content and tool results: answered on this socket only, never
+    // published to `radius events` subscribers. The session lives as long as
+    // this socket does.
+    try {
+      const value = await executeOutsideBrowserCommand(command, socket, outsideBrowserHost)
+      writeResponse(socket, { id: request.id, ok: true, value })
+    } catch (error) {
+      const candidate = error as { code?: RadiusAutomationError['code']; details?: Record<string, unknown>; message?: string }
+      writeResponse(socket, {
+        id: request.id,
+        ok: false,
+        error: automationError(candidate.code ?? 'INTERNAL_ERROR', candidate.message ?? String(error), candidate.details),
+      })
+    }
+    return
+  }
   if (access === 'agent' && isAgentChatCommand(command)) {
     writeResponse(socket, {
       id: request.id,
@@ -394,6 +432,7 @@ function acceptConnection(socket: Socket): void {
   let buffer = ''
   socket.on('close', () => {
     eventBroker?.removeWriter(socket)
+    void closeOutsideBrowserSessionsForSocket(socket)
   })
   socket.on('data', (chunk) => {
     buffer += chunk
@@ -473,6 +512,7 @@ export async function startRadiusAutomationServer(
 }
 
 export function stopRadiusAutomationServer(): void {
+  void closeAllOutsideBrowserSessions()
   for (const pending of pendingRendererRequests.values()) {
     clearTimeout(pending.timer)
     pending.reject(new Error('Radius automation server stopped'))

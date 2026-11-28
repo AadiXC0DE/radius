@@ -220,7 +220,7 @@ public enum RadiusSidebarSceneBuilder {
       let bottomPadding =
         last.kind == .groupHeader
         ? 0
-        : CGFloat(metrics.groupBackgroundBottomPadding)
+        : CGFloat(metrics.groupSurfaceBottomPadding(collapsed: first.collapsed))
       return RadiusTabGroupSurface(
         id: "group-surface:\(group.id)",
         groupId: group.id,

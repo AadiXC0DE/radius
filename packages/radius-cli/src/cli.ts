@@ -3,6 +3,16 @@ import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import { discoverInstances, requestInstance, selectInstance, RadiusCliError, subscribeInstance } from './client.js'
+import {
+  defaultSetupEnvironment,
+  parseAgentTargets,
+  removeAgents,
+  resolveRadiusCommand,
+  setupAgents,
+  type SetupStep,
+} from './agent-setup.js'
+import { AutomationConnection } from './connection.js'
+import { runMcpServer, type RadiusBrowserLink } from './mcp-server.js'
 import { describeInstances, printInstallScript, runMachineCommand } from './machine-cli.js'
 import { machineId } from './machine-identity.js'
 import { MachineError, runOnMachine } from './machines.js'
@@ -44,7 +54,7 @@ function cliDistribution(): 'app' | 'npm' {
 function usage(): string {
   return `radius <resource> <verb> [subject] [options]
 
-Resources: app, window, space, group, tab, chat, events, machine
+Resources: app, window, space, group, tab, chat, events, machine, browser
 Examples:
   radius space list --json
   radius space get <space-id> --json
@@ -71,7 +81,14 @@ Choose one destination. Split panes move together. Moves do not switch Spaces.
 --index is a zero-based group insertion index (default: append).
 Use --json for move receipts and --if-workspace-revision to guard stale state.
 
-Other Macs: radius machine --help (agents in a Radius chat: move with the switch_workspace tool, not ssh or --on)`
+Other Macs: radius machine --help (agents in a Radius chat: move with the switch_workspace tool, not ssh or --on)
+
+Agents outside Radius (Claude Code, Codex, Cursor):
+  radius setup [claude|codex|cursor]   install the skill and the radius MCP server
+  radius remove [claude|codex|cursor]  take them out again
+  radius browser enable|disable|status allow outside agents to use the browser
+  radius browser manual                print the browser manual for outside agents
+  radius mcp                           the stdio MCP server clients start`
 }
 
 function parseSize(value: string): number {
@@ -484,8 +501,137 @@ function takeExpectedMachine(argv: string[]): string[] {
   return argv.slice(2)
 }
 
+function instanceSelectorFrom(argv: string[]): string | undefined {
+  const flag = argv.indexOf('--instance')
+  return flag >= 0 && argv[flag + 1] && !argv[flag + 1].startsWith('--') ? argv[flag + 1] : undefined
+}
+
+async function connectedInstance(selector: string | undefined) {
+  const instance = await selectReachableInstance(selector)
+  const handshake = await requestInstance(instance, 'handshake', {
+    client: 'radius-cli',
+    clientVersion: CLI_VERSION,
+    protocol: { min: RADIUS_AUTOMATION_PROTOCOL_MIN, max: RADIUS_AUTOMATION_PROTOCOL_MAX },
+  }, 10_000) as RadiusAutomationHandshake
+  if (handshake.capabilities['browser.tools'] === undefined) {
+    throw new RadiusCliError('CAPABILITY_UNAVAILABLE', `Radius ${handshake.appVersion} has no browser tools for outside agents; update Radius`)
+  }
+  return instance
+}
+
+async function runMcp(argv: string[]): Promise<void> {
+  const selector = instanceSelectorFrom(argv)
+  const connect = async (): Promise<RadiusBrowserLink> => {
+    const instance = await connectedInstance(selector)
+    const connection = await AutomationConnection.open(instance)
+    return {
+      get isClosed() { return connection.isClosed },
+      close: () => connection.close(),
+      command: (verb, subject, options, timeoutMs) => connection.request('command', {
+        command: { resource: 'browser', verb, ...(subject ? { subject } : {}), options },
+      }, timeoutMs),
+    }
+  }
+  await runMcpServer({
+    connect,
+    canReachRadius: async () => {
+      try { await connectedInstance(selector); return true } catch { return false }
+    },
+    version: CLI_VERSION,
+  })
+}
+
+function printSteps(steps: SetupStep[], json: boolean): void {
+  if (json) {
+    process.stdout.write(`${JSON.stringify(steps, null, 2)}\n`)
+    return
+  }
+  const mark = { done: '✓', unchanged: '·', skipped: '–' } as const
+  process.stdout.write(`${steps.map((step) => `${mark[step.status]} ${step.target}: ${step.detail}`).join('\n')}\n`)
+}
+
+async function setBrowserAccess(selector: string | undefined, enabled: boolean): Promise<SetupStep> {
+  try {
+    const instance = await connectedInstance(selector)
+    await requestInstance(instance, 'command', {
+      command: { resource: 'browser', verb: enabled ? 'enable' : 'disable', options: {} },
+    }, 10_000)
+    return {
+      target: 'access',
+      status: 'done',
+      detail: enabled ? 'Radius now lets outside agents use its browser (radius browser disable turns it off)' : 'Radius no longer lets outside agents use its browser',
+    }
+  } catch (error) {
+    const reason = error instanceof RadiusCliError && error.code === 'RADIUS_NOT_RUNNING'
+      ? 'Radius is not running'
+      : error instanceof Error ? error.message : String(error)
+    return {
+      target: 'access',
+      status: 'skipped',
+      detail: `${reason}; open Radius and run \`radius browser ${enabled ? 'enable' : 'disable'}\``,
+    }
+  }
+}
+
+async function runSetup(argv: string[], remove: boolean): Promise<void> {
+  const json = argv.includes('--json')
+  const selector = instanceSelectorFrom(argv)
+  const valueFlags = new Set(['--instance', '--command'])
+  const targetArgs = argv.filter((arg, index) => !arg.startsWith('--') && !valueFlags.has(argv[index - 1] ?? ''))
+  const commandFlag = argv.indexOf('--command')
+  const command = commandFlag >= 0 && argv[commandFlag + 1]
+    ? resolve(argv[commandFlag + 1])
+    : resolveRadiusCommand(process.argv[1], cliDistribution())
+  let targets
+  try {
+    targets = parseAgentTargets(targetArgs)
+  } catch (error) {
+    throw new RadiusCliError('INVALID_REQUEST', error instanceof Error ? error.message : String(error))
+  }
+  const environment = defaultSetupEnvironment(command)
+  const steps = remove ? await removeAgents(environment, targets) : await setupAgents(environment, targets)
+  // Setup is the person saying yes; removing every client takes the yes back.
+  if (!remove) steps.push(await setBrowserAccess(selector, true))
+  else if (targetArgs.length === 0) steps.push(await setBrowserAccess(selector, false))
+  printSteps(steps, json)
+  if (!remove) {
+    process.stdout.write(json ? '' : 'Start a new Claude Code / Codex / Cursor session to pick up the radius tools.\n')
+  }
+}
+
+async function runBrowserCommand(argv: string[]): Promise<void> {
+  const verb = argv[0]
+  if (!['status', 'enable', 'disable', 'manual'].includes(verb ?? '')) {
+    throw new RadiusCliError('INVALID_REQUEST', 'browser takes status, enable, disable or manual')
+  }
+  const json = argv.includes('--json')
+  const instance = await connectedInstance(instanceSelectorFrom(argv))
+  const value = await requestInstance(instance, 'command', {
+    command: { resource: 'browser', verb, options: {} },
+  }, 15_000) as Record<string, unknown>
+  if (json) {
+    process.stdout.write(`${JSON.stringify(value, null, 2)}\n`)
+  } else if (verb === 'manual') {
+    process.stdout.write(String(value.text ?? ''))
+  } else {
+    process.stdout.write(`outside agents: ${value.enabled ? 'allowed' : 'not allowed'}\n`)
+  }
+}
+
 async function main(): Promise<void> {
   const argv = takeExpectedMachine(process.argv.slice(2))
+  if (argv[0] === 'mcp') {
+    await runMcp(argv.slice(1))
+    return
+  }
+  if (argv[0] === 'setup' || argv[0] === 'remove') {
+    await runSetup(argv.slice(1), argv[0] === 'remove')
+    return
+  }
+  if (argv[0] === 'browser') {
+    await runBrowserCommand(argv.slice(1))
+    return
+  }
   const route = splitMachineRoute(argv)
   if (route) {
     if (route.rest[0] === 'machine') {

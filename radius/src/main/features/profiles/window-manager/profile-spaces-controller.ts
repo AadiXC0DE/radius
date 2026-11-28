@@ -258,6 +258,17 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
     await this.switchTo(source, ids[(index + direction + ids.length) % ids.length])
   }
 
+  /** Index-based selection (Cmd+1..9) follows the same published-collection
+   * boundary as adjacent switching so shortcuts never fire against an
+   * unpublished Space while collection preparation is still in flight. */
+  async switchToIndex(source: W, orderedSpaceIds: readonly string[], index: number): Promise<void> {
+    if (source.isDestroyed() || index < 0) return
+    const id = orderedSpaceIds[index]
+    if (!id || !this.host.hasSpace(id)) return
+    if (this.host.collection && !this.publishedSpaceIds(source).has(id)) return
+    await this.switchTo(source, id)
+  }
+
   /** Retain a destination for tab adoption without changing the visible Space. */
   async prepareTransferTarget(source: W, spaceId: string): Promise<W> {
     return this.observe('prepare-transfer', source, async attributes => {
@@ -291,27 +302,32 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
 
   async switchTo(source: W, spaceId: string, signal?: AbortSignal): Promise<{ window: W; created: boolean }> {
     return this.observe('switch', source, async attributes => {
-      const result = await this.switchWithIntent(source, spaceId, signal)
+      const result = await this.switchWithIntent(source, spaceId, attributes, signal)
       attributes.targetWindowId = result.window.id
       attributes.created = result.created
       return result
     }, signal)
   }
 
-  private async switchWithIntent(source: W, spaceId: string, signal?: AbortSignal): Promise<{ window: W; created: boolean }> {
+  private async switchWithIntent(source: W, spaceId: string, attributes: SpaceOperationAttributes,
+    signal?: AbortSignal): Promise<{ window: W; created: boolean }> {
     signal?.throwIfAborted()
+    if (source.isDestroyed()) throw new ProfileSpaceSwitchCancelledError()
     const sourceSpace = this.host.spaceId(source)
-    if (source.isDestroyed() || !sourceSpace || !this.host.hasSpace(sourceSpace)
-      || !this.host.hasSpace(spaceId)) throw new Error('This Space is no longer available.')
+    if (!sourceSpace || !this.host.hasSpace(sourceSpace) || !this.host.hasSpace(spaceId)) {
+      attributes.failureReason = 'space-unavailable'
+      throw new Error('This Space is no longer available.')
+    }
     const surface = this.surfaceFor(source, sourceSpace)
     if (surface.active !== source && surface.presentingTarget !== source) {
+      attributes.failureReason = 'inactive-source'
       throw new Error('Switch Spaces from the visible browser window.')
     }
     const generation = ++surface.generation
     surface.cancelPrewarm?.(); surface.cancelPrewarm = undefined
     surface.requestedSpaceId = spaceId
     try {
-      return await this.performSwitch(source, sourceSpace, spaceId, surface, generation, signal)
+      return await this.performSwitch(source, sourceSpace, spaceId, surface, generation, attributes, signal)
     } finally {
       if (surface.generation === generation) {
         surface.requestedSpaceId = null
@@ -321,22 +337,37 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
   }
 
   private async performSwitch(source: W, sourceSpace: string, spaceId: string,
-    surface: Surface<W>, generation: number, signal?: AbortSignal): Promise<{ window: W; created: boolean }> {
+    surface: Surface<W>, generation: number, attributes: SpaceOperationAttributes,
+    signal?: AbortSignal): Promise<{ window: W; created: boolean }> {
     if (this.host.collection && !surface.published.has(spaceId)) {
+      attributes.failureReason = 'space-unpublished'
       throw new Error('This Space has not been published in the prepared collection.')
     }
     if (!surface.presentation && sourceSpace === spaceId) return { window: source, created: false }
     let target = surface.windows.get(spaceId)
     const created = !target || target.isDestroyed()
-    if (created && this.host.collection) throw new Error('Space is absent from the prepared collection.')
+    if (created && this.host.collection) {
+      attributes.failureReason = 'space-missing-from-collection'
+      throw new Error('Space is absent from the prepared collection.')
+    }
     if (created) {
       target = this.host.create(spaceId, source)
       surface.windows.set(spaceId, target)
       this.surfaces.set(target.id, surface)
     }
-    if (!target) throw new Error('Unable to create Space.')
+    if (!target) {
+      attributes.failureReason = 'create-failed'
+      throw new Error('Unable to create Space.')
+    }
     // Coalesce only in-flight readiness; a retained renderer can later reload.
-    await this.ready(target)
+    try {
+      await this.ready(target)
+    } catch (error) {
+      if (!(error instanceof ProfileSpaceSwitchCancelledError) && !(error instanceof ProfileSpaceReadinessDeferredError)) {
+        attributes.failureReason = 'readiness-failed'
+      }
+      throw error
+    }
     // Serialize OS ownership changes, not user intent. A newer request may
     // prepare while an earlier handoff is running; only the latest proceeds.
     // A failed handoff rolls back in the host and does not poison the next one.
@@ -361,6 +392,9 @@ export class ProfileSpacesController<W extends ProfileSpaceWindow> {
       surface.active = target
       if (surface.generation === generation) this.host.selected(spaceId)
       return { window: target, created }
+    } catch (error) {
+      if (!(error instanceof ProfileSpaceSwitchCancelledError)) attributes.failureReason = 'present-failed'
+      throw error
     } finally {
       if (surface.presentation === presentation) {
         surface.presentation = null; surface.presentingTarget = null

@@ -42,7 +42,7 @@ interface AgentOwnershipSource {
 export interface RendererTabSessionPersistenceDependencies {
   agentOwnership: AgentOwnershipSource
   clearTimer: (timer: ReturnType<typeof globalThis.setTimeout>) => void
-  completeFlush: (requestId: string, ok: boolean) => void
+  completeFlush: (requestId: string, ok: boolean, declineReason?: string) => void
   getCurrentWindowSnapshot: (
     anchor?: WebContentsHandle,
   ) => BrowserShellElectronWebContentsCurrentWindowSnapshot
@@ -60,8 +60,8 @@ export interface RendererTabSessionPersistenceDependencies {
 const DEFAULT_DEPENDENCIES: RendererTabSessionPersistenceDependencies = {
   agentOwnership: agentTabsOwnershipStore,
   clearTimer: (timer) => globalThis.clearTimeout(timer),
-  completeFlush: (requestId, ok) => {
-    window.browserShell?.completeTabSessionFlush?.(requestId, ok)
+  completeFlush: (requestId, ok, declineReason) => {
+    window.browserShell?.completeTabSessionFlush?.(requestId, ok, declineReason)
   },
   getCurrentWindowSnapshot: (anchor) => {
     if (!window.webContents?.getCurrentWindowSnapshot) {
@@ -180,22 +180,29 @@ export class RendererTabSessionPersistenceService {
 
   private readonly handleFlush = (requestId: string): void => {
     this.cancelScheduledSave()
-    void this.saveCurrent(true)
-      .then((ok) => {
-        this.dependencies.completeFlush(requestId, ok)
+    void this.saveCurrentWithOutcome(true)
+      .then((outcome) => {
+        if (outcome.ok) this.dependencies.completeFlush(requestId, true)
+        else this.dependencies.completeFlush(requestId, false, outcome.reason)
       })
       .catch((error) => {
         console.warn('[browser-shell] failed to flush tab session snapshot', error)
-        this.dependencies.completeFlush(requestId, false)
+        this.dependencies.completeFlush(requestId, false, 'exception')
       })
   }
 
   private async saveCurrent(flush = false): Promise<boolean> {
+    const outcome = await this.saveCurrentWithOutcome(flush)
+    return outcome.ok
+  }
+
+  private async saveCurrentWithOutcome(flush = false): Promise<{ ok: true } | { ok: false; reason: string }> {
     const source = this.source
     const binding = this.binding
-    if (!source || !binding || binding.offTheRecord) return false
+    if (!source || !binding) return { ok: false, reason: 'not-ready' }
+    if (binding.offTheRecord) return { ok: false, reason: 'off-the-record' }
     const sourceSnapshot = source.getSnapshot()
-    if (!sourceSnapshot.ready) return false
+    if (!sourceSnapshot.ready) return { ok: false, reason: 'not-ready' }
 
     let nativeSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
     try {
@@ -212,7 +219,7 @@ export class RendererTabSessionPersistenceService {
       this.nativeSnapshot = nativeSnapshot
     } catch (error) {
       console.error('[browser-shell] refused to persist without a native tab snapshot', error)
-      return false
+      return { ok: false, reason: 'native-snapshot-error' }
     }
 
     const nativeHandleById = new Map(nativeSnapshot.handles.map((handle) => [handle.id, handle]))
@@ -254,10 +261,14 @@ export class RendererTabSessionPersistenceService {
         issues: projection.issues,
         revision: nativeSnapshot.revision,
       })
-      return false
+      const firstCode = projection.issues[0]?.code
+      return {
+        ok: false,
+        reason: firstCode ? `incomplete:${firstCode}` : 'incomplete-native-snapshot',
+      }
     }
 
-    return this.dependencies.saveSnapshot(serializeTabGroupsSnapshot(
+    const saved = await this.dependencies.saveSnapshot(serializeTabGroupsSnapshot(
       projection.value.tabs,
       projection.value.groups,
       projection.value.activeTabId,
@@ -266,6 +277,7 @@ export class RendererTabSessionPersistenceService {
         layout: projection.value.layout,
       },
     ))
+    return saved ? { ok: true } : { ok: false, reason: 'save-failed' }
   }
 
   private readNavigationHistory(
