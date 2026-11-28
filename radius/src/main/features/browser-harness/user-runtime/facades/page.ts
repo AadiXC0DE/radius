@@ -31,9 +31,46 @@ export function createPageFacade(options: PageFacadeOptions): Record<string, unk
     frames: async () => {
       const result = await getBrowserPageSession(wc).evaluatePageFunction(
         `(() => {
-          const out = [{ url: location.href, name: '', main: true }];
+          const uniqueSelector = (el) => {
+            if (el.id) {
+              const idSel = '#' + CSS.escape(el.id);
+              if (document.querySelectorAll(idSel).length === 1) return idSel;
+            }
+            const nameAttr = el.getAttribute('name');
+            if (nameAttr) {
+              const nameSel = 'iframe[name=' + JSON.stringify(nameAttr) + ']';
+              if (document.querySelectorAll(nameSel).length === 1) return nameSel;
+            }
+            const parts = [];
+            let cur = el;
+            while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+              const tag = cur.tagName.toLowerCase();
+              if (cur.id) {
+                const idSel = '#' + CSS.escape(cur.id);
+                if (document.querySelectorAll(idSel).length === 1) {
+                  parts.unshift(idSel);
+                  break;
+                }
+              }
+              const parent = cur.parentElement;
+              if (!parent) { parts.unshift(tag); break; }
+              let nth = 1;
+              for (let sib = cur.previousElementSibling; sib; sib = sib.previousElementSibling) {
+                if (sib.tagName === cur.tagName) nth += 1;
+              }
+              parts.unshift(tag + ':nth-of-type(' + nth + ')');
+              cur = parent;
+            }
+            return parts.join(' > ');
+          };
+          const out = [{ url: location.href, name: '', main: true, selector: null, origin: location.origin }];
           for (const el of Array.from(document.querySelectorAll('iframe'))) {
-            out.push({ url: el.getAttribute('src') || '', name: el.getAttribute('name') || el.id || '', main: false });
+            const src = el.getAttribute('src') || '';
+            const name = el.getAttribute('name') || el.id || '';
+            const selector = uniqueSelector(el);
+            let origin = '';
+            try { origin = src ? new URL(src, document.baseURI || location.href).origin : location.origin; } catch {}
+            out.push({ url: src, name, main: false, selector, origin, crossOrigin: Boolean(origin && origin !== location.origin) });
           }
           return out;
         })()`,

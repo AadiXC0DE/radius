@@ -817,6 +817,7 @@ import {
   createChatImageAttachmentsFromPaths,
 } from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
+import { registerTabGroupMetadataHandlers } from '@main/lib/tabs/tab-group-metadata'
 import { registerLiveBrowserTabIdsHandler } from '@main/windows/live-browser-tab-ids'
 import { flushSessionsStorage, liveWindowSessions, registerDurableStateFlushHandler } from '@main/lib/storage/durable-state-flush'
 import { registerChatApplicationIconHandlers } from '@main/lib/chat/application-icons'
@@ -1230,7 +1231,7 @@ import { browserImportWindowRestore } from '@main/features/profiles/import/brows
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { createSpaceSessionRouter } from '@main/features/profiles/window-manager/space-session-store'
 import { preparedSpaceHasContent } from '@main/features/profiles/window-manager/prepared-space-session'
-import { reportTabSessionFailure, reportTabSessionFlushResult, type TabSessionFlushResult } from '@main/features/tabs/tab-session-monitor'
+import { logUpdateRestartIntentEmpty, reportTabSessionFailure, reportTabSessionFlushResult, type TabSessionFlushResult } from '@main/features/tabs/tab-session-monitor'
 import type { SpaceSessionReference } from '@main/features/profiles/window-manager/space-session-router'
 import { ProfileSpaceReadinessDeferredError, ProfileSpaceSwitchCancelledError } from '@main/features/profiles/window-manager/profile-spaces-controller'
 import { createProfileSpaces, readLastActiveSpace, waitForSpaceWindow } from '@main/features/profiles/window-manager/profile-spaces'
@@ -1263,7 +1264,7 @@ import {
 } from '@main/lib/updates/update-controller'
 import { initSentryMain } from '@main/lib/observability/sentry-runtime'
 import { beginSpaceOperation } from '@main/lib/observability/space-lifecycle'
-import { reportSpaceWindowAnomaly } from '@main/lib/observability/space-window-anomalies'
+import { reportBackingOrderRefused, reportSpaceWindowAnomaly } from '@main/lib/observability/space-window-anomalies'
 import { startStartupReadinessDiagnostics, recordStartupReadiness, recordUpdateRestartReadiness } from '@main/lib/observability/startup-readiness'
 import { quitDiagnostics, reportInterruptedQuit } from '@main/lib/observability/quit-sentry'
 import {
@@ -4841,6 +4842,15 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
           reportSpaceWindowAnomaly('backing-window-exposed', exposure)
         },
         error => console.error('[spaces] Could not hide an exposed Space window', error))
+      // The fork refused to order this leased window onscreen; its native stack names the caller.
+      createdWindow.on('presentation-backing-order-refused', refusal => {
+        let hostWindowId: number | undefined
+        try {
+          const host = profileSpaceHost(createdWindow)
+          if (host !== createdWindow && !host.isDestroyed()) hostWindowId = host.id
+        } catch { /* The window ids are enough without the host. */ }
+        reportBackingOrderRefused({ windowId: createdWindow.id, hostWindowId }, refusal)
+      })
       options.beforeLoad?.(createdWindow)
     },
     onClosed: (windowId, details) => {
@@ -4971,7 +4981,9 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
       // A page still on the sign-in or first-run screen has no browser shell
       // to prepare yet. pageReadinessChanged prepares it when it attaches.
       if (error instanceof ProfileSpaceReadinessDeferredError) return
-      reportTabSessionFailure('startup', 'failed')
+      // Not a tab-session failure: the Space lifecycle operation already reports
+      // this rejection with its stage and attach reason (failed), or logs it
+      // (cancelled). Reporting it here too duplicated it under the wrong component.
       console.error('[spaces] Could not initialize the complete Space collection', error)
     })
   }
@@ -6470,15 +6482,20 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
   const flushed = await Promise.all(windows.map(({ window }) => flushTabSessionForWindow(window, 'update-restart')))
   recordUpdateRestartReadiness('flushed', { windowCount: windows.length, success: flushed.every(Boolean) })
 
+  const skipped = { inactive: 0, withoutSessionId: 0, withoutSnapshot: 0 }
   const restoreWindows = windows
     // Their native sessions were flushed above and remain available for lazy
     // restoration. Do not turn hidden Spaces into extra visible update windows.
-    .filter(({ window }) => !profileSpaces.isInactive(window))
+    .filter(({ window }) => {
+      if (!profileSpaces.isInactive(window)) return true
+      skipped.inactive++
+      return false
+    })
     .map(({ window, profileId }) => {
       const tabSessionWindowId = getTabSessionWindowId(window.id)
-      if (!tabSessionWindowId) return null
+      if (!tabSessionWindowId) { skipped.withoutSessionId++; return null }
       const snapshot = readTabSessionSnapshot(profileId, tabSessionWindowId)
-      if (!snapshot) return null
+      if (!snapshot) { skipped.withoutSnapshot++; return null }
       return { profileId, tabSessionWindowId, snapshot }
     })
     .filter((entry): entry is {
@@ -6489,9 +6506,15 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
 
   const intentWritten = writeUpdateRestartRestoreIntent(restoreWindows, { targetVersion, activeSpaceId: readLastActiveSpace() })
   recordUpdateRestartReadiness('intent-written', { windowCount: restoreWindows.length, success: intentWritten })
-  if (!intentWritten) {
-    reportTabSessionFailure('write', 'failed')
+  if (intentWritten) return
+  if (restoreWindows.length === 0) {
+    // Nothing to name in the intent (windows already closing, inactive, or never
+    // saved). Their sessions were flushed above, so the relaunch falls back to the
+    // normal startup restore and no tabs are lost. Not a persistence failure.
+    logUpdateRestartIntentEmpty({ windowCount: windows.length, ...skipped })
+    return
   }
+  reportTabSessionFailure('write', 'failed', { windowCount: restoreWindows.length })
 }
 
 // Every backing window must receive a close request: an earlier yes voter
@@ -7861,6 +7884,8 @@ app.whenReady().then(async () => {
     },
   )
   registerChatTitleHandlers()
+  const disposeTabGroupMetadata = registerTabGroupMetadataHandlers()
+  app.once('will-quit', disposeTabGroupMetadata)
   const completeStartupTabRestore = registerLiveBrowserTabIdsHandler(() => (
     profileRegistry.listProfiles().flatMap(profile => readPersistedBrowserTabIds(profile.id))
   ))
@@ -8478,7 +8503,7 @@ app.whenReady().then(async () => {
     completeStartupTabRestore(true)
   } catch (error) {
     completeStartupTabRestore(false)
-    reportTabSessionFailure('startup', 'failed')
+    reportTabSessionFailure('startup', 'failed', { error })
     throw error
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued

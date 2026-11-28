@@ -320,6 +320,10 @@ import type {
   GenerateChatTitleResponse,
 } from '@shared/chat/title-contracts'
 import type {
+  GenerateTabGroupMetadataRequest,
+  GenerateTabGroupMetadataResponse,
+} from '@shared/tabs/group-metadata-contracts'
+import type {
   BrowserShellSkillsGetResponse,
   BrowserShellSkillsLoadResponse,
 } from '@shared/skills/contracts'
@@ -2753,6 +2757,8 @@ declare global {
         callback: (request: ChatConversationOpenFromHistoryRequest) => void,
       ) => () => void
       generateChatTitle: (request: GenerateChatTitleRequest) => Promise<GenerateChatTitleResponse>
+      generateTabGroupMetadata: (request: GenerateTabGroupMetadataRequest) => Promise<GenerateTabGroupMetadataResponse>
+      cancelTabGroupMetadata: (requestId: string) => void
 
       chatTurnStart: (request: BrowserShellChatTurnStartRequest) => Promise<BrowserShellChatTurnStartResponse>
       chatTurnContinue: (request: BrowserShellChatTurnContinueRequest) => Promise<BrowserShellChatTurnContinueResponse>

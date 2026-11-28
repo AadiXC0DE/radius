@@ -175,6 +175,11 @@ test('runtime configuration maps model constraints to SDK options', () => {
   assert.deepEqual(fable.settings, { fastMode: false })
   assert.equal(typeof fable.systemPrompt, 'object')
   assert.equal((fable.systemPrompt as { snapshot?: boolean }).snapshot, true)
+  // Other Macs sit beside the browser guidance in the system prompt, by the tool's real name.
+  const appended = String((fable.systemPrompt as { append?: string }).append)
+  assert.match(appended, /mcp__radius_workspace__switch_workspace tool/)
+  assert.match(appended, /call that tool first, before any other tool/)
+  assert.match(appended, /Do not reach the other Mac yourself with ssh/)
   assert.equal(fable.perTaskStopAffordance, true)
 
   const fableMax = createClaudeCodeRuntimeConfiguration({

@@ -498,6 +498,12 @@ import {
   type GenerateChatTitleResponse,
 } from '@shared/chat/title-contracts'
 import {
+  TAB_GROUP_METADATA_GENERATE_CHANNEL,
+  TAB_GROUP_METADATA_CANCEL_CHANNEL,
+  type GenerateTabGroupMetadataRequest,
+  type GenerateTabGroupMetadataResponse,
+} from '@shared/tabs/group-metadata-contracts'
+import {
   SKILLS_CHANGED_CHANNEL,
   SKILLS_GET_CHANNEL,
   SKILLS_LOAD_CHANNEL,
@@ -3044,6 +3050,12 @@ export const browserShell = {
   onOpenChatFromHistory,
   generateChatTitle: (request: GenerateChatTitleRequest) => {
     return ipcRenderer.invoke(CHAT_TITLE_GENERATE_CHANNEL, request) as Promise<GenerateChatTitleResponse>
+  },
+  generateTabGroupMetadata: (request: GenerateTabGroupMetadataRequest) => {
+    return ipcRenderer.invoke(TAB_GROUP_METADATA_GENERATE_CHANNEL, request) as Promise<GenerateTabGroupMetadataResponse>
+  },
+  cancelTabGroupMetadata: (requestId: string): void => {
+    ipcRenderer.send(TAB_GROUP_METADATA_CANCEL_CHANNEL, requestId)
   },
 
   chatTurnStart: (request: BrowserShellChatTurnStartRequest) => {

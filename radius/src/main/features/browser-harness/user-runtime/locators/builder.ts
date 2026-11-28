@@ -23,6 +23,7 @@ import {
 } from '../action-trace.ts'
 import { showBrowserRunCursor, type BrowserRunCursorMove } from '../native-input.ts'
 import { ensureBrowserRunCommandAllowed } from '../security/command-guard.ts'
+import { createAxFacade } from '../facades/ax.ts'
 
 import { hiddenHint, obstructionHint, noMatchHint } from './error-hints.ts'
 import {
@@ -540,6 +541,13 @@ export function createBrowserRunFrameLocator(
   }, trace)
 
   return {
+    ax: createAxFacade({
+      wc,
+      frameSelectors,
+      cursor: trace.cursor,
+      recordAction: trace.recordAction,
+      recordReview: trace.recordReview,
+    }),
     frameLocator: (frameSelector: string) => createBrowserRunFrameLocator(wc, [
       ...frameSelectors,
       String(frameSelector),

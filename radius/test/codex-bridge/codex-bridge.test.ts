@@ -2059,6 +2059,7 @@ test('codex runtime extension sends model overrides with sandbox config but with
   assert.equal(config.thread.serviceName, 'Radius Browser')
   assert.equal(config.turn.effort, 'medium')
   assert.match(String(config.thread.developerInstructions), /Radius Browser hosts this Codex app-server session/)
+  assert.match(String(config.thread.developerInstructions), /other Macs .* with the switch_workspace tool\./)
   assert.equal('baseInstructions' in config.thread, false)
   assert.deepEqual(config.thread.runtimeWorkspaceRoots, ['/tmp/project'])
   assert.deepEqual(config.turn.collaborationMode, {

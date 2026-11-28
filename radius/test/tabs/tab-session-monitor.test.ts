@@ -24,7 +24,10 @@ function monitor() {
   vm.runInNewContext(code, { exports, Math, require: (id: string) => id.endsWith('sentry-runtime')
     ? { withSentryMain: (run: (s: typeof sentry) => void) => run(sentry) }
     : id === '@inspector/observability' ? { safeErrorAttributes: () => ({}) } : require(id) })
-  return { api: exports as { reportTabSessionFlushResult(result: TabSessionFlushResult, context: TabSessionFlushContext): void }, events, logs }
+  return { api: exports as {
+    reportTabSessionFlushResult(result: TabSessionFlushResult, context: TabSessionFlushContext): void
+    logUpdateRestartIntentEmpty(counts: { windowCount: number; inactive: number; withoutSessionId: number; withoutSnapshot: number }): void
+  }, events, logs }
 }
 
 const context = (overrides: Partial<TabSessionFlushContext> = {}): TabSessionFlushContext =>
@@ -60,4 +63,13 @@ test('a page whose browser shell never mounted has nothing to flush, so a miss i
   assert.equal(m.events.length, 0)
   assert.deepEqual(m.logs.map(entry => `${entry.level}:${entry.message}`), Array(4).fill('info:persistence.flush_without_shell'))
   assert.deepEqual({ ...m.logs[0].attributes }, { phase: 'quit:timeout', elapsedMs: 1000, uptimeSeconds: 3 })
+})
+
+test('an update restart with nothing to restore is logged with its counts, never raised as an issue', () => {
+  const m = monitor()
+  const counts = { windowCount: 2, inactive: 1, withoutSessionId: 0, withoutSnapshot: 1 }
+  m.api.logUpdateRestartIntentEmpty(counts)
+  assert.equal(m.events.length, 0)
+  assert.deepEqual(m.logs.map(entry => [entry.level, entry.message, { ...entry.attributes }]),
+    [['info', 'persistence.update_restart_intent_empty', counts]])
 })

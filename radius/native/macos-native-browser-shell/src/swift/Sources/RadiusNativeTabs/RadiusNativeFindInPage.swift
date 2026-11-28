@@ -110,9 +110,43 @@ enum RadiusNativeFindInPagePresentation {
 }
 
 @MainActor
-private final class RadiusNativeFindInPagePanel: NSPanel {
+class RadiusNativeFindInPagePanel: NSPanel {
+  override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask,
+                backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
+    super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+    hasShadow = false
+  }
+
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+private final class RadiusNativeFindInPageTextFieldCell: NSTextFieldCell {
+  override func drawingRect(forBounds bounds: NSRect) -> NSRect {
+    var rect = super.drawingRect(forBounds: bounds)
+    // Center the single line, not the 20pt control box. Use the same rectangle
+    // for display and AppKit's field editor so focusing cannot move the text.
+    let lineHeight = ceil(NSAttributedString(string: "Mg", attributes: [
+      .font: font ?? NSFont.systemFont(ofSize: 13),
+    ]).size().height)
+    let inset = max(0, floor((rect.height - lineHeight) / 2))
+    rect.origin.y += inset
+    rect.size.height = min(rect.height, lineHeight)
+    return rect
+  }
+
+  override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText,
+    delegate: Any?, event: NSEvent?) {
+    super.edit(withFrame: drawingRect(forBounds: rect), in: controlView, editor: textObj,
+      delegate: delegate, event: event)
+  }
+
+  override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText,
+    delegate: Any?, start selStart: Int, length selLength: Int) {
+    super.select(withFrame: drawingRect(forBounds: rect), in: controlView, editor: textObj,
+      delegate: delegate, start: selStart, length: selLength)
+  }
 }
 
 @MainActor
@@ -120,6 +154,27 @@ final class RadiusNativeFindInPageTextField: RadiusNativeTextField {
   var onPrevious: (() -> Void)?
   var onNext: (() -> Void)?
   var onClose: (() -> Void)?
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    configureCell()
+  }
+
+  required init?(coder: NSCoder) {
+    super.init(coder: coder)
+    configureCell()
+  }
+
+  private func configureCell() {
+    let centeredCell = RadiusNativeFindInPageTextFieldCell(textCell: stringValue)
+    centeredCell.usesSingleLineMode = true
+    centeredCell.lineBreakMode = .byTruncatingTail
+    centeredCell.isScrollable = true
+    centeredCell.wraps = false
+    centeredCell.isEditable = true
+    centeredCell.isSelectable = true
+    cell = centeredCell
+  }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -210,7 +265,7 @@ private final class RadiusNativeFindInPageButton: NSButton {
 }
 
 @MainActor
-private final class RadiusNativeFindInPageView: NSView, NSTextFieldDelegate {
+final class RadiusNativeFindInPageView: NSView, NSTextFieldDelegate {
   var onEvent: ((RadiusNativeFindInPageAction, String?) -> Void)?
   let searchField = RadiusNativeFindInPageTextField(frame: CGRect(x: 32, y: 6, width: 232, height: 20))
 
@@ -243,6 +298,20 @@ private final class RadiusNativeFindInPageView: NSView, NSTextFieldDelegate {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
+    applyAppearance()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    applyAppearance()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    applyAppearance()
+  }
+
+  @objc private func accessibilityDisplayOptionsChanged(_ notification: Notification) {
     applyAppearance()
   }
 
@@ -281,8 +350,11 @@ private final class RadiusNativeFindInPageView: NSView, NSTextFieldDelegate {
 
   private func configure() {
     wantsLayer = true
-    layer?.cornerRadius = 6
+    layer?.cornerRadius = 8
     layer?.masksToBounds = true
+    NSWorkspace.shared.notificationCenter.addObserver(self,
+      selector: #selector(accessibilityDisplayOptionsChanged(_:)),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityLabel("Find in page")
@@ -365,19 +437,31 @@ private final class RadiusNativeFindInPageView: NSView, NSTextFieldDelegate {
   }
 
   private func applyAppearance() {
+    // bestMatch folds accessibility appearances into Aqua/Dark Aqua on macOS.
+    let appearanceName = effectiveAppearance.name
+    let increasedContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+      || appearanceName == .accessibilityHighContrastAqua
+      || appearanceName == .accessibilityHighContrastDarkAqua
+    applyAppearance(increasedContrast: increasedContrast)
+  }
+
+  func applyAppearance(increasedContrast: Bool) {
     let foreground = dark ? NSColor.white : NSColor.black
+    // One opaque surface and one pixel-aligned edge; the field has no separate bezel.
+    // Increased Contrast strengthens the edge without moving any controls.
+    layer?.borderWidth = increasedContrast ? 1 : 1 / max(1, window?.backingScaleFactor ?? 2)
+    layer?.borderColor = foreground.withAlphaComponent(increasedContrast ? 0.55 : (dark ? 0.18 : 0.12)).cgColor
     layer?.backgroundColor = (dark
-      ? NSColor(srgbRed: 31.0 / 255.0, green: 31.0 / 255.0, blue: 34.0 / 255.0, alpha: 0.98)
-      : NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.98)).cgColor
-    searchIconView.contentTintColor = foreground.withAlphaComponent(dark ? 0.58 : 0.48)
-    searchField.textColor = dark
-      ? NSColor(srgbRed: 245.0 / 255.0, green: 245.0 / 255.0, blue: 245.0 / 255.0, alpha: 1)
-      : NSColor(srgbRed: 31.0 / 255.0, green: 35.0 / 255.0, blue: 40.0 / 255.0, alpha: 1)
+      ? NSColor(srgbRed: 31.0 / 255.0, green: 31.0 / 255.0, blue: 34.0 / 255.0, alpha: 1)
+      : NSColor(srgbRed: 247.0 / 255.0, green: 247.0 / 255.0, blue: 248.0 / 255.0, alpha: 1)).cgColor
+    let secondary = increasedContrast ? NSColor.labelColor : NSColor.secondaryLabelColor
+    searchIconView.contentTintColor = secondary
+    searchField.textColor = .labelColor
     searchField.placeholderAttributedString = NSAttributedString(
       string: "Find in page...",
-      attributes: [.foregroundColor: foreground.withAlphaComponent(dark ? 0.58 : 0.48)]
+      attributes: [.foregroundColor: secondary]
     )
-    countLabel.textColor = foreground.withAlphaComponent(dark ? 0.58 : 0.48)
+    countLabel.textColor = secondary
     previousButton.dark = dark
     nextButton.dark = dark
     closeButton.dark = dark
@@ -434,7 +518,6 @@ final class RadiusNativeFindInPageSession {
     panel.isReleasedWhenClosed = false
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = true
     panel.alphaValue = 0
     panel.level = NSWindow.Level(rawValue: sourceWindow.level.rawValue + 1)
     panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]

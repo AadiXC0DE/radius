@@ -6,6 +6,118 @@ import XCTest
 
 final class RadiusNativeFindInPageTests: XCTestCase {
   @MainActor
+  func testSearchTextUsesCenteredSingleLineBoundsForPlaceholderAndQueries() throws {
+    let request = try JSONDecoder().decode(RadiusNativeFindInPageRequest.self,
+      from: Data(#"{"viewportRect":{"x":0,"y":0,"width":800,"height":600}}"#.utf8))
+    let view = RadiusNativeFindInPageView(request: request)
+    let field = view.searchField
+    let cell = try XCTUnwrap(field.cell)
+    let lineHeight = ceil(NSAttributedString(string: "Mg", attributes: [.font: field.font!]).size().height)
+    for query in ["", "copper", "Agjp", String(repeating: "copper ", count: 40)] {
+      field.stringValue = query
+      let textRect = cell.drawingRect(forBounds: field.bounds)
+      XCTAssertEqual(textRect.height, lineHeight, "The cell must not top-align inside the full control height")
+      XCTAssertEqual(textRect.midY, field.bounds.midY, accuracy: 0.5)
+      XCTAssertEqual(field.frame.midY, view.bounds.midY)
+      XCTAssertTrue(cell.usesSingleLineMode)
+      XCTAssertTrue(cell.isScrollable)
+      XCTAssertFalse(cell.wraps)
+    }
+  }
+
+  @MainActor
+  func testFocusedEditorKeepsTheCenteredTextOrigin() throws {
+    let request = try JSONDecoder().decode(RadiusNativeFindInPageRequest.self,
+      from: Data(#"{"viewportRect":{"x":0,"y":0,"width":800,"height":600}}"#.utf8))
+    let panel = FindTestPanel(contentRect: CGRect(x: 0, y: 0, width: 300, height: 32),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    let view = RadiusNativeFindInPageView(request: request)
+    panel.contentView = view
+    let field = view.searchField
+    for query in ["", "copper", "Agjp"] {
+      field.stringValue = query
+      field.selectText(nil)
+      let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+      let editorRect = field.convert(editor.bounds, from: editor)
+      let textRect = field.cell!.drawingRect(forBounds: field.bounds)
+      XCTAssertEqual(editorRect.minY, textRect.minY, accuracy: 0.5)
+      XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: query.utf16.count))
+      panel.makeFirstResponder(nil)
+    }
+    XCTAssertFalse(panel.isVisible, "Native editor test must not show a window")
+  }
+
+  @MainActor
+  func testSingleSurfaceChromeAndControlsInBothAppearances() throws {
+    for (name, appearance, red, green, blue) in [
+      (NSAppearance.Name.aqua, "light", 247.0, 247.0, 248.0),
+      (.darkAqua, "dark", 31.0, 31.0, 34.0),
+    ] {
+      let request = try JSONDecoder().decode(RadiusNativeFindInPageRequest.self,
+        from: Data("""
+        {"viewportRect":{"x":0,"y":0,"width":800,"height":600},"appearance":"\(appearance)"}
+        """.utf8))
+      let view = RadiusNativeFindInPageView(request: request)
+      view.appearance = NSAppearance(named: name)
+      view.viewDidChangeEffectiveAppearance()
+      let fill = try XCTUnwrap(view.layer?.backgroundColor).components!
+      XCTAssertEqual(fill[0], red / 255, accuracy: 0.001)
+      XCTAssertEqual(fill[1], green / 255, accuracy: 0.001)
+      XCTAssertEqual(fill[2], blue / 255, accuracy: 0.001)
+      XCTAssertEqual(fill[3], 1)
+      XCTAssertEqual(view.layer?.cornerRadius, 8)
+      XCTAssertGreaterThan(view.layer?.borderWidth ?? 0, 0)
+      XCTAssertFalse(view.searchField.isBordered)
+      XCTAssertFalse(view.searchField.isBezeled)
+      XCTAssertFalse(view.searchField.drawsBackground)
+      XCTAssertTrue(view.searchField.isEditable)
+      XCTAssertTrue(view.searchField.isSelectable)
+      XCTAssertEqual(view.frame.size, CGSize(width: 300, height: 32))
+      let buttons = view.subviews.compactMap { $0 as? NSButton }
+      let frames = buttons.map(\.frame)
+      XCTAssertEqual(frames.map(\.size), Array(repeating: CGSize(width: 24, height: 24), count: 3))
+      view.update(value: "copper", matchCount: 4, activeMatchOrdinal: 1)
+      XCTAssertTrue(buttons.allSatisfy(\.isEnabled))
+      view.update(value: "absent", matchCount: 0, activeMatchOrdinal: 0)
+      XCTAssertEqual(buttons.map(\.isEnabled), [false, false, true])
+      XCTAssertEqual(buttons.map(\.frame), frames)
+      view.appearance?.performAsCurrentDrawingAppearance {
+        let text = view.searchField.textColor!.usingColorSpace(.sRGB)!
+        if appearance == "dark" { XCTAssertGreaterThan(text.redComponent, 0.7) }
+        else { XCTAssertLessThan(text.redComponent, 0.3) }
+      }
+      view.applyAppearance(increasedContrast: true)
+      XCTAssertEqual(view.layer?.borderWidth, 1)
+      XCTAssertEqual(view.layer?.borderColor?.alpha ?? 0, 0.55, accuracy: 0.001)
+      XCTAssertEqual(buttons.map(\.frame), frames)
+    }
+  }
+
+  @MainActor
+  func testChromeTracksBackingScaleAndIncreasedContrastWithoutShadow() throws {
+    let request = try JSONDecoder().decode(RadiusNativeFindInPageRequest.self,
+      from: Data(#"{"viewportRect":{"x":0,"y":0,"width":800,"height":600},"appearance":"light"}"#.utf8))
+    let panel = FindTestPanel(contentRect: CGRect(x: 0, y: 0, width: 300, height: 32),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    let view = RadiusNativeFindInPageView(request: request)
+    panel.contentView = view
+    XCTAssertFalse(panel.hasShadow)
+    view.appearance = NSAppearance(named: .aqua)
+    for scale in [CGFloat(1), 2] {
+      panel.testScale = scale
+      view.viewDidChangeBackingProperties()
+      let expected: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 1 / scale
+      XCTAssertEqual(view.layer?.borderWidth, expected)
+    }
+    // Exercise preference-dependent drawing without changing the user's OS setting.
+    view.applyAppearance(increasedContrast: true)
+    XCTAssertEqual(view.layer?.borderWidth, 1)
+    XCTAssertEqual(view.layer?.borderColor?.alpha ?? 0, 0.55, accuracy: 0.001)
+    XCTAssertEqual(view.frame.size, CGSize(width: 300, height: 32))
+  }
+  @MainActor
   func testSearchFieldOwnsFindNextPreviousAndEscape() {
     let field = RadiusNativeFindInPageTextField(frame: .zero)
     var actions: [String] = []
@@ -86,4 +198,10 @@ final class RadiusNativeFindInPageTests: XCTestCase {
       activeMatchOrdinal: 0
     ))
   }
+}
+
+@MainActor
+private final class FindTestPanel: RadiusNativeFindInPagePanel {
+  var testScale: CGFloat = 2
+  override var backingScaleFactor: CGFloat { testScale }
 }

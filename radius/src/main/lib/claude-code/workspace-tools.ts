@@ -3,6 +3,7 @@ import type { McpSdkServerConfigWithInstance, SdkMcpToolDefinition } from '@anth
 
 import type { RemoteHost } from '@main/lib/remote-macs/host.ts'
 import {
+  CLAUDE_CODE_WORKSPACE_MCP_SERVER,
   LOCAL_MACHINE_NAME,
   SWITCH_WORKSPACE_MACHINE_DESCRIPTION,
   SWITCH_WORKSPACE_PATH_DESCRIPTION,
@@ -11,8 +12,7 @@ import {
 } from '@main/lib/remote-macs/workspace-tool.ts'
 import type { MoveDestination, SessionLocation } from './remote-sessions.ts'
 
-/** MCP server name; the tool is exposed as `mcp__radius_workspace__switch_workspace`. */
-export const CLAUDE_CODE_WORKSPACE_MCP_SERVER = 'radius_workspace'
+export { CLAUDE_CODE_WORKSPACE_MCP_SERVER }
 export const CLAUDE_CODE_SWITCH_WORKSPACE_TOOL = SWITCH_WORKSPACE_TOOL
 export { LOCAL_MACHINE_NAME, switchWorkspaceDescription }
 
@@ -45,9 +45,16 @@ export async function createClaudeCodeWorkspaceMcpServer(args: {
       path: z.string().optional().describe(SWITCH_WORKSPACE_PATH_DESCRIPTION),
     },
     handler: handler as SdkMcpToolDefinition['handler'],
+    // The same as the server's `alwaysLoad` below, on the tool itself.
+    _meta: { 'anthropic/alwaysLoad': true },
   }
   return createSdkMcpServer({
     name: CLAUDE_CODE_WORKSPACE_MCP_SERVER,
+    // Never behind tool search: a deferred tool shows the model its name only,
+    // and the description (which Macs there are, when to move) is the point.
+    // On 2026-11-25 two "open a worktree on my Mac mini / Studio" chats had it
+    // as one bare name among ~300 deferred ones and fell back to raw ssh.
+    alwaysLoad: true,
     tools: [switchWorkspace],
   })
 }

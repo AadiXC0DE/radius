@@ -42,11 +42,16 @@ app.whenReady().then(async () => {
   const identities = [a, b].map(w => w.getBrowserTabs().map(t => t.webContentsHandleId))
   for (const selected of [a, b]) {
     if (selected === b) presentation.presentProfileSpace(a, b)
+    // Electron (fork 2.0.49+) refuses native ordering of a leased window, so
+    // verify normal ordering is refused, then force-expose to keep the JS close
+    // protection covered too.
+    assert.equal(guard.reveal(b.getNativeWindowHandle()), false, 'Native ordering of the backing window must be refused')
     assert(guard.reveal(b.getNativeWindowHandle(), 'force'), 'Fault injection must expose the backing window')
     assert(b.isVisible())
     b.close()
     await delay(50)
-    assert(!b.isDestroyed(), 'Closing the blank window must not destroy its Space')
+    assert(!b.isVisible(), 'The blank backing window must never appear')
+    assert(!b.isDestroyed())
     assert.deepEqual(BrowserWindow.getAllWindows().filter(w => w.isVisible()).map(w => w.id), [host.id])
     assert.equal(presentation.activeProfileSpaceWindow(host), selected)
     assert.deepEqual([a, b].map(w => w.getBrowserTabs().map(t => t.webContentsHandleId)), identities)

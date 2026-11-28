@@ -71,7 +71,7 @@ Choose one destination. Split panes move together. Moves do not switch Spaces.
 --index is a zero-based group insertion index (default: append).
 Use --json for move receipts and --if-workspace-revision to guard stale state.
 
-Other Macs: radius machine --help`
+Other Macs: radius machine --help (agents in a Radius chat: move with the switch_workspace tool, not ssh or --on)`
 }
 
 function parseSize(value: string): number {

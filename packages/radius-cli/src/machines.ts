@@ -135,8 +135,13 @@ export function assertSshTarget(target: string): void {
 const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/u
 const RESERVED_NAMES = new Set(['local', 'this', 'here'])
 
+/** Whether `name` can be what this Mac calls a machine. */
+export function isMachineName(name: string): boolean {
+  return NAME_PATTERN.test(name) && !RESERVED_NAMES.has(name)
+}
+
 export function assertMachineName(name: string): void {
-  if (!NAME_PATTERN.test(name) || RESERVED_NAMES.has(name)) {
+  if (!isMachineName(name)) {
     throw new MachineError('invalid_name', `"${name}" cannot be a machine name`, {
       hint: 'Use up to 32 lowercase letters, digits, dots, dashes or underscores.',
     })
@@ -449,6 +454,16 @@ function addCommand(target: string, install = false): string {
   return `radius machine add ${shellQuote(target)}${install ? ' --install' : ''}`
 }
 
+/**
+ * An add without Radius there that stopped for a person (a password, a host
+ * key) hands back the command that finishes the same add: without
+ * `--without-radius`, it would log in and then offer to install Radius.
+ */
+function withoutRadiusCommand(error: unknown, target: string): unknown {
+  if (!(error instanceof MachineError) || error.details?.command !== addCommand(target)) return error
+  return new MachineError(error.kind, error.message, { ...error.details, command: `${addCommand(target)} --without-radius` })
+}
+
 /** Turns a failed ssh run into the reason a person can act on. */
 export function classifySshFailure(target: string, result: Pick<SshResult, 'status' | 'stderr' | 'timedOut'>): MachineError {
   const stderr = result.stderr
@@ -679,6 +694,13 @@ export type AddMachineOptions = {
   name?: string
   onProgress?: (message: string) => void
   target: string
+  /**
+   * Add it even when Radius is missing or too old there, from what plain ssh
+   * reports. Enough for agent sessions that move there (they bring their own
+   * pinned runtime); `radius --on` still needs Radius there. Not combined with
+   * `install`, which wins.
+   */
+  withoutRadius?: boolean
 }
 
 export type AddMachineResult = {
@@ -689,6 +711,15 @@ export type AddMachineResult = {
 }
 
 export async function addMachine(options: AddMachineOptions): Promise<AddMachineResult> {
+  if (!options.withoutRadius || options.install) return addMachineOnce(options)
+  try {
+    return await addMachineOnce(options)
+  } catch (error) {
+    throw withoutRadiusCommand(error, normalizeSshTarget(options.target))
+  }
+}
+
+async function addMachineOnce(options: AddMachineOptions): Promise<AddMachineResult> {
   const target = normalizeSshTarget(options.target)
   assertSshTarget(target)
   if (options.name !== undefined) assertMachineName(options.name)
@@ -710,6 +741,7 @@ export async function addMachine(options: AddMachineOptions): Promise<AddMachine
   } catch (error) {
     if (!(error instanceof MachineError) || (error.kind !== 'radius_missing' && error.kind !== 'incompatible')) throw error
     const what = error.kind === 'radius_missing' ? 'has no Radius' : 'has a Radius too old to pair with'
+    if (options.withoutRadius && !options.install) return saveMachine(options, target, await helloWithoutRadius(target), null)
     const agreed = options.install
       || (options.interactive && await options.confirmInstall?.(`${target} ${what}. Install the latest Radius there?`) === true)
     if (!agreed) throw error
@@ -732,6 +764,15 @@ export async function addMachine(options: AddMachineOptions): Promise<AddMachine
     }
   }
 
+  return saveMachine(options, target, hello, installed)
+}
+
+function saveMachine(
+  options: Pick<AddMachineOptions, 'name'>,
+  target: string,
+  hello: RadiusMachineHello,
+  installed: InstallResult | null,
+): AddMachineResult {
   if (hello.machineId === machineId()) {
     throw new MachineError('is_this_machine', `${target} is this Mac`, { hint: 'Add another machine.', target })
   }
@@ -767,6 +808,39 @@ const MACHINE_ID_SCRIPT = [
   '[ -n "$u" ] || exit 3;',
   'printf "m_%s\\n" "$(printf "radius-machine:%s:%s" "$u" "$(id -u)" | /usr/bin/shasum -a 256 | cut -c1-32)"',
 ].join(' ')
+
+/** What `machine hello` would say about a Mac, read with plain ssh where Radius is missing or too old. */
+const BARE_HELLO_SCRIPT = [
+  '[ "$(uname -s)" = Darwin ] || { echo "not a Mac: $(uname -s)" >&2; exit 64; };',
+  `id=$(sh -c ${shellQuote(MACHINE_ID_SCRIPT)}) || exit 3;`,
+  'case "$(uname -m)" in arm64) arch=arm64 ;; x86_64) arch=x64 ;; *) arch=$(uname -m) ;; esac;',
+  'console=$(/usr/bin/stat -f %Su /dev/console 2>/dev/null);',
+  'printf "machineId=%s\\nhostname=%s\\narch=%s\\nosVersion=%s\\nuser=%s\\nconsole=%s\\n" "$id" "$(/bin/hostname)" "$arch" "$(/usr/bin/sw_vers -productVersion)" "$(/usr/bin/id -un)" "$console"',
+].join(' ')
+
+async function helloWithoutRadius(target: string): Promise<RadiusMachineHello> {
+  const result = await runSsh(target, `sh -c ${shellQuote(BARE_HELLO_SCRIPT)}`, { timeoutMs: 30_000 })
+  if (result.status === 255 || result.timedOut) throw classifySshFailure(target, result)
+  const value = (name: string): string => new RegExp(`^${name}=(.*)$`, 'mu').exec(result.stdout)?.[1]?.trim() ?? ''
+  if (result.status !== 0 || !value('machineId')) {
+    const why = result.stderr.trim().split('\n').pop() || `exit ${result.status}`
+    throw new MachineError(result.status === 64 ? 'unsupported_platform' : 'unreachable', `Could not read what Mac ${target} is (${why})`, { target })
+  }
+  return {
+    arch: value('arch'),
+    // No Radius CLI answered there.
+    cliVersion: '',
+    consoleSession: value('console') === value('user'),
+    distribution: 'npm',
+    hostname: value('hostname'),
+    instances: [],
+    machineId: value('machineId'),
+    machineProtocol: { min: RADIUS_MACHINE_PROTOCOL_MIN, max: RADIUS_MACHINE_PROTOCOL_MAX },
+    osVersion: value('osVersion'),
+    platform: 'darwin',
+    user: value('user'),
+  }
+}
 
 /**
  * Refuses to go on unless the Mac that answers at a saved machine's target is

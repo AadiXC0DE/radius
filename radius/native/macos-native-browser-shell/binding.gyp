@@ -70,6 +70,7 @@
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeFindInPage.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeGroupHeaderChrome.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeGroupHeaderView.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeGroupNameSkeletonView.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeProjectFolderIcon.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeProjectFolderArtwork.generated.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeFileIcon.swift",

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { resolveRemoteClaudeAuth } from '../../src/main/lib/claude-code/remote-auth.ts'
 import { ClaudeCodeRemoteSessions } from '../../src/main/lib/claude-code/remote-sessions.ts'
-import { switchWorkspaceDescription } from '../../src/main/lib/claude-code/workspace-tools.ts'
+import { createClaudeCodeWorkspaceMcpServer, switchWorkspaceDescription } from '../../src/main/lib/claude-code/workspace-tools.ts'
 
 const noKeychain = { readKeychain: async () => null }
 
@@ -242,4 +242,20 @@ test('the tool tells the model which machines exist, whose account each has, and
   assert.match(description, /This session is now on: mini, in \/x\./)
   assert.match(description, /leave `path` out: the session starts in that Mac's home folder/)
   assert.match(switchWorkspaceDescription([], null), /This session is now on: local\./)
+})
+
+test('hosts from the ssh config are listed apart from added Macs, with account and address, and the first move adds one', () => {
+  const description = switchWorkspaceDescription([
+    { name: 'mini', target: 'mini', user: 'devrunner', hostname: 'workstation-mini.local', machineId: 'm_1' },
+    { name: 'studio-default', target: 'studio-default', user: 'runner', hostname: '192.0.2.10', fromSshConfig: true },
+  ], null)
+  assert.match(description, /Machines: "local" \(the Mac Radius runs on\), "mini" \(account devrunner, at workstation-mini\.local\)\./)
+  assert.match(description, /Also in the person's ssh config, not added yet \(the first move adds one; it needs ssh key login, nothing installed there\): "studio-default" \(account runner, at 192\.168\.1\.114\)\./)
+  assert.doesNotMatch(switchWorkspaceDescription([{ name: 'mini', target: 'mini' }], null), /ssh config/)
+})
+
+test('the Claude Code move tool is never deferred behind tool search', async () => {
+  const server = await createClaudeCodeWorkspaceMcpServer({ hosts: [], current: null, requestMove: async () => ({ ok: true, message: '' }) })
+  const registered = (server.instance as unknown as { _registeredTools: Record<string, { _meta?: Record<string, unknown> }> })._registeredTools
+  assert.equal(registered.switch_workspace?._meta?.['anthropic/alwaysLoad'], true)
 })

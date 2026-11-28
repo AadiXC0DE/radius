@@ -3,14 +3,18 @@ const PRIVATE_FIELD = /^(?:authorization|cookie|set-cookie|password|secret|clien
 const MAX_STRING = 1_024
 const MAX_NODES = 1_500
 
-export function redactDiagnosticText(value: string): string {
+/**
+ * Event fields keep the 1,024 default. Attachments are not scrubbed by beforeSend, so
+ * their callers redact here with a larger, explicit bound.
+ */
+export function redactDiagnosticText(value: string, maxLength = MAX_STRING): string {
   return value
     .replace(/(https?:\/\/)[^/@\s]+@/gi, '$1[Filtered]@')
     .replace(/\b(Bearer|Basic)\s+[^\s,;]+/gi, '$1 [Filtered]')
     .replace(/\b(?:sk-[\w-]{8,}|gh[pousr]_[\w]{10,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b/g, '[Filtered]')
     .replace(/([?&](?:[^=&\s]+)=)[^&#\s]*/g, '$1[Filtered]')
     .replace(/\/(?:Users|home)\/[^/\s]+/g, '/[home]')
-    .slice(0, MAX_STRING)
+    .slice(0, maxLength)
 }
 
 export function sanitizeDiagnosticData(value: unknown): unknown {

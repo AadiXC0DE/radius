@@ -27,6 +27,10 @@ export type TabGroup = {
   savedGroupId?: string
   nativeGroupId?: number
   name: string
+  /** Session-only presentation; excluded from persisted/native metadata. */
+  nameLoading?: boolean
+  /** Successful automatic naming revision; presentation only, never persisted. */
+  nameGeneration?: number
   tabIds: number[]
   collapsed: boolean
   color?: string
@@ -445,6 +449,8 @@ export function buildTabGroupsFromNativeSnapshots(
         : {}),
       nativeGroupId,
       name: nativeMetadata?.name || nativeGroup?.title || previous?.name || `Group ${index + 1}`,
+      ...(previous?.nameLoading ? { nameLoading: true } : {}),
+      ...(previous?.nameGeneration ? { nameGeneration: previous.nameGeneration } : {}),
       tabIds,
       collapsed,
       color: nativeGroup?.color || previous?.color,
@@ -1413,6 +1419,8 @@ function tabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): 
       leftGroup.id === rightGroup.id &&
       leftGroup.savedGroupId === rightGroup.savedGroupId &&
       leftGroup.name === rightGroup.name &&
+      leftGroup.nameLoading === rightGroup.nameLoading &&
+      leftGroup.nameGeneration === rightGroup.nameGeneration &&
       leftGroup.nativeGroupId === rightGroup.nativeGroupId &&
       leftGroup.collapsed === rightGroup.collapsed &&
       leftGroup.color === rightGroup.color &&

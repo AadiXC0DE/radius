@@ -348,7 +348,8 @@ public final class RadiusNativeBrowserBinding {
         sourceNativeLayoutRevision: state.nativeLayoutRevision, shellId: state.shellId))
   }
 
-  private func dispatch(_ intent: RadiusNativeShellIntent, envelope: RadiusNativeShellIntentEnvelope,
+  // Internal for dispatcher conformance tests; receive() remains the UI fence.
+  func dispatch(_ intent: RadiusNativeShellIntent, envelope: RadiusNativeShellIntentEnvelope,
                         shown: NativeBrowserWindowObservation) async throws -> NativeBrowserSnapshot? {
     func target(_ value: Int, cell: String? = nil, active: Bool = false) throws -> Int32 {
       guard let id = Int32(exactly: value), shown.catalog.tabs.contains(where: { $0.webContentsID == id }),
@@ -381,18 +382,21 @@ public final class RadiusNativeBrowserBinding {
       guard let presentation else {throw RadiusNativeBrowserBindingError.stalePresentation}
       let title = value ?? "Group \(presentation.tabGroups.count + 1)"
       return try accepted(session.createGroup([target(id)],properties:.init(title:title),from:shown).command)
-    case .groupCommand(let key, let command, let value)
-      where command == .toggleCollapsed || command == .renameGroup:
+    case .groupCommand(let key, .toggleCollapsed, _):
       let group = try RadiusNativeGroupIdentity.resolve(key,shown:shown,groupIDs:product.groupIDs)
-      let properties: NativeBrowserGroupProperties
-      if command == .toggleCollapsed { properties = .init(collapsed: !group.collapsed) }
-      else {
-        guard let value else {
-          throw RadiusNativeBrowserBindingError.invalidPresentation("Rename requires a submitted title")
-        }
-        properties = .init(title:value)
+      return try accepted(session.updateGroup(group.nativeGroupID!,
+        properties:.init(collapsed: !group.collapsed),from:shown))
+    case .groupCommand(let key, .renameGroup, let value):
+      _ = try RadiusNativeGroupIdentity.resolve(key,shown:shown,groupIDs:product.groupIDs)
+      guard value != nil else {
+        throw RadiusNativeBrowserBindingError.invalidPresentation("Rename requires a submitted title")
       }
-      return try accepted(session.updateGroup(group.nativeGroupID!,properties:properties,from:shown))
+      // Explicit submission is product intent even when the text is unchanged:
+      // the product transaction fences automatic naming, then performs the sole
+      // native update. Preserve its envelope and normal product acknowledgement;
+      // do not replay the write here or invent an accepted native revision.
+      try await productIntent(intent, envelope, shown)
+      return nil
     case .reorderTab(let id, let ids, let anchor, let group, let groupIndex, let pinned, let tileIndex, let position, _):
       guard let presentation else { throw RadiusNativeBrowserBindingError.stalePresentation }
       if group != nil || (!pinned && shown.catalog.tabs.first(where: {Int($0.webContentsID) == id})?.group != nil) {

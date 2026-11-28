@@ -1,6 +1,7 @@
 import type { Rectangle, WebContents } from 'electron'
 
 import { getBrowserPageSession } from '../../page-session/index.ts'
+import { pressKeyForAgent } from '../../page-session/agent-keypress.ts'
 import { withInputTimeout } from '../../operations/browser-harness-utils.ts'
 import {
   BROWSER_RUN_INPUT_TIMEOUT_MS,
@@ -142,15 +143,16 @@ export function createDomCuaFacade(options: DomCuaFacadeOptions): Record<string,
     },
     keypress: async (input: unknown) => {
       const parsed = parseBrowserRunKeypressInput(input)
-      await getBrowserPageSession(wc).dispatchKeypress(parsed)
+      const outcome = await pressKeyForAgent(wc, parsed)
       await options.recordAction?.({
         action: 'KEYPRESS',
         source: 'tab.dom_cua.keypress',
         ok: true,
         key: parsed.key,
         modifiers: parsed.modifiers,
+        ...(outcome ? { keyEffect: outcome.effect } : {}),
       })
-      return { ok: true, key: parsed.key, modifiers: parsed.modifiers }
+      return { ok: true, key: parsed.key, modifiers: parsed.modifiers, ...outcome }
     },
   }
 }

@@ -16,8 +16,9 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
   clipboard: ['readText', 'writeText', 'read', 'write'],
   storage: ['indexedDB.listDatabases', 'indexedDB.describeDatabase', 'indexedDB.sampleStore'],
   navigation: ['goto', 'goBack', 'goForward', 'reload', 'url', 'getURL', 'frames'],
+  pdf: ['extractText(url?, { maxChars?, timeoutMs? }) → { url, pageCount, text, truncated, charCount }'],
   playwrightMouse: ['mouse.move', 'mouse.click', 'mouse.dblclick', 'mouse.down', 'mouse.up', 'mouse.wheel'],
-  locators: ['locator', 'frameLocator', 'getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId'],
+  locators: ['locator', 'frameLocator (supports cross-origin & nested frames plus frameLocator(sel).ax.get/click/fill/press)', 'getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId'],
   locatorActions: [
     'click', 'dblclick', 'hover', 'fill', 'clear', 'replaceText', 'type', 'press', 'selectOption', 'check', 'uncheck', 'isChecked',
     'getAttribute', 'innerText', 'textContent', 'textSnapshot', 'innerHTML', 'inputValue', 'selectedValues', 'allTextContents', 'allInnerTexts',

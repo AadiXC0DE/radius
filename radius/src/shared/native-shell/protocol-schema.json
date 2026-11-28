@@ -126,6 +126,8 @@
     "tabGroup": [
       "id",
       "name",
+      "nameLoading",
+      "nameGeneration",
       "tabIds",
       "collapsed",
       "color",
@@ -659,6 +661,8 @@
       {
         "id": "group-contract",
         "name": "Contract Group",
+        "nameLoading": true,
+        "nameGeneration": 2,
         "tabIds": [
           11,
           12

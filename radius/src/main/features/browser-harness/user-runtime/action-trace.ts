@@ -112,6 +112,8 @@ export type BrowserRunActionTraceEntry = {
   pageChanged?: boolean
   key?: string
   modifiers?: string[]
+  // What a modified keypress did (agent-keypress.ts): changed, handled, browser, none, unknown.
+  keyEffect?: string
   valueCharCount?: number
   optionValueCharCount?: number
   deltaX?: number

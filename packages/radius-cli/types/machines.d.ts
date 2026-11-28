@@ -50,6 +50,9 @@ export declare function listSshHosts(): SshHost[]
  * `ssh://host:2222`, everything else is left as typed. What a person typed is
  * matched against `RemoteMachine.target` through this.
  */
+/** Whether `name` can be what this Mac calls a machine (lowercase, up to 32 characters, not `local`). */
+export declare function isMachineName(name: string): boolean
+
 export declare function savedTargetFor(target: string): string
 
 export type AddRemoteMachineFailureKind =
@@ -103,5 +106,9 @@ export declare function addRemoteMachine(options: {
   target: string
   /** Install Radius there when it is missing or too old to pair with. */
   install?: boolean
+  /** Add it without Radius there (for agent sessions that move to it); `install` wins. */
+  withoutRadius?: boolean
+  /** The name to add it under; by default one made from the target. */
+  name?: string
   onProgress?: (message: string) => void
 }): Promise<AddRemoteMachineResult>

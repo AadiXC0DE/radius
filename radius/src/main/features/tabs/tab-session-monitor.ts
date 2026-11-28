@@ -33,6 +33,16 @@ export function reportTabSessionSuccess(operation: string, elapsedMs: number): v
   }) } catch { /* Telemetry cannot change persistence outcomes. */ }
 }
 
+/** Quit-for-update found no window to name in the restore intent: windows were
+ * already closing, inactive, or had never saved a session. Their sessions were
+ * flushed first and the relaunch uses the normal startup restore, so this is a
+ * log line, not a persistence failure (RADIUS-BT). */
+export function logUpdateRestartIntentEmpty(counts: { windowCount: number; inactive: number; withoutSessionId: number; withoutSnapshot: number }): void {
+  try { withSentryMain(Sentry => {
+    Sentry.logger.info('persistence.update_restart_intent_empty', counts)
+  }) } catch { /* Telemetry cannot change persistence outcomes. */ }
+}
+
 export type TabSessionFlushResult = 'flushed' | 'declined' | 'timeout' | 'send-failed' | 'closed'
 export type TabSessionFlushContext = {
   trigger: 'quit' | 'update-restart'

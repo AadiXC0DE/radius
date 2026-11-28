@@ -110,6 +110,7 @@ function projectWebScene(state: NativeBrowserShellState): {
       ...group,
       createdAt: index,
       kind: group.kind as TabGroup['kind'],
+      workspaceKind: group.workspaceKind as TabGroup['workspaceKind'],
     }
   })
   const tabById = new Map(state.tabs.map((tab) => [tab.tabId, tab]))

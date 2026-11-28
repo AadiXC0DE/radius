@@ -1,5 +1,28 @@
 import AppKit
 
+/// Render only a leaf view's draw routine into fresh transparent pixels. Unlike
+/// cacheDisplay this never samples ancestor backgrounds, button hover plates or
+/// layer backdrops. Used for naming's alpha-masked text and favicon treatment.
+@MainActor
+enum RadiusNativeTransparentArtwork {
+  static func render(_ view: NSView, scale: CGFloat) -> CGImage? {
+    let width = Int(ceil(view.bounds.width * scale)), height = Int(ceil(view.bounds.height * scale))
+    guard width > 0, height > 0, scale > 0,
+      let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+    else { return nil }
+    context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+    context.scaleBy(x: scale, y: scale)
+    if view.isFlipped { context.translateBy(x: 0, y: view.bounds.height); context.scaleBy(x: 1, y: -1) }
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: view.isFlipped)
+    view.draw(view.bounds)
+    return context.makeImage()
+  }
+}
+
 /// A cell-free single-line label. NSTextFieldCell carries private horizontal
 /// and vertical padding that makes frame math look correct while the glyphs
 /// remain visibly off-center. This primitive paints directly into the exact

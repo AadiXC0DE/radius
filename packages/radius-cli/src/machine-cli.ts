@@ -39,6 +39,7 @@ export const MACHINE_USAGE = `radius machine <verb> [options]
   radius machine add <ssh-target>          Add a Mac you reach with ssh
   radius machine add amika:<rig>           Add a Mac you reach through Amika
       [--name <name>] [--install]            --install puts Radius there without asking
+      [--without-radius]                     add it for agent sessions only, installing nothing there
       [--download-url <https-url>]           install this build instead of the latest release
   radius machine ls                        Machines added here, and how each is doing now
   radius machine login <name>              Log in again (a password or a code)
@@ -46,9 +47,14 @@ export const MACHINE_USAGE = `radius machine <verb> [options]
   radius machine rename <name> <new-name>
   radius machine rm <name>                 Forget a machine (nothing is removed there)
 
-Run any command on an added machine with --on:
+Run any command on an added machine with --on (it drives the Radius app there,
+which must be running):
   radius --on studio app status
   radius --on studio chat send "Run the tests" --project-path /Users/me/code/app
+
+Agents in a Radius chat: to work on another Mac, move the session with the
+switch_workspace tool instead. Its file and shell tools then run there, and the
+other Mac needs no Radius app.
 
 All verbs accept --json.`
 
@@ -128,14 +134,15 @@ function confirm(question: string): Promise<boolean> {
   })
 }
 
-type Flags = { amika: boolean; downloadUrl?: string; install: boolean; json: boolean; name?: string; values: string[] }
+type Flags = { amika: boolean; downloadUrl?: string; install: boolean; json: boolean; name?: string; values: string[]; withoutRadius: boolean }
 
 function parseFlags(args: readonly string[]): Flags {
-  const flags: Flags = { amika: false, install: false, json: false, values: [] }
+  const flags: Flags = { amika: false, install: false, json: false, values: [], withoutRadius: false }
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]
     if (arg === '--json') flags.json = true
     else if (arg === '--install') flags.install = true
+    else if (arg === '--without-radius') flags.withoutRadius = true
     else if (arg === '--amika') flags.amika = true
     else if (arg === '--name' || arg === '--download-url') {
       const value = args[index + 1]
@@ -236,20 +243,24 @@ export async function runMachineCommand(args: readonly string[], cliVersion: str
         install: flags.install,
         interactive,
         name: flags.name,
+        withoutRadius: flags.withoutRadius,
         // With --json, stderr carries one JSON error and nothing else.
         ...(flags.json ? {} : { onProgress: (message: string) => process.stderr.write(`${message}\n`) }),
         target,
       })
       const running = result.hello.instances.some((instance) => instance.compatible)
+      // Added from plain ssh: no Radius there to start, and agent sessions do not need one.
+      const bare = result.hello.cliVersion === ''
       const notes = [
         `${result.alreadyAdded ? 'Already added' : 'Added'} ${result.machine.name}: ${result.machine.hostname} answers (${result.machine.target})`,
-        ...(running ? [] : [
+        ...(bare ? ['Radius is not installed there. Agent sessions can move there; `radius --on` needs Radius there (add again with --install).'] : []),
+        ...(running || bare ? [] : [
           result.hello.consoleSession
             ? `Radius is not running there yet. Start it with: radius --on ${result.machine.name} app status --launch`
             : `Radius is not running there, and ${result.hello.user} is not logged in at that Mac's screen. Log in there once so Radius can open.`,
         ]),
       ]
-      print(flags, { ...result, state: running ? 'connected' : 'app_not_running' }, notes.join('\n'))
+      print(flags, { ...result, state: running ? 'connected' : bare ? 'without_radius' : 'app_not_running' }, notes.join('\n'))
       return
     }
     case 'ls':

@@ -7,6 +7,7 @@ import type { BrowserRunCursorMove } from '../native-input.ts'
 
 type AxFacadeOptions = {
   wc: WebContents
+  frameSelectors?: string[]
   cursor?: { move: BrowserRunCursorMove }
   recordAction?: BrowserRunActionTraceRecorder
   recordReview?: BrowserRunReviewRecorder
@@ -37,10 +38,15 @@ export function normalizeAxRef(input: unknown, label: string): string {
  * whose target is the exact element the tree showed.
  */
 export function createAxFacade(options: AxFacadeOptions): Record<string, unknown> {
-  const { wc } = options
+  const { wc, frameSelectors } = options
+  const hasFrames = Array.isArray(frameSelectors) && frameSelectors.length > 0
   const locatorFor = (ref: unknown, label: string): LocatorMethods => (
-    createBrowserRunLocator(wc, { kind: 'ref', value: normalizeAxRef(ref, label) }, {
-      source: 'tab.ax',
+    createBrowserRunLocator(wc, {
+      kind: 'ref',
+      value: normalizeAxRef(ref, label),
+      ...(hasFrames ? { frameSelectors } : {}),
+    }, {
+      source: hasFrames ? 'frameLocator.ax' : 'tab.ax',
       recordAction: options.recordAction,
       recordReview: options.recordReview,
       cursor: options.cursor,
@@ -52,12 +58,15 @@ export function createAxFacade(options: AxFacadeOptions): Record<string, unknown
       ? undefined
       : normalizeAxRef(snapshotOptions.root, 'tab.ax.get({ root })')
     const mode = snapshotOptions.full === true ? 'full' : (snapshotOptions.mode ?? defaultMode)
-    const take = () => getBrowserPageSession(wc).axSnapshot({
+    const snapOpts = {
       ...(typeof snapshotOptions.maxChars === 'number' ? { maxChars: snapshotOptions.maxChars } : {}),
       ...(typeof snapshotOptions.budgetMs === 'number' ? { budgetMs: snapshotOptions.budgetMs } : {}),
       ...(root ? { root } : {}),
       mode,
-    })
+    }
+    const take = () => hasFrames
+      ? getBrowserPageSession(wc).axSnapshotInFrame(frameSelectors!, snapOpts)
+      : getBrowserPageSession(wc).axSnapshot(snapOpts)
     let result = await take()
     // An empty walk right after an action usually means the document is mid-
     // replacement. One short settle and a re-read turns most of these into the

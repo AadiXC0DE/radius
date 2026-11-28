@@ -752,6 +752,9 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
         return [{
           id,
           name: String(group?.name ?? 'Tab Group').slice(0, 1_000),
+          ...(group?.nameLoading === true ? { nameLoading: true } : {}),
+          ...(typeof group?.nameGeneration === 'number' && Number.isSafeInteger(group.nameGeneration) && group.nameGeneration > 0
+            ? { nameGeneration: group.nameGeneration } : {}),
           tabIds,
           collapsed: Boolean(group?.collapsed),
           ...(typeof group?.color === 'string' ? { color: group.color.slice(0, 32) } : {}),

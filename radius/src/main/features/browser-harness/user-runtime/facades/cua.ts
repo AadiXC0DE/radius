@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron'
 
 import { getBrowserPageSession } from '../../page-session/index.ts'
+import { pressKeyForAgent } from '../../page-session/agent-keypress.ts'
 import { withInputTimeout } from '../../operations/browser-harness-utils.ts'
 import { BROWSER_RUN_INPUT_TIMEOUT_MS } from '../constants.ts'
 import {
@@ -115,15 +116,16 @@ export function createCuaFacade(options: CuaFacadeOptions): Record<string, unkno
     },
     keypress: async (input: unknown) => {
       const parsed = parseBrowserRunKeypressInput(input)
-      await withInputTimeout(() => getBrowserPageSession(wc).dispatchKeypress(parsed), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.keypress')
+      const outcome = await withInputTimeout(() => pressKeyForAgent(wc, parsed), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.cua.keypress')
       await options.recordAction?.({
         action: 'KEYPRESS',
         source: 'tab.cua.keypress',
         ok: true,
         key: parsed.key,
         modifiers: parsed.modifiers,
+        ...(outcome ? { keyEffect: outcome.effect } : {}),
       })
-      return { ok: true, key: parsed.key, modifiers: parsed.modifiers }
+      return { ok: true, key: parsed.key, modifiers: parsed.modifiers, ...outcome }
     },
     scroll: async (input: unknown, ...rest: unknown[]) => {
       const parsed = parseBrowserRunScrollInput(input, ...rest)

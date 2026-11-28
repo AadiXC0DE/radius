@@ -2,6 +2,7 @@ import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime
 
 import { showCursorBeforeInput } from '../cursor/browser-harness-cursor-input.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
+import { pressKeyForAgent, takeAgentKeyNotes, type AgentKeypressOutcome } from '../page-session/agent-keypress.ts'
 import { browserSessions } from '../session/index.ts'
 
 import {
@@ -135,13 +136,17 @@ export async function keypress(
 ): Promise<Record<string, unknown>> {
   const { key, modifiers } = parseBrowserKeypressInput(input)
   const wc = (await browserSessions.for(context).ensureActivePage(context)).wc
-  return withActionObservation(context, wc, 'browser_keypress', {
+  let outcome: AgentKeypressOutcome | undefined
+  const result = await withActionObservation(context, wc, 'browser_keypress', {
     action: 'keypress',
     key,
     modifiers,
   }, async () => {
-    await getBrowserPageSession(wc).dispatchKeypress({ key, modifiers })
+    outcome = await pressKeyForAgent(wc, { key, modifiers })
   })
+  // This tool returns the note itself; drop the copy queued for a browser_run cell.
+  takeAgentKeyNotes(wc.id)
+  return outcome ? { ...result, ...outcome } : result
 }
 
 export async function scroll(
