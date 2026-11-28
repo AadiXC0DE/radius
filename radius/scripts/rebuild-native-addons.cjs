@@ -147,15 +147,15 @@ function getTargetName(bindingGypPath) {
   }
 }
 
-function computeFingerprint(addonDir) {
+// Every file an addon's build reads, sorted: what its stamp fingerprints.
+function inputFilesFor(addonDir) {
   const bindingGyp = path.join(addonDir, 'binding.gyp')
   const srcDir = path.join(addonDir, 'src')
-  const targetName = getTargetName(bindingGyp)
   // Shared native dialog tokens live above the addon roots. Include them in
   // cache invalidation so a palette/metric change cannot leave stale addons.
   const usesSharedDialogStyle = ['macos-worktree-delete-dialog', 'macos-password-save-prompt', 'macos-chooser-dialog'].includes(path.basename(addonDir))
   const sharedDialogInputs = ['dialog-style.h', 'dialog-button.inc.h'].map((file) => path.join(nativeRoot, file)).filter(existsSync)
-  const inputFiles = [bindingGyp, ...walkSync(srcDir),
+  return [bindingGyp, ...walkSync(srcDir),
     // NUX embeds the existing Spaces prototype and production browser chrome.
     // They live outside src/ and must invalidate the addon's cached build too.
     ...(path.basename(addonDir) === 'macos-settings' ? [
@@ -186,8 +186,13 @@ function computeFingerprint(addonDir) {
     ...(path.basename(addonDir) === 'node-cpu-profiler' ? walkSync(path.join(addonDir, 'bindings')) : []),
     ...(usesSharedDialogStyle ? sharedDialogInputs : []),
   ].sort()
+}
+
+function computeFingerprint(addonDir) {
+  const bindingGyp = path.join(addonDir, 'binding.gyp')
+  const targetName = getTargetName(bindingGyp)
   const inputs = {}
-  for (const file of inputFiles) {
+  for (const file of inputFilesFor(addonDir)) {
     const stat = statSync(file)
     inputs[path.relative(addonDir, file)] = stat.mtimeMs
   }
@@ -220,12 +225,51 @@ function readStamp(addonDir) {
   }
 }
 
-function writeStamp(addonDir, fingerprint) {
+// Content hashes of the inputs a build read, so a fresh checkout or a
+// restored CI cache (same files, new mtimes) still counts as up to date. Only
+// files whose mtime is unchanged since the build started get a hash: one
+// edited mid-build keeps no hash and rebuilds next time.
+function inputHashes(addonDir, inputs) {
+  const hashes = {}
+  for (const [file, mtimeMs] of Object.entries(inputs)) {
+    const full = path.join(addonDir, file)
+    try {
+      if (statSync(full).mtimeMs !== mtimeMs) continue
+      const content = readFileSync(full)
+      // Saved again while being read: the hash may not match the build.
+      if (statSync(full).mtimeMs !== mtimeMs) continue
+      hashes[file] = createHash('sha256').update(content).digest('hex')
+    } catch {}
+  }
+  return hashes
+}
+
+function writeStamp(addonDir, fingerprint, hashes = inputHashes(addonDir, fingerprint.inputs)) {
   const p = stampPath(addonDir)
   mkdirSync(path.dirname(p), { recursive: true })
   const tmp = `${p}.tmp`
-  writeFileSync(tmp, JSON.stringify(fingerprint, null, 2))
+  writeFileSync(tmp, JSON.stringify({ ...fingerprint, inputHashes: hashes }, null, 2))
   renameSync(tmp, p)
+}
+
+// Inputs whose mtime moved but whose content matches the stamp's hash are
+// unchanged. Returns the stamp's hashes when every moved file matches.
+function unchangedByContent(addonDir, stamp, fingerprint) {
+  const stampFiles = Object.keys(stamp.inputs)
+  const files = Object.keys(fingerprint.inputs)
+  if (!stamp.inputHashes || stampFiles.length !== files.length || files.some((file) => !(file in stamp.inputs))) return null
+  for (const file of files) {
+    if (stamp.inputs[file] === fingerprint.inputs[file]) continue
+    if (!stamp.inputHashes[file]) return null
+    let hash
+    try {
+      hash = createHash('sha256').update(readFileSync(path.join(addonDir, file))).digest('hex')
+    } catch {
+      return null
+    }
+    if (hash !== stamp.inputHashes[file]) return null
+  }
+  return stamp.inputHashes
 }
 
 function fingerprintsEqual(a, b) {
@@ -236,6 +280,7 @@ function buildConfiguration(fingerprint) {
   if (!fingerprint) return null
   const configuration = { ...fingerprint }
   delete configuration.inputs
+  delete configuration.inputHashes
   return configuration
 }
 
@@ -248,10 +293,24 @@ function staleReason(addonDir, fingerprint) {
     return 'build configuration or Electron headers changed'
   }
   if (!fingerprintsEqual(stamp.inputs, fingerprint.inputs)) {
+    const hashes = unchangedByContent(addonDir, stamp, fingerprint)
+    // Same content under new mtimes: keep the build and record the new mtimes.
+    if (hashes) {
+      const missing = staleOutputReason(addonDir, fingerprint)
+      if (missing) return missing
+      writeStamp(addonDir, fingerprint, hashes)
+      return null
+    }
+  }
+  if (!fingerprintsEqual(stamp.inputs, fingerprint.inputs)) {
     const changed = [...new Set([...Object.keys(stamp.inputs), ...Object.keys(fingerprint.inputs)])]
       .filter((file) => stamp.inputs[file] !== fingerprint.inputs[file])
     return `inputs changed: ${changed[0]}${changed.length > 1 ? ` (+${changed.length - 1})` : ''}`
   }
+  return staleOutputReason(addonDir, fingerprint)
+}
+
+function staleOutputReason(addonDir, fingerprint) {
   const productPath = path.join(addonDir, 'build', 'Release', `${fingerprint.targetName}.node`)
   if (!existsSync(productPath)) return 'native binary missing'
   if (path.basename(addonDir) === 'macos-settings' && [
@@ -534,6 +593,21 @@ async function main() {
   if (failures.length > 0) {
     throw new Error(`[native] ${failures.length} addon(s) failed to build`)
   }
+}
+
+// `--inputs-digest` prints one digest of every Radius addon's input contents
+// and exits without building. CI keys its native cache on it
+// (.github/actions/radius-native-cache), so the key changes exactly when a
+// stamp would see new sources.
+if (process.argv.includes('--inputs-digest')) {
+  const digest = createHash('sha256')
+  for (const addonDir of radiusNativeAddonDirs) {
+    for (const file of inputFilesFor(addonDir)) {
+      digest.update(path.relative(appRoot, file)).update('\0').update(readFileSync(file)).update('\0')
+    }
+  }
+  console.log(digest.digest('hex'))
+  process.exit(0)
 }
 
 withDevBuildLock(path.join(nativeRoot, '.radius-build.lock'), 'native', main).catch((err) => {

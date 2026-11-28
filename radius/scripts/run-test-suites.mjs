@@ -5,10 +5,16 @@
 //
 //   node scripts/run-test-suites.mjs            all suites
 //   node scripts/run-test-suites.mjs settings   only test:settings (names without the test: prefix)
-//   RADIUS_TEST_SHARD=2/4 node scripts/run-test-suites.mjs   every 4th suite, starting at the 2nd (CI)
+//   RADIUS_TEST_SHARD=2/4 node scripts/run-test-suites.mjs   shard 2 of 4, balanced by test/ci-timings.json (CI)
+//
+// RADIUS_TEST_TIMINGS_FILE=<path> also writes each suite's seconds there as
+// JSON (CI uploads it; scripts/update-ci-timings.mjs folds it back in).
 
 import { spawnSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+
+import { balancedShard, stageTimings } from './lib/ci-timings.mjs'
 
 // RADIUS_TEST_SCOPE=portable|macos splits test files between CI's Linux and
 // macOS jobs (see test/helpers/test-scope.mjs and test/macos-only.json).
@@ -22,14 +28,9 @@ export const SUITES = [
   'windows', 'extensions', 'release-packaging',
 ]
 
-/** The suites shard `index/count` runs: every count-th suite from index (1-based). */
-export function shard(suites, spec) {
-  if (!spec) return suites
-  const match = /^(\d+)\/(\d+)$/.exec(spec)
-  const index = match ? Number(match[1]) : NaN
-  const count = match ? Number(match[2]) : NaN
-  if (!(count >= 1 && index >= 1 && index <= count)) throw new Error(`RADIUS_TEST_SHARD must be i/n with 1 <= i <= n, got ${spec}`)
-  return suites.filter((_, position) => position % count === index - 1)
+/** The suites shard `index/count` runs, balanced by the scope's recorded CI seconds. */
+export function shard(suites, spec, timings = stageTimings(process.env.RADIUS_TEST_SCOPE === 'macos' ? 'macos' : 'linux')) {
+  return balancedShard(suites, spec, (suite) => timings[suite])
 }
 
 function main(selected) {
@@ -48,6 +49,9 @@ function main(selected) {
     const result = spawnSync('pnpm', ['run', `test:${suite}`], { stdio: 'inherit', env, shell: process.platform === 'win32' })
     const seconds = Math.round((Date.now() - started) / 1000)
     results.push({ suite, ok: result.status === 0, seconds })
+  }
+  if (process.env.RADIUS_TEST_TIMINGS_FILE) {
+    writeFileSync(process.env.RADIUS_TEST_TIMINGS_FILE, `${JSON.stringify(Object.fromEntries(results.map(({ suite, seconds }) => [suite, seconds])), null, 2)}\n`)
   }
   console.log(`\n=== Radius test suites${process.env.RADIUS_TEST_SCOPE ? ` (scope: ${process.env.RADIUS_TEST_SCOPE})` : ''}`)
   for (const { suite, ok, seconds } of results) console.log(`${ok ? 'pass' : 'FAIL'}  test:${suite}  ${seconds}s`)

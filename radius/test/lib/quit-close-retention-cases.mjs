@@ -7,7 +7,7 @@ import { createServer } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL, URL } from 'node:url'
 import test from 'node:test'
-import { RadiusProcess, makeFixture, until, json, seedSpace, collectSurface, compareSurfaces } from '../lib/last-surface-close-radius-app.mjs'
+import { RadiusProcess, makeFixture, until, json, seedSpace, collectSurface, compareSurfaces } from './last-surface-close-radius-app.mjs'
 
 const repo = resolve(import.meta.dirname, '../../..')
 const enabled = process.env.RADIUS_QUIT_CLOSE_RETENTION_E2E === '1'
@@ -98,7 +98,15 @@ async function contain(app, displayId) {
   return { display, placed }
 }
 
-for (const scenario of scenarios) test(`quit close retains sessions after genuine private veto: ${scenario.name}`, {
+export const scenarioNames = scenarios.map((scenario) => scenario.name)
+
+// Each scenario launches the built app for about a minute, so each one has
+// its own test/windows/quit-close-retention-<name>-radius-e2e.test.mjs that CI
+// can shard apart.
+export function registerScenario(name) {
+const scenario = scenarios.find((entry) => entry.name === name)
+if (!scenario) throw new Error(`unknown quit-close retention scenario ${name}`)
+test(`quit close retains sessions after genuine private veto: ${scenario.name}`, {
   skip: !enabled || (process.env.RADIUS_QUIT_CLOSE_SCENARIO && process.env.RADIUS_QUIT_CLOSE_SCENARIO !== scenario.name), timeout: 240_000,
 }, async () => {
   const displayId = Number(process.env.CODEX_VIRTUAL_DISPLAY_ID)
@@ -184,3 +192,4 @@ for (const scenario of scenarios) test(`quit close retains sessions after genuin
     console.log(JSON.stringify({ runDir, passed: result.passed, exits: result.exits, error: result.error }))
   }
 })
+}

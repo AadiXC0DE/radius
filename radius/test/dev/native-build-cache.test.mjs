@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -63,8 +63,8 @@ if (args[0] === 'install') {
     root, addon, write,
     calls: () => existsSync(path.join(root, 'gyp.log'))
       ? readFileSync(path.join(root, 'gyp.log'), 'utf8').trim().split('\n').map(JSON.parse) : [],
-    run: (extra = {}) => new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [path.join(root, 'scripts/rebuild-native-addons.cjs')], {
+    run: (extra = {}, args = []) => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.join(root, 'scripts/rebuild-native-addons.cjs'), ...args], {
         env: { ...process.env, RADIUS_FORCE_REBUILD_NATIVE: '0',
           RADIUS_ELECTRON_HEADERS_VERSION: '44.2.0',
           RADIUS_ELECTRON_HEADERS_TARBALL: path.join(root, 'headers.tar.gz'),
@@ -132,6 +132,53 @@ test('native warm builds ignore Swift test/build artifacts and retain incrementa
   assert.match(await succeeds(f), /Swift library missing/)
   const stamp = JSON.parse(readFileSync(path.join(f.root, f.addon, 'build/.radius-stamp.json')))
   assert.ok(Object.keys(stamp.inputs).every(file => !file.includes('/.build/') && !file.includes('/Tests/')))
+})
+
+test('a fresh checkout or restored cache with the same sources keeps the build', macOnly, async t => {
+  const f = fixture(t)
+  await succeeds(f)
+  const built = f.calls().length
+  // A new checkout gives every source a new mtime but the same content.
+  const later = new Date(Date.now() + 60_000)
+  const touch = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.name === 'build') continue
+      if (entry.isDirectory()) touch(full)
+      else utimesSync(full, later, later)
+    }
+  }
+  touch(path.join(f.root, 'native'))
+  assert.match(await succeeds(f), /up-to-date/)
+  assert.equal(f.calls().length, built, 'same content under new mtimes must not run node-gyp')
+  const stamp = JSON.parse(readFileSync(path.join(f.root, f.addon, 'build/.radius-stamp.json')))
+  assert.ok(Math.abs(stamp.inputs['src/swift/Sources/App.swift'] - later.getTime()) < 1, 'the stamp records the new mtimes')
+
+  f.write(`${f.addon}/src/swift/Sources/App.swift`, '// different content')
+  assert.match(await succeeds(f), /inputs changed/)
+  assert.equal(f.calls().at(-1)[0], 'configure')
+
+  rmSync(path.join(f.root, f.addon, 'build/Release/fixture.node'))
+  touch(path.join(f.root, 'native'))
+  assert.match(await succeeds(f), /native binary missing/)
+})
+
+test('the inputs digest CI keys its cache on follows source content, not mtimes or builds', macOnly, async t => {
+  const f = fixture(t)
+  const digest = async () => {
+    const { status, output } = await f.run({}, ['--inputs-digest'])
+    assert.equal(status, 0, output)
+    return output.trim()
+  }
+  const first = await digest()
+  assert.match(first, /^[0-9a-f]{64}$/)
+  assert.equal(f.calls().length, 0, 'printing the digest builds nothing')
+  const later = new Date(Date.now() + 60_000)
+  utimesSync(path.join(f.root, f.addon, 'src/swift/Sources/App.swift'), later, later)
+  f.write(`${f.addon}/build/Release/extra.o`, 'build output')
+  assert.equal(await digest(), first)
+  f.write('native/pane-kit/Sources/RadiusPaneKit/PaneGeometry.swift', '// changed shared input')
+  assert.notEqual(await digest(), first)
 })
 
 test('native configuration changes clean the build and failed builds cannot leave a valid stamp', macOnly, async t => {
