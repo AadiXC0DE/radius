@@ -370,9 +370,14 @@ public enum RadiusTabLayoutEngine {
     items.append(contentsOf: orderedDescriptors.compactMap { descriptor in
       let isGroupHeader = descriptor.kind == .groupHeader
       let isGroupSpacer = descriptor.kind == .groupSpacer
+      // Follow the surface's shorter bottom edge so collapse preserves the
+      // visible gap between the group and the next row.
+      let groupSpacerHeight = max(0, metrics.groupSpacerHeight
+        - metrics.groupBackgroundBottomPadding
+        + metrics.groupSurfaceBottomPadding(collapsed: descriptor.group?.collapsed == true))
       let height = CGFloat(
         isGroupSpacer
-          ? metrics.groupSpacerHeight
+          ? groupSpacerHeight
           : isGroupHeader ? metrics.groupHeaderHeight : metrics.rowHeight
       )
       let leftInset = CGFloat(

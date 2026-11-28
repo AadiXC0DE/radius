@@ -31,6 +31,12 @@ final class RadiusCollapsedGroupSelectionTests: XCTestCase {
       let surface = try XCTUnwrap(result.groupSurfaces.first)
       XCTAssertTrue(surface.frame.contains(child.frame))
       XCTAssertTrue(surface.active)
+      XCTAssertEqual(surface.frame.maxY - child.frame.maxY, 4)
+      if !project {
+        let next = try XCTUnwrap(result.rows.first { $0.kind == .tab && $0.groupId == nil })
+        XCTAssertEqual(next.frame.minY - surface.frame.maxY, 4,
+          "The tighter collapsed surface must keep the usual gap to the next tab")
+      }
     }
   }
 

@@ -301,8 +301,14 @@ final class RadiusNativeGroupHeaderDisclosureTests: XCTestCase {
     try withHeader { header, _ in
       apply(model(), to: header)
       XCTAssertEqual(try disclosure(in: header).alphaValue, 1)
-      apply(model(project: true, menu: true), to: header)
-      XCTAssertTrue(header.accessibleControls[1] === header.projectMenu)
+      for collapsed in [false, true] {
+        apply(model(collapsed: collapsed, project: true, menu: true), to: header)
+        let arrow = try disclosure(in: header)
+        XCTAssertFalse(arrow.isHidden)
+        XCTAssertEqual(arrow.alphaValue, 1)
+        XCTAssertEqual(arrow.accessibilityValue() as? Int, collapsed ? 0 : 1)
+        XCTAssertTrue(header.accessibleControls[2] === header.projectMenu)
+      }
       XCTAssertEqual(header.projectMenu.alphaValue, 0)
       XCTAssertEqual(header.accessibleControls.last?.alphaValue, 0)
       apply(model(), to: header)

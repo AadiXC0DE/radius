@@ -7,7 +7,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   private let leading = RadiusNativeTabChromeButton(glyph: .folderOpen, iconSize: 16, strokeWidth: 1.9)
   private let disclosure = RadiusNativeTabChromeButton(glyph: .chevronDown, iconSize: 15, strokeWidth: 2.3)
   private let trailing = RadiusNativeTabChromeButton(glyph: .squarePen, iconSize: 14, strokeWidth: 2.1)
-  /// The project's `…` menu, shown in the disclosure column of its root folder row.
+  /// The project's `…` menu, shown between disclosure and New Chat.
   let projectMenu = RadiusNativeSidebarActionButton()
   private let label = RadiusNativeTabLabel()
   private var naturalTitleWidth: CGFloat = 0
@@ -24,7 +24,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   private var dragging = false
   private var draggingFromThisGroup = false
   private var reducedMotion = false
-  private var disclosureVisible = false
+  private var projectMenuVisible = false
   private var actionVisible = false
   private var dark = false
   private var metrics = RadiusNativeTabMetrics.radiusDefaults
@@ -101,7 +101,9 @@ final class RadiusNativeGroupHeaderView: NSView {
   }
 
   var accessibleControls: [NSButton] {
-    [leading, state?.showsProjectMenu == true ? projectMenu : disclosure, trailing]
+    state?.showsProjectMenu == true
+      ? [leading, disclosure, projectMenu, trailing]
+      : [leading, disclosure, trailing]
   }
 
   func apply(_ next: RadiusNativeGroupHeaderChrome, dark: Bool, rowFocused: Bool,
@@ -139,7 +141,6 @@ final class RadiusNativeGroupHeaderView: NSView {
     leading.setAccessibilityValue(next.collapsed ? 0 : 1)
     leading.setAccessibilityLabel("\(next.toggleLabel): \(next.title)")
     leading.toolTip = next.toggleLabel
-    disclosure.isHidden = next.showsProjectMenu
     projectMenu.isHidden = !next.showsProjectMenu
     projectMenu.update(dark: dark)
     projectMenu.contentTintColor = NSColor(cgColor: RadiusNativeGroupHeaderPalette.foreground(dark: dark).withAlpha(0.75).chromeCGColor)
@@ -178,7 +179,7 @@ final class RadiusNativeGroupHeaderView: NSView {
     // The overlay owns no hit targets and does not change any S07 geometry.
     nameSkeleton.frame = bounds
     disclosure.frame = boxes.disclosure; trailing.frame = boxes.trailing; worktree.frame = boxes.worktree
-    projectMenu.frame = boxes.disclosure
+    projectMenu.frame = boxes.projectMenu
     preview.frame = CGRect(x: 2, y: 1, width: 22, height: 22)
     emojiIcon.frame = preview.frame
     // 20pt canvas / 17pt visible ink, centered on the existing favicon column.
@@ -191,7 +192,8 @@ final class RadiusNativeGroupHeaderView: NSView {
     let local = superview.map { convert(point, from: $0) } ?? point
     guard !isHidden, bounds.contains(local) else { return nil }
     for button in accessibleControls where !button.isHidden && button.isEnabled {
-      guard button === leading || (button === trailing ? actionVisible : disclosureVisible) else { continue }
+      guard button === leading || button === disclosure ||
+        (button === trailing ? actionVisible : projectMenuVisible) else { continue }
       if button.frame.contains(local) { return button }
     }
     return nil
@@ -307,22 +309,22 @@ final class RadiusNativeGroupHeaderView: NSView {
     if nameSkeleton.phase != .idle { needsLayout = true }
     let parentFocused = superview.map { window?.firstResponder === $0 } ?? false
     let controlFocused = (window?.firstResponder as? NSView).map { $0.isDescendant(of: self) } == true
-    // Ordinary groups keep their disclosure visible beside the title; Close
-    // retains its independent hover/focus policy. Project action columns keep
-    // their existing hover behavior, including the menu replacing disclosure.
-    disclosureVisible = state?.project == false || RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused,
+    // Every group keeps its disclosure visible beside the title. Project menus
+    // and trailing actions retain their independent hover/focus policies.
+    projectMenuVisible = RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused,
       controlFocused: controlFocused, hovered: hovered, dragging: dragging)
     // Clicking a row/disclosure leaves it first responder after expanding.
     // That pointer-origin focus must not latch the destructive close action.
     // Keyboard input or focus transferred to another control still reveals it;
-    // project actions and disclosure presentation retain their existing policy.
+    // project actions retain their existing policy.
     let focusRevealsAction = state?.project == true || pointerFocusOwner == nil ||
       window?.firstResponder !== pointerFocusOwner
     actionVisible = RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused && focusRevealsAction,
       controlFocused: controlFocused && focusRevealsAction, hovered: hovered, dragging: dragging,
       sourceGroupHover: draggingFromThisGroup)
     for button in [disclosure, projectMenu, trailing] {
-      let target: CGFloat = (button === trailing ? actionVisible : disclosureVisible) ? 1 : 0
+      let visible = button === disclosure || (button === trailing ? actionVisible : projectMenuVisible)
+      let target: CGFloat = visible ? 1 : 0
       // Opacity-hidden controls remain keyboard/AX reachable, like production
       // buttons. Pointer hit testing is separately gated above.
       guard button.alphaValue != target else { continue }

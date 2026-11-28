@@ -55,8 +55,7 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
   let worktree: Bool
   let preview: RadiusNativeGroupFaviconPreview
   /// Set on the one folder row per project that carries the project's `…`
-  /// menu (New Worktree, Settings, Close Project). It replaces the disclosure
-  /// chevron there; the folder glyph still toggles collapse.
+  /// menu (New Worktree, Settings, Close Project), alongside the disclosure.
   let projectMenuSectionID: String?
 
   init(group: RadiusNativeTabGroup, collapsed: Bool, preview: RadiusNativeGroupFaviconPreview,
@@ -150,16 +149,21 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
     let actionCenterInset = CGFloat(metrics.normalRightInset - metrics.groupHeaderRightInset)
       + RadiusNativeProjectSectionControls.actionCenterRightInset
     let trailing = CGRect(x: right - actionCenterInset - 11, y: y - 11, width: 22, height: 22)
-    var disclosure = trailing.offsetBy(
+    let actionColumn = trailing.offsetBy(
       dx: -RadiusNativeProjectSectionControls.actionCenterSpacing, dy: 0)
+    let projectMenu = showsProjectMenu ? actionColumn : .zero
+    var disclosure = showsProjectMenu ? actionColumn.offsetBy(
+      dx: -RadiusNativeProjectSectionControls.actionCenterSpacing, dy: 0) : actionColumn
+    // Optically align the arrow and its hover surface with the title text.
+    disclosure = disclosure.offsetBy(dx: 0, dy: 2)
     let titleEnd = disclosure.minX
     var badge = worktree ? CGRect(x: titleEnd - 18, y: y - 7, width: 14, height: 14) : .zero
     // A centered chevron already has padding inside its button. Let that
     // padding separate it from the title; badges and menus keep their gap.
-    let titleGap: CGFloat = worktree || showsProjectMenu ? 4 : 0
+    let titleGap: CGFloat = worktree ? 4 : 0
     let maximumTitleWidth = max(0, (worktree ? badge.minX : titleEnd) - titleGap - titleX)
     var titleWidth = maximumTitleWidth
-    if let naturalTitleWidth, !showsProjectMenu {
+    if let naturalTitleWidth {
       titleWidth = min(maximumTitleWidth, max(0, naturalTitleWidth))
       // Disclosure follows visible title content (including the worktree mark),
       // not the row's trailing edge. The project settings menu remains fixed.
@@ -169,7 +173,7 @@ struct RadiusNativeGroupHeaderChrome: Equatable, Sendable {
     }
     return .init(leading: leading, title: CGRect(x: titleX, y: bounds.minY,
       width: titleWidth, height: bounds.height),
-      disclosure: disclosure, trailing: trailing, worktree: badge)
+      disclosure: disclosure, projectMenu: projectMenu, trailing: trailing, worktree: badge)
   }
 }
 
@@ -177,6 +181,7 @@ struct RadiusNativeGroupHeaderGeometry: Equatable, Sendable {
   let leading: CGRect
   let title: CGRect
   let disclosure: CGRect
+  let projectMenu: CGRect
   let trailing: CGRect
   let worktree: CGRect
 }

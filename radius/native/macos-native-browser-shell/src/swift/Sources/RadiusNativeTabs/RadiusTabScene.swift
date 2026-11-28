@@ -111,7 +111,7 @@ public enum RadiusTabSceneBuilder {
       guard let first = groupRows.first, let last = groupRows.last else { return nil }
       let bottomPadding = last.kind == .groupHeader
         ? 0
-        : CGFloat(metrics.groupBackgroundBottomPadding)
+        : CGFloat(metrics.groupSurfaceBottomPadding(collapsed: first.collapsed))
       return RadiusTabGroupSurface(
         id: "group-surface:\(group.id)",
         groupId: group.id,

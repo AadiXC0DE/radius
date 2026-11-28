@@ -292,6 +292,9 @@ public struct RadiusNativeTabMetrics: Equatable, Sendable {
   public let rowCornerRadius: Double
   public let groupHeaderHeight: Double
   public let groupBackgroundBottomPadding: Double
+  public func groupSurfaceBottomPadding(collapsed: Bool) -> Double {
+    collapsed ? groupBackgroundBottomPadding / 2 : groupBackgroundBottomPadding
+  }
   public let groupSpacerHeight: Double
   public let pinnedTileHeight: Double
   public let pinnedTileMinimumWidth: Double
