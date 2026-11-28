@@ -9,6 +9,22 @@ const pending = new Set<number>()
 let enabled = true
 let initialized = false
 
+function isDisposedFrameError(error: unknown): boolean {
+  return error instanceof Error &&
+    error.message === 'Render frame was disposed before WebFrameMain could be accessed'
+}
+
+function liveFrames(page: WebContents): WebFrameMain[] {
+  // WebContents can outlive its RenderFrameHost. In particular, a loading
+  // notification can arrive while the old document is being torn down.
+  try {
+    return page.mainFrame.framesInSubtree
+  } catch (error) {
+    if (!isDisposedFrameError(error)) throw error
+    return []
+  }
+}
+
 function schedule(id: number): void {
   if (!initialized || pending.has(id)) return
   pending.add(id)
@@ -17,14 +33,21 @@ function schedule(id: number): void {
     const page = webContents.fromId(id)
     if (!page || page.isDestroyed()) { knownTabs.delete(id); return }
     const fit = enabled && [...splits.values()].some(ids => ids.has(id))
-    for (const frame of page.mainFrame.framesInSubtree) {
-      if (!isPdfViewerFrame(frame.url) || applied.get(frame) === fit) continue
-      // Serialize changes per frame: a stale request must not win a toggle or
-      // unsplit race. JS tasks execute in dispatch order; recheck after reply.
-      applied.set(frame, fit)
-      void frame.executeJavaScript(pdfSplitViewScript(fit)).then(ok => {
-        if (!ok && applied.get(frame) === fit) applied.delete(frame)
-      }).catch(() => { if (applied.get(frame) === fit) applied.delete(frame) })
+    for (const frame of liveFrames(page)) {
+      try {
+        if (!isPdfViewerFrame(frame.url) || applied.get(frame) === fit) continue
+        // Serialize changes per frame: a stale request must not win a toggle or
+        // unsplit race. JS tasks execute in dispatch order; recheck after reply.
+        applied.set(frame, fit)
+        void frame.executeJavaScript(pdfSplitViewScript(fit)).then(ok => {
+          if (!ok && applied.get(frame) === fit) applied.delete(frame)
+        }).catch(() => { if (applied.get(frame) === fit) applied.delete(frame) })
+      } catch (error) {
+        // Accessors and dispatch can throw synchronously for a disposed child,
+        // before executeJavaScript returns a Promise. Other frames still work.
+        applied.delete(frame)
+        if (!isDisposedFrameError(error)) throw error
+      }
     }
   })
 }
@@ -35,7 +58,7 @@ function watch(page: WebContents): void {
   const refresh = () => {
     if (page.isDestroyed()) return
     // A new document in a reused frame needs the current policy again.
-    for (const frame of page.mainFrame.framesInSubtree) applied.delete(frame)
+    for (const frame of liveFrames(page)) applied.delete(frame)
     if (knownTabs.has(page.id)) schedule(page.id)
   }
   page.on('did-frame-finish-load', refresh)
