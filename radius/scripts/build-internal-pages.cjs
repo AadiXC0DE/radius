@@ -7,16 +7,18 @@ const {
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } = require('node:fs')
 const { spawn } = require('node:child_process')
+const { createHash } = require('node:crypto')
 const path = require('node:path')
 const { buildConcurrency, mapLimited } = require('./lib/build-concurrency.cjs')
 
 // Bump when the build args/inputs or stamp shape change so all callers
 // invalidate their caches on next run.
-const STAMP_VERSION = 4
+// 5: inputs are fingerprinted by content, not mtime, so a fresh checkout or a
+// restored CI cache with the same sources keeps its pages.
+const STAMP_VERSION = 5
 const STAMP_FILENAME = '.radius-stamp.json'
 
 const appRoot = path.join(__dirname, '..')
@@ -106,16 +108,16 @@ function walkSync(rootDir) {
   return out.sort()
 }
 
-function mtimesRelativeTo(absolutePaths, baseDir) {
+function contentHashesRelativeTo(absolutePaths, baseDir) {
   const out = {}
   for (const file of absolutePaths) {
-    let stat
+    let content
     try {
-      stat = statSync(file)
+      content = readFileSync(file)
     } catch {
       continue
     }
-    out[path.relative(baseDir, file)] = stat.mtimeMs
+    out[path.relative(baseDir, file)] = createHash('sha1').update(content).digest('hex')
   }
   return out
 }
@@ -131,7 +133,7 @@ function computeSharedFingerprint() {
     if (existsSync(abs)) fileInputs.push(abs)
   }
   const all = [...dirInputs, ...fileInputs].sort()
-  return mtimesRelativeTo(all, appRoot)
+  return contentHashesRelativeTo(all, appRoot)
 }
 
 function computePageFingerprint(pageName, sharedFp) {
@@ -141,7 +143,7 @@ function computePageFingerprint(pageName, sharedFp) {
     stampVersion: STAMP_VERSION,
     sourceMaps: Boolean(process.env.SENTRY_AUTH_TOKEN),
     shared: sharedFp,
-    page: mtimesRelativeTo(pageInputs, pageDir),
+    page: contentHashesRelativeTo(pageInputs, pageDir),
   }
 }
 
