@@ -340,14 +340,29 @@ test('a Space page still on the sign-in screen is not a startup persistence fail
   assert.deepEqual(logged, [])
 })
 
-test('asynchronous Space collection startup failure reaches Sentry instead of only the console', async () => {
-  const f = mainRestoreFixture(false), failures: string[] = []
+test('asynchronous Space collection startup failure reaches Sentry once, through the Space lifecycle operation', async () => {
+  // The real controller reports a rejected collection as a failed
+  // prepare-collection operation; beginSpaceOperation sends that to Sentry
+  // (see test/observability/space-lifecycle.test.ts). Startup must not report it
+  // again as a tab-session persistence failure (RADIUS-9Y, #1345).
+  const f = mainRestoreFixture(false), failures: string[] = [], logged: unknown[] = []
+  const outcomes: Array<[string, string]> = []
+  const spaces = new ProfileSpacesController<InstanceType<typeof f.TestWindow>>({
+    beginOperation: operation => ({ finish: outcome => { outcomes.push([operation, outcome]) } }),
+    spaceId: window => f.api.spaceForWindow(window)?.id ?? null, hasSpace: id => Boolean(f.registry.get(id)),
+    create: (id, source) => f.api.createSpaceRuntime(id, source),
+    ready: async () => { throw new Error('Native Space unavailable') }, present: async () => {}, selected() {},
+    collection: { ids: () => f.registry.list().map(space => space.id), create: (id, source) => f.api.createSpaceRuntime(id, source, true),
+      discard() {}, changed() {}, claimed: window => f.api.claimSpaceSession(window) },
+  })
   Object.assign(f.context, {
-    profileSpaces: { prepareCollection: async () => { throw new Error('Native Space unavailable') } },
+    profileSpaces: spaces,
     reportTabSessionFailure: (operation: string) => failures.push(operation),
-    console: { error() {} },
+    console: { error: (...args: unknown[]) => logged.push(args) },
   })
   f.api.createAndRegisterManagedWindow({ profileId: 'work' })
-  await Promise.resolve()
-  assert.deepEqual(failures, ['startup'])
+  for (let i = 0; i < 20 && !logged.length; i++) await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(outcomes, [['prepare-collection', 'failed']])
+  assert.deepEqual(failures, [], 'not duplicated as a tab-session persistence failure')
+  assert.equal(logged.length, 1)
 })
