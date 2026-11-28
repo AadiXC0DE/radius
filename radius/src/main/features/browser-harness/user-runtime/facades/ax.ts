@@ -39,7 +39,8 @@ export function normalizeAxRef(input: unknown, label: string): string {
  */
 export function createAxFacade(options: AxFacadeOptions): Record<string, unknown> {
   const { wc, frameSelectors } = options
-  const hasFrames = Array.isArray(frameSelectors) && frameSelectors.length > 0
+  const frames = Array.isArray(frameSelectors) && frameSelectors.length > 0 ? frameSelectors : undefined
+  const hasFrames = frames !== undefined
   const locatorFor = (ref: unknown, label: string): LocatorMethods => (
     createBrowserRunLocator(wc, {
       kind: 'ref',
@@ -64,8 +65,8 @@ export function createAxFacade(options: AxFacadeOptions): Record<string, unknown
       ...(root ? { root } : {}),
       mode,
     }
-    const take = () => hasFrames
-      ? getBrowserPageSession(wc).axSnapshotInFrame(frameSelectors!, snapOpts)
+    const take = () => frames
+      ? getBrowserPageSession(wc).axSnapshotInFrame(frames, snapOpts)
       : getBrowserPageSession(wc).axSnapshot(snapOpts)
     let result = await take()
     // An empty walk right after an action usually means the document is mid-
