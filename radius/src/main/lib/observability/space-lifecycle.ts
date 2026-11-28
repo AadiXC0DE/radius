@@ -22,6 +22,8 @@ export type SpaceOperationAttributes = {
   attachRequests?: number
   /** Why the last of those requests was turned away; `none` when none was. */
   attachRefusal?: string
+  /** Bounded code naming which lifecycle precondition or step failed. */
+  failureReason?: string
 }
 export type BeginSpaceOperation = (operation: SpaceOperation, attributes: SpaceOperationAttributes) => {
   finish(outcome: SpaceOperationOutcome, attributes?: SpaceOperationAttributes): void
@@ -35,8 +37,10 @@ function project(input: SpaceOperationAttributes): Record<string, string | numbe
     if (numericFields.has(key) && typeof value === 'number' && Number.isFinite(value)) result[key] = value
     if (booleanFields.has(key) && typeof value === 'boolean') result[key] = value
     if (key === 'stage' && (value === 'document' || value === 'native-shell')) result[key] = value
-    // A fixed identifier chosen in code, never text from an error.
-    if (key === 'attachRefusal' && typeof value === 'string' && /^[a-z-]{1,40}$/.test(value)) result[key] = value
+    // Fixed identifiers chosen in code, never text from an error.
+    if ((key === 'attachRefusal' || key === 'failureReason') && typeof value === 'string' && /^[a-z-]{1,40}$/.test(value)) {
+      result[key] = value
+    }
   }
   return result
 }
@@ -60,8 +64,13 @@ export const beginSpaceOperation: BeginSpaceOperation = (operation, attributes) 
         if (outcome === 'failed' && !reportedFailures.has(key)) {
           Sentry.captureMessage('Space lifecycle operation failed', {
             level: 'error', fingerprint: ['space-lifecycle', operation, String(data.stage ?? 'operation')],
-            tags: { component: 'space-lifecycle', operation,
-              ...(typeof data.attachRefusal === 'string' ? { attachRefusal: data.attachRefusal } : {}) }, extra: data,
+            tags: {
+              component: 'space-lifecycle',
+              operation,
+              ...(typeof data.attachRefusal === 'string' ? { attachRefusal: data.attachRefusal } : {}),
+              ...(typeof data.failureReason === 'string' ? { failureReason: data.failureReason } : {}),
+            },
+            extra: data,
           })
           reportedFailures.add(key)
         }

@@ -156,6 +156,79 @@ test('failed hydration and backfill report the bridge error code and nothing fro
   assert.doesNotMatch(JSON.stringify(outputs), /private/)
 })
 
+test('hidden tabs defer HOST_NOT_READY hydration until visible without emitting a failure, and tolerate one hidden backfill timeout', async (t) => {
+  const issues: Array<{ stage: unknown; reason: unknown }> = []
+  let now = 0
+  const restore = setChatDeliveryReporter(createChatDeliveryReporter({
+    captureMessage: (_message, context) => {
+      issues.push({ stage: context.extra.stage, reason: context.extra.reason })
+    },
+    addBreadcrumb: () => {},
+    logger: { info: () => {}, warn: () => {} },
+  }, () => now))
+  t.after(restore)
+
+  const listeners = new Set<() => void>()
+  let visibilityState: 'hidden' | 'visible' = 'hidden'
+  const previousDocument = globalThis.document
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      get visibilityState() { return visibilityState },
+      addEventListener: (event: string, listener: () => void) => { if (event === 'visibilitychange') listeners.add(listener) },
+      removeEventListener: (event: string, listener: () => void) => { if (event === 'visibilitychange') listeners.delete(listener) },
+    },
+  })
+  t.after(() => {
+    if (previousDocument === undefined) {
+      delete (globalThis as { document?: unknown }).document
+    } else {
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: previousDocument })
+    }
+  })
+
+  const api = new FakeChatTurnApi()
+  let hydrateCalls = 0
+  api.hydrateConversation = async () => {
+    hydrateCalls++
+    if (hydrateCalls === 1) throw new CoronaApiError('HOST_NOT_READY', 'not ready while hidden')
+    return { ok: true, turns: [], hasEarlierTurns: false }
+  }
+  let resumeCalls = 0
+  api.resumeTurn = async () => {
+    resumeCalls++
+    throw new CoronaApiError('REQUEST_TIMEOUT', 'backfill timeout while hidden')
+  }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+  t.after(() => runtime.endConversation())
+
+  runtime.beginConversation('conversation-hidden')
+  runtime.setVolatileInputs('turn-hidden', 'session-1')
+  await flush()
+
+  assert.equal(hydrateCalls, 1)
+  assert.equal(resumeCalls, 1)
+  assert.equal(issues.length, 0, 'first hidden HOST_NOT_READY and single hidden REQUEST_TIMEOUT stay quiet')
+
+  // Trigger a second consecutive hidden backfill timeout via a sequence gap.
+  api.emitEvents('turn-hidden', [
+    event('turn-hidden', 3, 'message.delta', { itemId: 'item-1', text: 'late' }),
+  ])
+  await flush()
+  assert.equal(resumeCalls, 2)
+  assert.deepEqual(
+    issues.filter(issue => issue.stage === 'stream.backfill_failed'),
+    [{ stage: 'stream.backfill_failed', reason: 'REQUEST_TIMEOUT' }],
+  )
+
+  // Becoming visible retries hydration and succeeds with no hydrate failure emitted.
+  visibilityState = 'visible'
+  for (const listener of [...listeners]) listener()
+  await flush()
+  assert.equal(hydrateCalls, 2)
+  assert.equal(issues.filter(issue => issue.stage === 'stream.hydrate_failed').length, 0)
+})
+
 /**
  * Let the runtime's async hydrate/resume settle. Each pass crosses a macrotask
  * boundary (setImmediate fires only once the microtask queue is empty), which

@@ -6,7 +6,7 @@ export const MAIN_BLOCK_TICK_MS = 100
 /** How long a block candidate waits for a late `resume` before it is reported. */
 export const MAIN_BLOCK_POWER_GRACE_MS = 5_000
 
-export type MainBlockPowerEvent = 'suspend' | 'resume' | 'unlock-screen'
+export type MainBlockPowerEvent = 'suspend' | 'resume' | 'lock-screen' | 'unlock-screen'
 
 /**
  * Measures the longest time the main thread kept the event loop from turning
@@ -38,8 +38,9 @@ export function createMainBlockMonitor(options: {
   let windowModalMs = 0
   let modalEnteredAt: number | undefined
   let suspended = false
+  let locked = false
   let lastPowerEventAt = -Infinity
-  const sleptSince = (since: number) => suspended || lastPowerEventAt >= since
+  const sleptSince = (since: number) => suspended || locked || lastPowerEventAt >= since
   /** Books modal time up to `at`; an open modal continues from there. */
   const bookModal = (at: number, stillOpen: boolean) => {
     if (modalEnteredAt === undefined) return
@@ -63,11 +64,14 @@ export function createMainBlockMonitor(options: {
     },
     powerEvent(event: MainBlockPowerEvent): void {
       const at = now()
-      // Unlock follows the wake it belongs to, so it also ends a suspend whose
-      // `resume` was not observed.
-      suspended = event === 'suspend'
+      // Unlock follows the wake/lock it belongs to, so it also ends a suspend
+      // whose `resume` was not observed.
+      if (event === 'suspend') suspended = true
+      else if (event === 'resume') suspended = false
+      else if (event === 'lock-screen') locked = true
+      else if (event === 'unlock-screen') { suspended = false; locked = false }
       lastPowerEventAt = at
-      // Neither the gap that spans the sleep nor anything before it counts.
+      // Neither the gap that spans the sleep/lock nor anything before it counts.
       bookModal(at, true)
       maxGapMs = 0
       lastTickAt = at

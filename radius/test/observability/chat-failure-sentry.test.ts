@@ -54,6 +54,23 @@ test('plain agent failures retain their actual message and type', () => {
   assert.notEqual(error.message, 'Radius Browser chat streaming failed')
 })
 
+test('expected remote-Mac Codex configuration refusals are not captured as Sentry errors', () => {
+  const calls: Capture[] = []
+  const client = { captureException: (...args: Capture) => calls.push(args) }
+  captureChatFailure(client, 'stream', {
+    errorMessage: 'This Codex chat uses the model provider "Azure OpenAI (Foundry East US 2)" from the person\'s own Codex configuration, which Radius cannot take to another Mac yet. Tell the person that a Codex chat on OpenAI\'s own models can work on other Macs.',
+    errorType: 'Error',
+    provider: 'codex-bridge',
+    model: 'codex-bridge/gpt-6-astra',
+  })
+  captureChatFailure(client, 'stream', {
+    errorMessage: 'This Codex chat uses an API key saved in Radius, which Radius does not take to another Mac. Tell the person that a Codex chat on their Codex sign-in can work on other Macs.',
+    errorType: 'Error',
+    provider: 'codex-bridge',
+  })
+  assert.equal(calls.length, 0)
+})
+
 test('the installed Sentry SDK serializes cause, code, and grouping into its envelope', async () => {
   const require = createRequire(import.meta.url)
   const sdkRequire = createRequire(require.resolve('@sentry/electron/main'))

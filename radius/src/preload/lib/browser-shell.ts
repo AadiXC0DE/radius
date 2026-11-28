@@ -2559,8 +2559,11 @@ export const browserShell = {
       ipcRenderer.removeListener(TAB_SESSION_FLUSH_REQUEST_EVENT, handler)
     }
   },
-  completeTabSessionFlush: (requestId: string, ok: boolean) => {
-    ipcRenderer.send(TAB_SESSION_FLUSH_COMPLETE_CHANNEL, { requestId, ok })
+  completeTabSessionFlush: (requestId: string, ok: boolean, declineReason?: string) => {
+    ipcRenderer.send(
+      TAB_SESSION_FLUSH_COMPLETE_CHANNEL,
+      declineReason ? { requestId, ok, declineReason } : { requestId, ok },
+    )
   },
   recordRecentlyClosedTab: (request: BrowserShellRecentlyClosedTabRecordRequest) => {
     return ipcRenderer.invoke(

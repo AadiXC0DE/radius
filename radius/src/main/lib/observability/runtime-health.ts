@@ -19,9 +19,11 @@ export function startRuntimeHealth(Sentry: SentryMainSdk): () => void {
   ticker.unref()
   const onSuspend = () => blocks.powerEvent('suspend')
   const onResume = () => { blocks.powerEvent('resume'); delay.reset() }
+  const onLock = () => blocks.powerEvent('lock-screen')
   const onUnlock = () => { blocks.powerEvent('unlock-screen'); delay.reset() }
   powerMonitor.on('suspend', onSuspend)
   powerMonitor.on('resume', onResume)
+  powerMonitor.on('lock-screen', onLock)
   powerMonitor.on('unlock-screen', onUnlock)
   const stopModalIntervals = onNativeModalInterval({ entered: blocks.modalEntered, exited: blocks.modalExited })
   const timer = setInterval(async () => {
@@ -53,6 +55,7 @@ export function startRuntimeHealth(Sentry: SentryMainSdk): () => void {
     delay.disable()
     powerMonitor.removeListener('suspend', onSuspend)
     powerMonitor.removeListener('resume', onResume)
+    powerMonitor.removeListener('lock-screen', onLock)
     powerMonitor.removeListener('unlock-screen', onUnlock)
     stopModalIntervals()
   }

@@ -1232,6 +1232,7 @@ import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile
 import { createSpaceSessionRouter } from '@main/features/profiles/window-manager/space-session-store'
 import { preparedSpaceHasContent } from '@main/features/profiles/window-manager/prepared-space-session'
 import { logUpdateRestartIntentEmpty, reportTabSessionFailure, reportTabSessionFlushResult, type TabSessionFlushResult } from '@main/features/tabs/tab-session-monitor'
+import { duringNativeModal } from '@main/lib/observability/native-modal-interval'
 import type { SpaceSessionReference } from '@main/features/profiles/window-manager/space-session-router'
 import { ProfileSpaceReadinessDeferredError, ProfileSpaceSwitchCancelledError } from '@main/features/profiles/window-manager/profile-spaces-controller'
 import { createProfileSpaces, readLastActiveSpace, waitForSpaceWindow } from '@main/features/profiles/window-manager/profile-spaces'
@@ -1921,9 +1922,9 @@ const appQuitLifecycle = new AppQuitLifecycle({
       return true
     }
     quitDiagnostics.record('confirmation', { skipped: false })
-    const result = await dialog.showMessageBox({ type: 'question', title: 'Quit Radius?', message: 'Quit Radius?',
+    const result = await duringNativeModal(() => dialog.showMessageBox({ type: 'question', title: 'Quit Radius?', message: 'Quit Radius?',
       detail: 'Your windows will close and running tasks will stop. Your tabs will be restored when you reopen Radius.',
-      buttons: ['Cancel', 'Quit'], defaultId: 0, cancelId: 0, noLink: true })
+      buttons: ['Cancel', 'Quit'], defaultId: 0, cancelId: 0, noLink: true }))
     quitDiagnostics.record('confirmation', { skipped: false, accepted: result.response === 1 })
     return result.response === 1
   },
@@ -6420,28 +6421,29 @@ async function restoreInitialBrowserWindows(
   return options.seedGettingStartedTabs === true
 }
 
-function requestTabSessionFlush(window: BrowserWindow): Promise<TabSessionFlushResult> {
-  if (window.isDestroyed() || window.webContents.isDestroyed()) return Promise.resolve('closed')
+function requestTabSessionFlush(window: BrowserWindow): Promise<{ result: TabSessionFlushResult; declineReason?: string }> {
+  if (window.isDestroyed() || window.webContents.isDestroyed()) return Promise.resolve({ result: 'closed' })
   const contents = window.webContents
   const requestId = `update-restart-${window.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
   return new Promise((resolve) => {
     let settled = false
-    const finish = (result: TabSessionFlushResult): void => {
+    const finish = (result: TabSessionFlushResult, declineReason?: string): void => {
       if (settled) return
       settled = true
       clearTimeout(timeout)
       ipcMain.removeListener(TAB_SESSION_FLUSH_COMPLETE_CHANNEL, onFlushComplete)
-      resolve(result)
+      resolve(declineReason ? { result, declineReason } : { result })
     }
     const onFlushComplete = (event: IpcMainEvent, payload: unknown): void => {
       if (event.sender !== contents) return
       if (!payload || typeof payload !== 'object') return
-      const record = payload as { requestId?: unknown; ok?: unknown }
+      const record = payload as { requestId?: unknown; ok?: unknown; declineReason?: unknown }
       if (record.requestId !== requestId) return
-      finish(record.ok === true ? 'flushed' : 'declined')
+      const declineReason = typeof record.declineReason === 'string' ? record.declineReason : undefined
+      finish(record.ok === true ? 'flushed' : 'declined', record.ok === true ? undefined : declineReason)
     }
-    const timeout = setTimeout(() => finish('timeout'), 1_000)
+    const timeout = setTimeout(() => finish('timeout'), 5_000)
     ipcMain.on(TAB_SESSION_FLUSH_COMPLETE_CHANNEL, onFlushComplete)
     try {
       contents.send(TAB_SESSION_FLUSH_REQUEST_EVENT, requestId)
@@ -6456,10 +6458,14 @@ async function flushTabSessionForWindow(window: BrowserWindow, trigger?: 'quit' 
   const startedAt = performance.now()
   const shellMounted = window.isDestroyed() || window.webContents.isDestroyed()
     || hasNativeBrowserShellMounted(window.webContents)
-  const result = await requestTabSessionFlush(window)
+  const { result, declineReason } = await requestTabSessionFlush(window)
   if (trigger) {
     reportTabSessionFlushResult(result, {
-      trigger, shellMounted, elapsedMs: performance.now() - startedAt, uptimeSeconds: process.uptime(),
+      trigger,
+      shellMounted,
+      elapsedMs: performance.now() - startedAt,
+      uptimeSeconds: process.uptime(),
+      ...(declineReason ? { declineReason } : {}),
     })
   }
   return result === 'flushed'
@@ -7257,14 +7263,14 @@ app.whenReady().then(async () => {
   const continueAfterImportRecovery = await acknowledgeSpaceImportRecovery({
     recover: recoverSettingsSpaceImports,
     acknowledge: async issue => {
-      const result = await dialog.showMessageBox({
+      const result = await duringNativeModal(() => dialog.showMessageBox({
         type: 'warning',
         ...spaceImportRecoveryMessage(issue),
         buttons: ['Continue with current data', 'Quit'],
         defaultId: 1,
         cancelId: 1,
         noLink: true,
-      })
+      }))
       return result.response === 0
     },
   })
@@ -7556,16 +7562,16 @@ app.whenReady().then(async () => {
           assets: nativeNuxAssets(),
           runWizard: options => runBrowserImportWizardWithOutcome({ ...options, forceChromeAccess: devForceChromeImportAccess }),
           reportOutcome: async outcome => {
-            await dialog.showMessageBox({ type: outcome.status === 'completed' ? 'info' : 'warning', ...nuxImportResultMessage(outcome, 'settings') })
+            await duringNativeModal(() => dialog.showMessageBox({ type: outcome.status === 'completed' ? 'info' : 'warning', ...nuxImportResultMessage(outcome, 'settings') }))
           },
         })
         refreshApplicationMenu()
         broadcastProfilesUpdated()
       } catch (error) {
-        await dialog.showMessageBox({
+        await duringNativeModal(() => dialog.showMessageBox({
           type: 'warning', message: 'Unable to import from another browser',
           detail: error instanceof Error ? error.message : 'Please try again.',
-        })
+        }))
       }
     },
     onPreferencesChanged: (updates) => {
