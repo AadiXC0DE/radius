@@ -23,7 +23,10 @@ test('Find native chrome: Swift and legacy views retain appearance, controls and
   }
   try {
     run('xcrun', ['swift', 'test', '--package-path', 'native/macos-native-browser-shell/src/swift',
-      '--scratch-path', scratch, '--configuration', 'release', '--jobs', '2',
+      // Debug: the same six XCTest cases pass, and the package compiles in ~35 s
+      // instead of ~2.5 min with whole-module release optimization (this one
+      // test held the macOS CI job for over three minutes).
+      '--scratch-path', scratch, '--configuration', 'debug',
       '--filter', 'RadiusNativeFindInPageTests'])
     const binary = join(scratch, 'legacy-appearance')
     run('clang++', ['-std=c++20', '-fobjc-arc', '-DNAPI_VERSION=8', '-I', headers,
