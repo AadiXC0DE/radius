@@ -120,7 +120,9 @@
     "test/windows/packaged-close-update-radius-e2e.test.mjs",
     "test/windows/page-window-drag-electron.test.mjs",
     "test/windows/private-quit-cancellation-electron.test.mjs",
-    "test/windows/quit-close-retention-radius-e2e.test.mjs",
+    "test/windows/quit-close-retention-private-first-two-spaces-radius-e2e.test.mjs",
+    "test/windows/quit-close-retention-private-last-one-space-radius-e2e.test.mjs",
+    "test/windows/quit-close-retention-private-last-two-spaces-radius-e2e.test.mjs",
     "test/windows/retained-space-quit-electron.test.mjs",
     "test/windows/terminal-space-quit-radius-e2e.test.mjs",
     "test/workos-auth/oauth-popup-completion-radius-e2e.test.mjs"
@@ -195,7 +197,9 @@
     "test/windows/packaged-close-update-radius-e2e.test.mjs",
     "test/windows/page-window-drag-electron.test.mjs",
     "test/windows/private-quit-cancellation-electron.test.mjs",
-    "test/windows/quit-close-retention-radius-e2e.test.mjs",
+    "test/windows/quit-close-retention-private-first-two-spaces-radius-e2e.test.mjs",
+    "test/windows/quit-close-retention-private-last-one-space-radius-e2e.test.mjs",
+    "test/windows/quit-close-retention-private-last-two-spaces-radius-e2e.test.mjs",
     "test/windows/retained-space-quit-electron.test.mjs",
     "test/windows/terminal-space-quit-radius-e2e.test.mjs"
   ],

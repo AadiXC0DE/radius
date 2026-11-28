@@ -68,3 +68,14 @@ test('the split current-window end-to-end files register every case exactly once
     assert.match(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'), new RegExp(`registerPart\\('${part}'\\)`))
   }
 })
+
+test('every quit-close retention scenario has its own listed end-to-end file', async () => {
+  const { scenarioNames } = await import('../lib/quit-close-retention-cases.mjs')
+  const { e2e } = JSON.parse(readFileSync(new URL('../macos-only.json', import.meta.url), 'utf8'))
+  assert.ok(scenarioNames.length > 0)
+  for (const name of scenarioNames) {
+    const file = `test/windows/quit-close-retention-${name}-radius-e2e.test.mjs`
+    assert.ok(e2e.includes(file), `${file} must be listed in test/macos-only.json e2e`)
+    assert.match(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'), new RegExp(`registerScenario\\('${name}'\\)`))
+  }
+})
