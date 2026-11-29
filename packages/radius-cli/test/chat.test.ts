@@ -92,7 +92,7 @@ test('chat send --watch: prints where to resume, waits for the turn to start, th
     assert.deepEqual(printed[0], { kind: 'radius.chat.sent', conversationId: 'conv-1', projectPath: '/p', tabId: 'tab_9', workspaceRevision: 3 })
     assert.deepEqual(printed.slice(1).map((line) => line.cursor), ['turn-a:0', 'turn-a:1', 'turn-a:2', 'turn-a:3'])
     assert.deepEqual(commands[0], {
-      resource: 'chat', verb: 'send', subject: 'Run the tests', values: [], options: { projectPath: '/p', timeoutMs: 10_000 },
+      resource: 'chat', verb: 'send', subject: 'Run the tests', values: [], options: { projectPath: '/p', timeoutMs: 25_000 },
     })
     // Every read after the first asks only for what came after the last cursor.
     assert.deepEqual(commands.slice(1).map((command) => command.options?.after), [undefined, undefined, 'turn-a:1', 'turn-a:2', 'turn-a:3'])

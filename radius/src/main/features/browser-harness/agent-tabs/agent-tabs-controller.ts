@@ -20,7 +20,7 @@ import {
 import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 import { isChatSurfaceUrl } from '../session/chat-surface-url.ts'
 
-const AGENT_TABS_TIMEOUT_MS = 8_000
+const AGENT_TABS_TIMEOUT_MS = 20_000
 const AGENT_TABS_LIFECYCLE_DEBUG_ENABLED =
   process.env.RADIUS_CHAT_DEBUG === '1' ||
   process.env.RADIUS_CHAT_SEND_DEBUG === '1'

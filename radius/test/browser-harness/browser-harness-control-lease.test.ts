@@ -212,4 +212,14 @@ test('a heartbeat timeout holds the lease only for a harness run whose host wind
   assert.equal(shouldHoldBrowserControlOnHeartbeatTimeout({ harnessMode: false, hostAlive: true }), false)
   assert.equal(isAgentHarnessMode({ INSPECTOR_AGENT_HARNESS: '1' }), true)
   assert.equal(isAgentHarnessMode({}), false)
+
+  // Contract check: scheduleBrowserControlExpiry in chat-turn-service.ts must wire
+  // shouldHoldBrowserControlOnHeartbeatTimeout so harness runs never lose browser
+  // control when heavy tab activity starves renderer heartbeats.
+  const service = await readFile(
+    new URL('../../src/main/lib/chat/chat-turn-service.ts', import.meta.url),
+    'utf8',
+  )
+  assert.match(service, /scheduleBrowserControlExpiry[\s\S]*shouldHoldBrowserControlOnHeartbeatTimeout\(\{/)
+  assert.match(service, /shouldHoldBrowserControlOnHeartbeatTimeout[\s\S]*reactivateBrowserHarnessControlLease\(active\.controlLease\)/)
 })

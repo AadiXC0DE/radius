@@ -78,11 +78,13 @@ import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-
 import {
   BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS,
   createBrowserHarnessControlLease,
+  isAgentHarnessMode,
   isBrowserHarnessControlLeaseActive,
   deactivateBrowserHarnessControlLease,
   reactivateBrowserHarnessControlLease,
   refreshBrowserHarnessControlLease,
   releaseBrowserHarnessControlLease,
+  shouldHoldBrowserControlOnHeartbeatTimeout,
 } from '@main/features/browser-harness/rpc/browser-harness-control-lease'
 import { agentTabsController } from '@main/features/browser-harness/agent-tabs/agent-tabs-controller'
 import { resolveBrowserControlDetachOutcome } from '@main/lib/chat/browser-control-detach-policy'
@@ -2499,10 +2501,30 @@ export class ChatTurnService {
 
   private scheduleBrowserControlExpiry(active: ActiveTurn): void {
     if (active.controlLeaseExpiry) clearTimeout(active.controlLeaseExpiry)
+    const harnessMode = isAgentHarnessMode()
+    const delayMs = harnessMode
+      ? Math.max(1_000, Math.floor(BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS / 2))
+      : BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS + 1
     active.controlLeaseExpiry = setTimeout(() => {
       active.controlLeaseExpiry = null
+      if (
+        this.activeByTurnId.has(active.turnId)
+        && shouldHoldBrowserControlOnHeartbeatTimeout({
+          harnessMode: isAgentHarnessMode(),
+          hostAlive: this.isTurnHostAlive(active),
+        })
+        && reactivateBrowserHarnessControlLease(active.controlLease)
+      ) {
+        logChatSendDebug('chat-turn-service:browser-control-held-harness-timeout', {
+          requestId: active.requestId,
+          turnId: active.turnId,
+          hostWebContentsId: active.webContents?.id ?? null,
+        })
+        this.scheduleBrowserControlExpiry(active)
+        return
+      }
       this.deactivateBrowserControl(active, 'heartbeat-timeout')
-    }, BROWSER_HARNESS_CONTROL_LEASE_GRACE_MS + 1)
+    }, delayMs)
     active.controlLeaseExpiry.unref()
   }
 

@@ -7449,6 +7449,17 @@ app.whenReady().then(async () => {
     return counts
   })
   downloadService.setDownloadDirectoryResolver(contents => {
+    const evalDownloadDir = process.env.INSPECTOR_AGENT_HARNESS === '1'
+      ? process.env.RADIUS_EVAL_DOWNLOAD_DIR?.trim()
+      : ''
+    if (evalDownloadDir) {
+      try {
+        mkdirSync(evalDownloadDir, { recursive: true })
+        return evalDownloadDir
+      } catch {
+        // Fall back to the Space download setting if the override path cannot be created.
+      }
+    }
     const window = BrowserWindow.fromWebContents(contents)
     const space = window && spaceForWindow(window)
     return space ? getSpaceDownloadSettings().get(space.id) : undefined

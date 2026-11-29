@@ -185,7 +185,7 @@ function serializeWindow(window: BrowserWindow): Record<string, unknown> {
   }
 }
 
-function routeToRenderer(window: BrowserWindow, command: RadiusAutomationCommand, timeoutMs = 15_000): Promise<unknown> {
+function routeToRenderer(window: BrowserWindow, command: RadiusAutomationCommand, timeoutMs = 25_000): Promise<unknown> {
   if (window.isDestroyed() || window.webContents.isDestroyed()) {
     return Promise.reject(Object.assign(new Error('Target window is unavailable'), { code: 'WINDOW_NOT_READY' }))
   }
@@ -255,7 +255,7 @@ async function executeCommand(
   const destination = command.verb === 'move' && typeof command.options?.spaceId === 'string'
     ? spaces.requireDestination(window, command.options.spaceId) : null
   const timeoutMs = typeof command.options?.timeoutMs === 'number' && Number.isFinite(command.options.timeoutMs)
-    ? Math.max(1, command.options.timeoutMs) : 15_000
+    ? Math.max(1, command.options.timeoutMs) : 25_000
   const result = await routeToRenderer(window, command, timeoutMs)
   return destination ? {
     ...(result as Record<string, unknown>),

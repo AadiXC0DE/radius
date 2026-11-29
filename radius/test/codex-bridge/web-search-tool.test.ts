@@ -131,3 +131,86 @@ test('a search cut short after its headers arrived is an error, not an empty suc
   assert.equal(result.success, false)
   assert.match(JSON.stringify(result.contentItems), /cancelled/)
 })
+
+test('web_search retries transient fetch failed errors with connection: close and surfaces cause on exhaustion', async (t) => {
+  const { executeHostedWebSearch } = await import('../../src/main/lib/pi/runtime-extension/web-search/execute.ts')
+  const seenHeaders: Array<Record<string, string>> = []
+  let attempts = 0
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: { headers: Record<string, string> }) => {
+    attempts += 1
+    seenHeaders.push({ ...init.headers })
+    if (attempts < 3) {
+      const err = new TypeError('fetch failed')
+      ;(err as Error & { cause?: unknown }).cause = Object.assign(
+        new Error('Client network socket disconnected before secure TLS connection was established'),
+        { code: 'ECONNRESET' },
+      )
+      throw err
+    }
+    return emptySearchResponse()
+  })
+  const ctx = {
+    hostedSearchTransport: { url: 'https://example.services.ai.azure.com/openai/v1/responses', modelId: 'gpt-6.1-sol', headers: { 'api-key': 'k' } },
+    webSearchRetryDelaysMs: [1, 1, 1],
+  } as unknown as Parameters<typeof executeHostedWebSearch>[4]
+
+  const ok = await executeHostedWebSearch('radius browser', 5, undefined, undefined, ctx)
+  assert.equal(attempts, 3)
+  assert.equal(seenHeaders[0].connection, undefined)
+  assert.equal(seenHeaders[1].connection, 'close')
+  assert.equal(seenHeaders[2].connection, 'close')
+  assert.ok(ok.content.length > 0)
+
+  // Exhausted retries include the underlying .cause instead of bare "fetch failed".
+  let failAttempts = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    failAttempts += 1
+    const err = new TypeError('fetch failed')
+    ;(err as Error & { cause?: unknown }).cause = Object.assign(
+      new Error('Client network socket disconnected before secure TLS connection was established'),
+      { code: 'ECONNRESET' },
+    )
+    throw err
+  })
+  await assert.rejects(
+    executeHostedWebSearch('radius browser', 5, undefined, undefined, ctx),
+    /fetch failed \(ECONNRESET: Client network socket disconnected/,
+  )
+  assert.equal(failAttempts, 4)
+
+  // Non-retryable HTTP 400/403 fails immediately on attempt 1 even if the error body mentions network/socket/tls.
+  let badAttempts = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    badAttempts += 1
+    return new Response('policy blocked: network socket tls denied', { status: 403 })
+  })
+  await assert.rejects(
+    executeHostedWebSearch('radius browser', 5, undefined, undefined, ctx),
+    /status 403/,
+  )
+  assert.equal(badAttempts, 1)
+
+  // A mid-stream disconnect while reading a 200 OK body retries instead of returning empty results.
+  let bodyAttempts = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    bodyAttempts += 1
+    if (bodyAttempts === 1) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => {
+          const err = new TypeError('terminated')
+          ;(err as Error & { cause?: unknown }).cause = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+          throw err
+        },
+      } as unknown as Response
+    }
+    return new Response(
+      'data: {"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"{\\"results\\":[{\\"title\\":\\"Radius\\",\\"url\\":\\"https://radiusbrowser.com\\",\\"snippet\\":\\"ok\\"}]}"}]}}\n\n',
+      { status: 200 },
+    )
+  })
+  const recovered = await executeHostedWebSearch('radius browser', 5, undefined, undefined, ctx)
+  assert.equal(bodyAttempts, 2)
+  assert.equal((recovered.details as { total_results: number }).total_results, 1)
+})

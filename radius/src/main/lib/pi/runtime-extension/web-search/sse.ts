@@ -23,8 +23,7 @@ export function extractSseDataBlocks(text: string): string[] {
   return blocks
 }
 
-export async function collectHostedSearchEvents(response: Response): Promise<unknown[]> {
-  const text = await readResponseText(response)
+export function parseHostedSearchEvents(text: string): unknown[] {
   const events: unknown[] = []
   for (const data of extractSseDataBlocks(text)) {
     try {
@@ -35,4 +34,8 @@ export async function collectHostedSearchEvents(response: Response): Promise<unk
     }
   }
   return events
+}
+
+export async function collectHostedSearchEvents(response: Response): Promise<unknown[]> {
+  return parseHostedSearchEvents(await response.text())
 }

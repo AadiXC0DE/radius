@@ -86,4 +86,5 @@ test('server propagates failed destination adoption without a successful receipt
   const f = fixture()
   f.reject()
   await assert.rejects(f.execute({ resource: 'group', verb: 'move', subject: 'group_source', options: { spaceId: 'work' } }), { code: 'COMMAND_CONFLICT' })
+  assert.equal(f.routes[0][2], 25_000)
 })

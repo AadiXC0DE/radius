@@ -41,7 +41,7 @@ test('move and space commands negotiate capabilities and preserve explicit desti
     })
     assert.deepEqual(received, {
       resource: entry.args[0], verb: entry.args[1], ...(entry.args[2] ? { subject: entry.args[2] } : {}), values: [],
-      options: { ...entry.options, windowId: 'window_1', timeoutMs: 10_000 },
+      options: { ...entry.options, windowId: 'window_1', timeoutMs: 25_000 },
     })
   }
 })

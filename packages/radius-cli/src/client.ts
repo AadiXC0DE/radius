@@ -97,7 +97,7 @@ export async function requestInstance(
   instance: RadiusAutomationInstanceDescriptor,
   method: RadiusAutomationRequest['method'],
   params: Record<string, unknown> = {},
-  timeoutMs = 10_000,
+  timeoutMs = 25_000,
 ): Promise<unknown> {
   return await new Promise((resolve, reject) => {
     const id = `cli-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`

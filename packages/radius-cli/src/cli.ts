@@ -99,12 +99,14 @@ function parseSize(value: string): number {
   return normalized
 }
 
+const DEFAULT_COMMAND_TIMEOUT_MS = 25_000
+
 function parse(argv: string[]): Parsed {
   if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
-    return { json: false, jsonl: false, launch: false, printCliVersion: true, timeoutMs: 10_000 }
+    return { json: false, jsonl: false, launch: false, printCliVersion: true, timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS }
   }
   if (argv.length === 0 || argv.includes('--help') || argv[0] === 'help') {
-    return { json: false, jsonl: false, launch: false, printCliVersion: false, timeoutMs: 10_000 }
+    return { json: false, jsonl: false, launch: false, printCliVersion: false, timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS }
   }
   if (argv[0] === 'version' || argv[0] === 'doctor') {
     const instanceFlag = argv.indexOf('--instance')
@@ -115,7 +117,7 @@ function parse(argv: string[]): Parsed {
       jsonl: false,
       launch: false,
       printCliVersion: false,
-      timeoutMs: 10_000,
+      timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS,
     }
   }
   const resource = argv[0]
@@ -131,7 +133,7 @@ function parse(argv: string[]): Parsed {
   let jsonl = false
   let launch = false
   let follow = false
-  let timeoutMs = 10_000
+  let timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS
   const args = resource === 'events' ? argv.slice(1) : argv.slice(2)
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]
