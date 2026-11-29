@@ -797,10 +797,23 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
     const conversationId = toStringValue(req.conversationId)
     switch (op) {
       case 'list': return await cloudVms.list()
-      case 'create': return await cloudVms.create({ name: toStringValue(req.name) ?? 'Cloud Mac', identityTier: req.identityTier as 'agent_only' | 'subset' | 'full' | undefined })
+      case 'listMachines': return await cloudVms.listMachines()
+      case 'create': return await cloudVms.create({ name: toStringValue(req.name) || undefined, identityTier: req.identityTier as 'agent_only' | 'subset' | 'full' | undefined })
       case 'wake': return await cloudVms.wake(toStringValue(req.vmId) ?? '')
       case 'stop': return await cloudVms.stop(toStringValue(req.vmId) ?? '')
       case 'delete': return await cloudVms.delete(toStringValue(req.vmId) ?? '')
+      case 'getHealth': return await cloudVms.getHealth(toStringValue(req.vmId) ?? '')
+      case 'getConversationMachine': return conversationId ? await cloudVms.getConversationMachine(conversationId) : null
+      case 'setInitialMachine':
+        return conversationId
+          ? await cloudVms.setInitialMachine({
+              conversationId,
+              kind: (toStringValue(req.kind) || 'local') as 'local' | 'other-mac' | 'cloud-mac',
+              name: toStringValue(req.name) || undefined,
+              target: toStringValue(req.target) || undefined,
+              vmId: toStringValue(req.vmId) || undefined,
+            })
+          : null
       case 'getTurnCredentials': return await cloudVms.getTurnCredentials(toStringValue(req.vmId) ?? '')
       case 'openWebRtcOffer': return await cloudVms.openWebRtcOffer({ vmId: toStringValue(req.vmId) ?? '', sdp: toStringValue(req.sdp) ?? '' })
       case 'sendWebRtcIce': return await cloudVms.sendWebRtcIce({ sessionId: toStringValue(req.sessionId) ?? '', candidate: toRecord(req.candidate) })
@@ -1140,6 +1153,9 @@ export function subscribeRadiusCoreBrowserShellPath(
       const isThisChat = (event: { conversationId: string | null }) => {
         const conversationId = (currentScope ? currentScope() : scope)?.chatConversationId
         return Boolean(conversationId) && event.conversationId === conversationId
+      }
+      if (kind === 'machine') {
+        return cloudVms.onMachineChanged((event) => { if (isThisChat(event)) emit(event) })
       }
       return cloudVms.onSessionChanged((event) => { if (isThisChat(event)) emit(event) })
     }

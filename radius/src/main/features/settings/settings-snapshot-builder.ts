@@ -8,6 +8,7 @@ import { syncSettingsRows, syncSettingsState } from '@main/features/sync/sync-se
 import { join } from 'node:path'
 import { release } from 'node:os'
 import { getRadiusConfig } from './radius-config'
+import { cloudVmController } from '@main/features/cloud-agents/cloud-vm-controller'
 import { resolveAgentRuntimeVersion } from '@main/lib/agent-runtime/binary-installer'
 
 import { app, session, type Session } from 'electron'
@@ -1617,6 +1618,15 @@ export async function buildNativeSettingsSnapshot(
               signIn: claudeOtherMacsSignInStatus,
               codexSignIn: codexOtherMacsSignInStatus,
               macNames: listRemoteHosts().map(host => host.name),
+              cloudMacs: cloudVmController.isEnabled()
+                ? await Promise.race([
+                    cloudVmController.listVms().catch(() => cloudVmController.getCachedVms()),
+                    new Promise<ReturnType<typeof cloudVmController.getCachedVms>>((resolve) =>
+                      setTimeout(() => resolve(cloudVmController.getCachedVms()), 3_000),
+                    ),
+                  ])
+                : [],
+              cloudMacsEnabled: cloudVmController.isEnabled(),
             }),
           ],
         }

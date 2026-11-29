@@ -74,6 +74,7 @@ import { remoteProjectOf } from '@main/lib/remote-macs/remote-project.ts'
 import { captureCodexPrompt } from './prompt-capture.ts'
 import { getRadiusSkillsDir } from '@main/lib/skills/skills-service.ts'
 import { RADIUS_BROWSER_USE_SKILL_ID } from '@main/lib/browser-use/skill-reference.ts'
+import { notifyCloudHostConversationChanged } from '@main/lib/remote-macs/host.ts'
 import { getCodexBridgeThreadStore, type CodexContextRecoveryReason, type CodexThreadLocation } from './thread-map.ts'
 import { CodexSubagentTracker } from './subagent-tracker.ts'
 import { SubagentStore } from '../chat/subagent-store.ts'
@@ -961,6 +962,20 @@ export function codexThreadLocationAtStart(conversationId: string, cwd: string):
 }
 
 /**
+ * Sets a fresh conversation's starting remote Mac for Codex before its first
+ * thread exists. No-op once a Codex thread ID is already stored.
+ */
+export function setInitialCodexLocation(conversationId: string, hostName: string | null, cwd?: string): boolean {
+  const store = getCodexBridgeThreadStore()
+  if (store.getCodexThreadId(conversationId)) return false
+  store.setLocation(
+    conversationId,
+    hostName && cwd ? { host: hostName, cwd, rolloutPath: '', homeRolloutPath: null } : null,
+  )
+  return true
+}
+
+/**
  * Under the eval harness (or on request) let the Codex app-server log its
  * request lifecycle at info level; the runner forwards those stderr lines into
  * the Radius process log as `[first-turn:timing]` entries.
@@ -1617,6 +1632,7 @@ async function moveCodexThreadAndContinue(args: {
       store.setLocation(request.conversationId, to
         ? arrivedLocation(to, destinationRollout, from ? previous?.homeRolloutPath ?? null : carry.rolloutPath)
         : null)
+      notifyCloudHostConversationChanged(request.conversationId, to ? findRemoteHost(to.host) : null)
       moved = true
     }
     note = [
@@ -1674,7 +1690,10 @@ async function moveCodexThreadAndContinue(args: {
   })
   // Codex never got the thread at the destination, so the copy where it came from is still the
   // whole conversation: it stays there, and the next message runs there.
-  if (moved && !arrived) store.setLocation(request.conversationId, previous)
+  if (moved && !arrived) {
+    store.setLocation(request.conversationId, previous)
+    notifyCloudHostConversationChanged(request.conversationId, previous ? findRemoteHost(previous.host) : null)
+  }
 }
 
 /** Where a thread's history file belongs under a Codex home on this Mac, when it was never here before. */

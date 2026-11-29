@@ -32,6 +32,7 @@ import {
   buildAttachedFilesPromptBlock,
   prepareFileAttachmentsForAgent,
 } from '@main/lib/chat/file-attachment-processing.ts'
+import { matchRemoteHost, notifyCloudHostConversationChanged } from '@main/lib/remote-macs/host.ts'
 import {
   classifyChatAttachmentKind,
   isImageAttachmentKind,
@@ -773,6 +774,18 @@ export class ClaudeCodeSessionManager {
   private setLocation(conversationId: string, location: SessionLocation | null): void {
     this.locations.set(conversationId, location)
     this.store().setLocation?.(conversationId, location)
+    const host = location ? matchRemoteHost(this.remoteSessions().hosts(), location.host) : null
+    notifyCloudHostConversationChanged(conversationId, host)
+  }
+
+  /**
+   * Sets a fresh conversation's starting remote Mac before its first turn runs.
+   * No-op once the conversation already has a Claude session ID.
+   */
+  setInitialRemoteLocation(conversationId: string, location: SessionLocation | null): boolean {
+    if (this.store().getClaudeSessionId(conversationId)) return false
+    this.setLocation(conversationId, location)
+    return true
   }
 
   private store(): ReturnType<NonNullable<ClaudeCodeSessionManagerHooks['sessionStore']>> {

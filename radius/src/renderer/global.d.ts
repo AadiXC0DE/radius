@@ -2681,10 +2681,20 @@ declare global {
       /** Cloud Mac VM lifecycle, TURN credentials, and WebRTC signaling (see viewer-contracts). */
       cloudVms?: {
         list: () => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmSummary[]>
-        create: (input: { name: string; identityTier?: 'agent_only' | 'subset' | 'full' }) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmSummary | null>
+        listMachines: () => Promise<import('@shared/cloud-agents/viewer-contracts').CloudMachinesSnapshot>
+        create: (input: { name?: string; identityTier?: 'agent_only' | 'subset' | 'full' }) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmSummary | null>
         wake: (vmId: string) => Promise<boolean>
         stop: (vmId: string) => Promise<boolean>
         delete: (vmId: string) => Promise<boolean>
+        getHealth: (vmId: string) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmHealthResult>
+        getConversationMachine: (conversationId: string) => Promise<import('@shared/cloud-agents/viewer-contracts').ConversationMachineState>
+        setInitialMachine: (input: {
+          conversationId: string
+          kind: 'local' | 'other-mac' | 'cloud-mac'
+          name?: string
+          target?: string
+          vmId?: string
+        }) => Promise<import('@shared/cloud-agents/viewer-contracts').ConversationMachineState>
         getTurnCredentials: (vmId: string) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmTurnCredentialsResult>
         openWebRtcOffer: (input: { vmId: string; sdp: string }) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcOfferResult>
         sendWebRtcIce: (input: { sessionId: string; candidate: Record<string, unknown> }) => Promise<boolean>
@@ -2694,6 +2704,7 @@ declare global {
         attachConversation: (input: { conversationId: string; vmId: string; vmName: string }) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession>
         detachConversation: (conversationId: string) => Promise<boolean>
         onSessionChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession) => void) => () => void
+        onMachineChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').ConversationMachineState) => void) => () => void
         onWebRtcIce: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcIceEvent) => void) => () => void
       }
 

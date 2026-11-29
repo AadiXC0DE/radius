@@ -16,8 +16,14 @@ import { hostCommand, identityGuard, remoteScriptLine, type RemoteHost } from '.
  * destination is a user's Mac mini over Amika or an `xnulinux` cloud VM in GCP.
  */
 export interface RemoteProcessHandle extends EventEmitter {
-  writeStdin(data: string): void
+  writeStdin(data: string | Buffer): void
+  endStdin?(): void
   kill(): void
+}
+
+export interface RemoteSpawnOptions {
+  /** Use base64-encoded chunks in both directions so binary streams (e.g. tar archives) stay byte-exact. */
+  binary?: boolean
 }
 
 export interface WebRtcSignalingSession {
@@ -27,11 +33,18 @@ export interface WebRtcSignalingSession {
   close(): void
 }
 
+export interface CloudVmHealthInfo {
+  vmId: string
+  hasTokens: boolean
+  desktopReady: boolean
+}
+
 export interface RemoteHostTransport {
   readonly kind: 'ssh-or-amika' | 'cloud-relay'
   readonly name: string
   exec(command: string, args?: readonly string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }>
-  spawn(command: string, args?: readonly string[]): Promise<RemoteProcessHandle>
+  spawn(command: string, args?: readonly string[], options?: RemoteSpawnOptions): Promise<RemoteProcessHandle>
+  health?(): Promise<CloudVmHealthInfo>
   launchRadius?(): Promise<boolean>
   openWebRtcSignaling?(): Promise<WebRtcSignalingSession>
   close(): void
@@ -110,7 +123,7 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
   let socket: MinimalWebSocketClient | null = null
   let connectPromise: Promise<MinimalWebSocketClient> | null = null
   const pendingRpc = new Map<string, { resolve: (env: Extract<RelayEnvelope, { type: 'rpc.response' }>) => void; reject: (err: Error) => void }>()
-  const activeHandles = new Map<string, { handle: RemoteProcessHandle; push: (event: 'stdout' | 'stderr' | 'exit', payload: string | number | null) => void }>()
+  const activeHandles = new Map<string, { handle: RemoteProcessHandle; push: (event: 'stdout' | 'stderr' | 'exit', payload: string | Buffer | number | null) => void }>()
   const webrtcWaiters = new Map<
     string,
     {
@@ -122,11 +135,11 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
 
   function createBufferedHandle(): {
     handle: RemoteProcessHandle
-    push: (event: 'stdout' | 'stderr' | 'exit', payload: string | number | null) => void
+    push: (event: 'stdout' | 'stderr' | 'exit', payload: string | Buffer | number | null) => void
   } {
     const handle = new EventEmitter() as RemoteProcessHandle
-    const bufferedStdout: string[] = []
-    const bufferedStderr: string[] = []
+    const bufferedStdout: Array<string | Buffer> = []
+    const bufferedStderr: Array<string | Buffer> = []
     let bufferedExit: { seen: boolean; code: number | null } = { seen: false, code: null }
 
     const origOn = handle.on.bind(handle)
@@ -163,8 +176,8 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
           handle.emit(event, payload)
           return
         }
-        if (event === 'stdout') bufferedStdout.push(String(payload))
-        else if (event === 'stderr') bufferedStderr.push(String(payload))
+        if (event === 'stdout') bufferedStdout.push(Buffer.isBuffer(payload) ? payload : String(payload))
+        else if (event === 'stderr') bufferedStderr.push(Buffer.isBuffer(payload) ? payload : String(payload))
         else bufferedExit = { seen: true, code: typeof payload === 'number' ? payload : null }
       },
     }
@@ -206,8 +219,9 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
         if (msg.type === 'stream.chunk') {
           const entry = activeHandles.get(msg.requestId)
           if (!entry) return
-          if (msg.stream === 'stdout') entry.push('stdout', msg.data)
-          else if (msg.stream === 'stderr') entry.push('stderr', msg.data)
+          const decoded = msg.encoding === 'base64' ? Buffer.from(msg.data, 'base64') : msg.data
+          if (msg.stream === 'stdout') entry.push('stdout', decoded)
+          else if (msg.stream === 'stderr') entry.push('stderr', decoded)
           else if (msg.stream === 'exit') {
             activeHandles.delete(msg.requestId)
             entry.push('exit', msg.exitCode ?? null)
@@ -263,20 +277,30 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
     command: string,
     args: readonly string[],
     onHandleCreated?: (handle: RemoteProcessHandle) => void,
+    spawnOpts?: RemoteSpawnOptions,
   ): Promise<RemoteProcessHandle> {
     const ws = await ensureConnected()
     const requestId = randomUUID()
     const entry = createBufferedHandle()
     const { handle } = entry
     activeHandles.set(requestId, entry)
-    handle.writeStdin = (data: string) => {
-      void sendRpc(ws, 'stdin', { targetRequestId: requestId, data }).catch(() => {})
+    const binary = spawnOpts?.binary === true
+    handle.writeStdin = (data: string | Buffer) => {
+      if (binary || Buffer.isBuffer(data)) {
+        const b64 = (Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8')).toString('base64')
+        void sendRpc(ws, 'stdin', { targetRequestId: requestId, data: b64, encoding: 'base64' }).catch(() => {})
+      } else {
+        void sendRpc(ws, 'stdin', { targetRequestId: requestId, data }).catch(() => {})
+      }
+    }
+    handle.endStdin = () => {
+      void sendRpc(ws, 'stdin', { targetRequestId: requestId, data: '', eof: true }).catch(() => {})
     }
     handle.kill = () => {
       void sendRpc(ws, 'kill', { targetRequestId: requestId }).catch(() => {})
     }
     onHandleCreated?.(handle)
-    const res = await sendRpc(ws, 'spawn', { command, args }, requestId)
+    const res = await sendRpc(ws, 'spawn', { command, args, ...(binary ? { binary: true } : {}) }, requestId)
     if (!res.ok) {
       activeHandles.delete(requestId)
       throw new Error(res.error ?? 'Cloud VM spawn failed')
@@ -288,8 +312,8 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
     kind: 'cloud-relay',
     name: options.name,
 
-    async spawn(command, args = []) {
-      return await startProcess(command, args)
+    async spawn(command, args = [], spawnOpts) {
+      return await startProcess(command, args, undefined, spawnOpts)
     },
 
     async exec(command, args = []) {
@@ -304,6 +328,18 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
       })
       const exitCode = await exitPromise
       return { exitCode, stdout, stderr }
+    },
+
+    async health(): Promise<CloudVmHealthInfo> {
+      const ws = await ensureConnected()
+      const res = await sendRpc(ws, 'health', {})
+      if (!res.ok) throw new Error(res.error ?? 'Cloud VM health check failed')
+      const r = (res.result ?? {}) as Partial<CloudVmHealthInfo>
+      return {
+        vmId: typeof r.vmId === 'string' ? r.vmId : options.vmId,
+        hasTokens: Boolean(r.hasTokens),
+        desktopReady: Boolean(r.desktopReady),
+      }
     },
 
     async launchRadius(): Promise<boolean> {

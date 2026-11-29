@@ -24,6 +24,7 @@ import {
   hostCommand,
   isAttachmentFolderName,
   listRemoteHosts,
+  matchRemoteHost,
   mirrorFolder,
   prepareHost,
   type ClaudePlace,
@@ -151,7 +152,7 @@ export class ClaudeCodeRemoteSessions {
 
   private host(name: string): RemoteHost {
     const host = this.deps.listHosts
-      ? this.deps.listHosts().find((entry) => entry.name === name) ?? null
+      ? matchRemoteHost(this.deps.listHosts(), name)
       : findRemoteHost(name, this.deps.env, { sshConfig: true })
     if (!host) {
       const known = this.hosts().map((entry) => entry.name)
@@ -167,7 +168,12 @@ export class ClaudeCodeRemoteSessions {
     return { prepared: await (this.deps.prepareHost ?? prepareHost)(host, plan), plan }
   }
 
-  private async auth(sessionEnv: NodeJS.ProcessEnv): Promise<RemoteClaudeAuth> {
+  private async auth(sessionEnv: NodeJS.ProcessEnv, host?: RemoteHost): Promise<RemoteClaudeAuth> {
+    // Cloud Macs never receive raw provider credentials from this Mac: `radius-vm-agent`
+    // injects short-lived rotated Egress Gateway tokens on the VM side.
+    if (host && (host.cloudVmId || host.target.startsWith('cloud:'))) {
+      return { env: {}, source: 'cloud-egress-proxy' }
+    }
     const auth = await (this.deps.resolveAuth ?? ((env) => resolveRemoteClaudeAuth(env, this.deps.env)))(sessionEnv)
     if (!auth) throw new Error(REMOTE_AUTH_MISSING_MESSAGE)
     return auth
@@ -190,7 +196,7 @@ export class ClaudeCodeRemoteSessions {
       const { prepared } = await this.prepare(host)
       const folder = await resolveFolderOnHost(host, to, prepared.home, { folderExists: this.deps.folderExists, foldersNear: this.deps.foldersNear })
       if (!folder.ok) return refused(folder.message)
-      await this.auth(sessionEnv)
+      await this.auth(sessionEnv, host)
       return { ok: true, location: { host: host.name, cwd: folder.cwd } }
     } catch (error) {
       return refused(error instanceof Error ? error.message : String(error))
@@ -208,7 +214,7 @@ export class ClaudeCodeRemoteSessions {
     skillFolders?: readonly string[]
   }): Promise<{ remote: ClaudeCodeRemoteSpawnConfig; state: RemoteSessionState }> {
     const host = this.host(args.location.host)
-    const [{ prepared, plan }, auth] = await Promise.all([this.prepare(host), this.auth(args.sessionEnv)])
+    const [{ prepared, plan }, auth] = await Promise.all([this.prepare(host), this.auth(args.sessionEnv, host)])
     const base = remoteBase(prepared.home)
     const mirror = this.deps.mirrorFolder ?? mirrorFolder
 

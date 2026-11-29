@@ -7,6 +7,7 @@ import { getSpaceDownloadSettings } from './space-download-settings'
 import { applySpaceSettingsAction } from './space-settings-actions'
 import { claudeOtherMacsSignIn } from './claude-other-macs-sign-in'
 import { codexOtherMacsSignIn } from './codex-other-macs-sign-in'
+import { cloudVmController } from '@main/features/cloud-agents/cloud-vm-controller'
 import { handleSyncSettingsAction } from '@main/features/sync/sync-settings'
 import { existsSync } from 'node:fs'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
@@ -1063,6 +1064,34 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
           void (focusedWindow ? dialog.showMessageBox(focusedWindow, failure) : dialog.showMessageBox(failure)).catch(() => {})
         })
       }
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+      return
+    }
+    case 'cloud-vm-action': {
+      void (async () => {
+        try {
+          if (action.operation === 'create') {
+            await cloudVmController.createVm({ name: cloudVmController.nextCloudMacName(), identityTier: 'agent_only' })
+          } else if (action.operation === 'wake' && action.vmId) {
+            await cloudVmController.wakeVm(action.vmId)
+          } else if (action.operation === 'stop' && action.vmId) {
+            await cloudVmController.stopVm(action.vmId)
+          } else if (action.operation === 'delete' && action.vmId) {
+            await cloudVmController.deleteVm(action.vmId)
+          }
+        } catch (error) {
+          const failure = {
+            type: 'error' as const,
+            icon: getRadiusDialogIcon(),
+            message: 'Cloud Mac action failed',
+            detail: error instanceof Error ? error.message : String(error),
+          }
+          const focusedWindow = BrowserWindow.getFocusedWindow()
+          void (focusedWindow ? dialog.showMessageBox(focusedWindow, failure) : dialog.showMessageBox(failure)).catch(() => {})
+        } finally {
+          scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
+        }
+      })()
       scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     }

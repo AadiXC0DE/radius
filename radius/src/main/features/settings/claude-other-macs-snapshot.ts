@@ -1,3 +1,4 @@
+import type { CloudVmSummary } from '@shared/cloud-agents/viewer-contracts'
 import type { NativeSettingsInfoRowSnapshot } from '@shared/settings/types'
 import type { RemoteSignInStatus } from '@main/lib/claude-code/remote-sign-in'
 import type { CodexOtherMacsSignInStatus } from '@main/lib/codex/other-macs-sign-in'
@@ -48,6 +49,54 @@ function signInRow(status: RemoteSignInStatus, formatDate: (time: number) => str
   }
 }
 
+function formatCloudVmTier(tier: CloudVmSummary['identityTier']): string {
+  if (tier === 'full') return 'Full identity'
+  if (tier === 'subset') return 'Subset'
+  return 'Agent-only'
+}
+
+function formatCloudVmState(state: CloudVmSummary['state']): string {
+  if (state === 'running') return 'Running'
+  if (state === 'stopped') return 'Asleep'
+  if (state === 'starting' || state === 'creating') return 'Starting'
+  if (state === 'stopping') return 'Stopping'
+  return state
+}
+
+function buildCloudMacRows(vms: readonly CloudVmSummary[], enabled: boolean): NativeSettingsInfoRowSnapshot[] {
+  const activeVms = vms.filter((vm) => vm.state !== 'pruned' && vm.state !== 'deleting' && vm.state !== 'creating_failed')
+  if (!enabled && activeVms.length === 0) return []
+  const rows: NativeSettingsInfoRowSnapshot[] = [
+    { id: 'cloud-macs-header', label: 'Cloud Macs', kind: 'section-header' },
+  ]
+  for (const vm of activeVms) {
+    const isRunning = vm.state === 'running'
+    const isStopped = vm.state === 'stopped'
+    const isTransitioning = vm.state === 'creating' || vm.state === 'starting' || vm.state === 'stopping'
+    rows.push({
+      id: `cloud-mac-${vm.id}`,
+      label: vm.name,
+      description: `${formatCloudVmState(vm.state)} · ${formatCloudVmTier(vm.identityTier)} · ${vm.gceZone}`,
+      ...(isTransitioning ? { statusAccessory: 'loading' as const } : {}),
+      ...(isRunning
+        ? { buttonLabel: 'Stop', actionPayload: { type: 'cloud-vm-action' as const, operation: 'stop' as const, vmId: vm.id } }
+        : isStopped
+          ? { buttonLabel: 'Wake', actionPayload: { type: 'cloud-vm-action' as const, operation: 'wake' as const, vmId: vm.id } }
+          : {}),
+    })
+  }
+  if (enabled) {
+    rows.push({
+      id: 'cloud-mac-create',
+      label: 'New Cloud Mac',
+      description: 'Provisions a single-tenant hosted macOS VM using short-lived egress proxy tokens (no raw credentials on the VM).',
+      buttonLabel: 'Create Cloud Mac',
+      actionPayload: { type: 'cloud-vm-action', operation: 'create' },
+    })
+  }
+  return rows
+}
+
 /**
  * Agents on other Macs: the switch, and below it how Claude Code and Codex
  * are signed in there. The sign-in rows appear only while the switch is on.
@@ -58,6 +107,8 @@ export function buildClaudeOtherMacsRows(options: {
   codexSignIn: CodexOtherMacsSignInStatus
   /** Names of the Macs added with `radius machine add`. */
   macNames: readonly string[]
+  cloudMacs?: readonly CloudVmSummary[]
+  cloudMacsEnabled?: boolean
   formatDate?: (time: number) => string
 }): NativeSettingsInfoRowSnapshot[] {
   const { preferences, macNames } = options
@@ -73,7 +124,10 @@ export function buildClaudeOtherMacsRows(options: {
       checkboxValue: preferences.claudeCodeOtherMacs,
       actionPayload: { type: 'update-preference', key: 'claudeCodeOtherMacs', value: !preferences.claudeCodeOtherMacs } },
   ]
-  if (!preferences.claudeCodeOtherMacs) return rows
+  if (!preferences.claudeCodeOtherMacs) {
+    rows.push(...buildCloudMacRows(options.cloudMacs ?? [], Boolean(options.cloudMacsEnabled)))
+    return rows
+  }
   rows.push(
     signInRow(options.signIn, formatDate),
     { id: 'claude-other-macs-lend-sign-in', label: 'Otherwise use this Mac’s Claude sign-in', kind: 'checkbox',
@@ -81,6 +135,7 @@ export function buildClaudeOtherMacsRows(options: {
       checkboxValue: preferences.claudeCodeLendSignIn,
       actionPayload: { type: 'update-preference', key: 'claudeCodeLendSignIn', value: !preferences.claudeCodeLendSignIn } },
     codexSignInRow(options.codexSignIn),
+    ...buildCloudMacRows(options.cloudMacs ?? [], Boolean(options.cloudMacsEnabled)),
   )
   return rows
 }

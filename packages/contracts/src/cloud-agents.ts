@@ -303,6 +303,7 @@ export type RelayEnvelope =
       vmId: string
       stream: 'stdout' | 'stderr' | 'exit'
       data: string
+      encoding?: 'utf8' | 'base64'
       exitCode?: number | null
     }
   | {

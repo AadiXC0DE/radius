@@ -181,6 +181,7 @@ import { buildSubagentPageUrl } from '@shared/chat/chat-url'
 import type { BrowserActivityFaviconTab } from './browser-activity-favicon'
 import { ChatLinkNavigationBoundary } from './chat-link-navigation-boundary'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
+import { ChatMachineDropdown } from './chat-machine-dropdown'
 import { ChatTextSelectionToolbar } from './chat-text-selection-toolbar'
 import { BrowserShellUserMessage } from './browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from './chat-error-banner'
@@ -1545,6 +1546,10 @@ export interface ChatComposerController {
   branchLifecycleStatus?: 'loading' | 'failed'
   branchProjectGit?: ChatBranchProjectGitClient
   branchProjectPath?: string | null
+  machineConversationId?: string | null
+  machineHasMessages?: boolean
+  onRequestMachineSwitch?: (prompt: string) => void
+  onMachineBusyChange?: (busy: boolean) => void
 }
 
 export interface ChatComposerCoreProps {
@@ -2689,6 +2694,14 @@ function ShellChatComposerControllerHost({
       removeConversation,
     ],
   )
+  const [machineSelectionBusy, setMachineSelectionBusy] = React.useState(false)
+  const handleRequestMachineSwitch = React.useCallback((prompt: string) => {
+    void (async () => {
+      const prepared = await prepareSendText(prompt, [])
+      if (prepared) await handleSendPrepared(prepared)
+    })().catch(() => undefined)
+  }, [handleSendPrepared, prepareSendText])
+
   const composerController = React.useMemo<ChatComposerController>(
     () => ({
       activityContent,
@@ -2698,7 +2711,7 @@ function ShellChatComposerControllerHost({
       isStreaming,
       enterDuringTurn,
       onStop: session.stop,
-      sendDisabled: false,
+      sendDisabled: machineSelectionBusy,
       projectContext: projectContextFeature,
       permissions: permissionsFeature,
       providers: modesFeature,
@@ -2716,18 +2729,26 @@ function ShellChatComposerControllerHost({
       showBranchDropdown,
       branchCopyToastContextKey: activeConversation.browserTabId,
       branchProjectPath: chatContext.identity.projectPath,
+      machineConversationId: activeConversation.conversation.id,
+      machineHasMessages: session.agentRuns.length > 0,
+      onRequestMachineSwitch: handleRequestMachineSwitch,
+      onMachineBusyChange: setMachineSelectionBusy,
     }),
     [
       activeConversation.browserTabId,
+      activeConversation.conversation.id,
+      session.agentRuns.length,
       activityContent,
       questionContent,
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
       enterDuringTurn,
+      handleRequestMachineSwitch,
       input,
       intelligenceFeature,
       isStreaming,
+      machineSelectionBusy,
       modelsFeature,
       modesFeature,
       permissionsFeature,
@@ -2758,15 +2779,23 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
   return (
     <div className="browser-shell-chat-composer-stack">
       {controller.connectBanner}
-      {showBranchDropdown ? (
+      {(showBranchDropdown || Boolean(controller.machineConversationId)) ? (
         <div className="newtab-controls chat-input-project-strip">
           <ChatBranchDropdown
             copyToastContextKey={controller.branchCopyToastContextKey}
             fallbackBranchName={controller.branchFallbackName}
-            lifecycleStatus={controller.branchLifecycleStatus}
+            lifecycleStatus={showBranchDropdown ? controller.branchLifecycleStatus : undefined}
             projectGit={controller.branchProjectGit}
-            projectPath={controller.branchProjectPath}
+            projectPath={showBranchDropdown ? controller.branchProjectPath : null}
           />
+          {controller.machineConversationId ? (
+            <ChatMachineDropdown
+              conversationId={controller.machineConversationId}
+              hasMessages={Boolean(controller.machineHasMessages)}
+              onRequestAgentSwitch={controller.onRequestMachineSwitch}
+              onBusyChange={controller.onMachineBusyChange}
+            />
+          ) : null}
         </div>
       ) : null}
       <ChatInput

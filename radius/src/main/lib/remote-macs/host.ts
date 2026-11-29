@@ -1,4 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import type { EventEmitter } from 'node:events'
+import type { Readable, Writable } from 'node:stream'
 import { addRemoteMachine, isMachineName, listRemoteMachines, listSshHosts, remoteCommandFor } from '@sandbox-technologies/radius-cli/machines'
 
 import type { AgentRuntimeDownloadPlan } from '@main/lib/agent-runtime/binary-installer.ts'
@@ -29,6 +31,34 @@ export interface RemoteHost {
    * the same Mac.
    */
   fromSshConfig?: true
+  /** Set when this host is a Radius-managed Cloud Mac (`cloud:<vmId>`). */
+  cloudVmId?: string
+  /** Last known Cloud Mac lifecycle state (e.g. `running`, `stopped`, `starting`). */
+  cloudVmState?: string
+}
+
+export interface ScriptChildHandle extends EventEmitter {
+  stdin: Writable | null
+  stdout: Readable | null
+  stderr: Readable | null
+  kill(signal?: NodeJS.Signals | number): boolean
+}
+
+export interface CloudHostBridge {
+  listCloudHosts(): RemoteHost[]
+  spawnCloudScript(vmId: string, script: string, name: string, args: readonly string[]): ScriptChildHandle
+  cloudHostCommand(vmId: string, commandLine: string): { program: string; args: string[] }
+  onConversationHostChanged?(conversationId: string, host: RemoteHost | null): void
+}
+
+let activeCloudHostBridge: CloudHostBridge | null = null
+
+export function registerCloudHostBridge(bridge: CloudHostBridge | null): void {
+  activeCloudHostBridge = bridge
+}
+
+export function notifyCloudHostConversationChanged(conversationId: string, host: RemoteHost | null): void {
+  activeCloudHostBridge?.onConversationHostChanged?.(conversationId, host)
 }
 
 const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u
@@ -81,6 +111,15 @@ export function listRemoteHosts(env: NodeJS.ProcessEnv = process.env, options: {
       hosts.set(host.name, host)
     }
   }
+  if (activeCloudHostBridge) {
+    try {
+      for (const cloudHost of activeCloudHostBridge.listCloudHosts()) {
+        if (!hosts.has(cloudHost.name)) hosts.set(cloudHost.name, cloudHost)
+      }
+    } catch {
+      // Cloud host listing failure must not break local/SSH remote Macs.
+    }
+  }
   for (const entry of (env.RADIUS_CLAUDE_REMOTE_HOSTS ?? '').split(',')) {
     const trimmed = entry.trim()
     if (!trimmed) continue
@@ -92,13 +131,20 @@ export function listRemoteHosts(env: NodeJS.ProcessEnv = process.env, options: {
   return [...hosts.values()]
 }
 
+/** Matches an exact host name first, then falls back to `target` or `cloudVmId`. */
+export function matchRemoteHost(hosts: readonly RemoteHost[], name: string): RemoteHost | null {
+  return hosts.find((host) => host.name === name)
+    ?? hosts.find((host) => host.target === name || (host.cloudVmId !== undefined && host.cloudVmId === name))
+    ?? null
+}
+
 /** With `sshConfig`, a host from the ssh config that is not added yet is found too (see `addHostForMoves`). */
 export function findRemoteHost(
   name: string,
   env: NodeJS.ProcessEnv = process.env,
   options: { sshConfig?: boolean } = {},
 ): RemoteHost | null {
-  return listRemoteHosts(env, options).find((host) => host.name === name) ?? null
+  return matchRemoteHost(listRemoteHosts(env, options), name)
 }
 
 /**
@@ -158,6 +204,10 @@ export async function addHostForMoves(
 
 /** The program and arguments that run `commandLine` on the host; never stops to ask a question. */
 export function hostCommand(host: RemoteHost, commandLine: string): { program: string; args: string[] } {
+  const cloudVmId = host.cloudVmId ?? parseCloudVmTarget(host.target)
+  if (cloudVmId && activeCloudHostBridge) {
+    return activeCloudHostBridge.cloudHostCommand(cloudVmId, commandLine)
+  }
   const connection = remoteCommandFor(host.target)
   return { program: connection.program, args: [...connection.args, commandLine] }
 }
@@ -206,9 +256,13 @@ export function identityGuard(machineId: string): string {
  */
 const HOST_READY_MARKER = 'radius-host-ready'
 
-function spawnAt(place: Place, script: string, name: string, args: readonly string[]): ChildProcess {
+function spawnAt(place: Place, script: string, name: string, args: readonly string[]): ScriptChildHandle {
   if (place === null) {
     return spawn('/bin/sh', ['-c', script, name, ...args], { stdio: ['pipe', 'pipe', 'pipe'] })
+  }
+  const cloudVmId = place.cloudVmId ?? parseCloudVmTarget(place.target)
+  if (cloudVmId && activeCloudHostBridge) {
+    return activeCloudHostBridge.spawnCloudScript(cloudVmId, script, name, args)
   }
   const guarded = place.machineId
     ? `${identityGuard(place.machineId)} echo ${HOST_READY_MARKER} >&2; ${script}`
@@ -223,7 +277,7 @@ function spawnAt(place: Place, script: string, name: string, args: readonly stri
  * or an unsaved host; for a saved Mac, when it has reported being that Mac
  * (false if it ended without saying so).
  */
-export function startScript(place: Place, script: string, name: string, args: readonly string[]): { child: ChildProcess; ready: Promise<boolean> } {
+export function startScript(place: Place, script: string, name: string, args: readonly string[]): { child: ScriptChildHandle; ready: Promise<boolean> } {
   const child = spawnAt(place, script, name, args)
   child.stdin?.on('error', () => {})
   return { child, ready: mayWrite(child, place) }
@@ -244,7 +298,7 @@ function withoutReadyMarker(stderr: string): string {
  * unsaved host, and for a saved Mac when it has reported being that Mac.
  * Resolves false if it ends without saying so.
  */
-function mayWrite(child: ChildProcess, place: Place): Promise<boolean> {
+function mayWrite(child: ScriptChildHandle, place: Place): Promise<boolean> {
   if (!place?.machineId) return Promise.resolve(true)
   return new Promise((resolve) => {
     let seen = ''
@@ -261,7 +315,7 @@ function mayWrite(child: ChildProcess, place: Place): Promise<boolean> {
   })
 }
 
-function collect(child: ChildProcess, timeoutMs: number): Promise<HostRunResult> {
+function collect(child: ScriptChildHandle, timeoutMs: number): Promise<HostRunResult> {
   return new Promise((resolve) => {
     let stdout = ''
     let stderr = ''

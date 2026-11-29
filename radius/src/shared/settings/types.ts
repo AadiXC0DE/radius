@@ -473,6 +473,12 @@ export type NativeSettingsAction =
       operation: 'sign-in' | 'cancel' | 'sign-out'
     }
   | {
+      // Manage Radius-hosted Cloud Macs (create, wake, stop, delete) from Settings -> AI -> Other Macs.
+      type: 'cloud-vm-action'
+      operation: 'create' | 'wake' | 'stop' | 'delete'
+      vmId?: string
+    }
+  | {
       type: 'update-content-blocking-preference'
       key: 'enabled' | 'blockAds' | 'blockTrackers' | 'blockCookieBanners'
       value: boolean

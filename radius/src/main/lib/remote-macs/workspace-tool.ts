@@ -18,7 +18,12 @@ export interface WorkspaceLocation {
 /** What the model is told the tool does, which Macs there are, and where the session is now. */
 export function switchWorkspaceDescription(hosts: readonly RemoteHost[], current?: WorkspaceLocation | null): string {
   const describe = (host: RemoteHost): string => {
-    const facts = [host.user ? `account ${host.user}` : null, host.hostname && host.hostname !== host.name ? `at ${host.hostname}` : null].filter(Boolean)
+    const facts = [
+      host.cloudVmId ? 'Cloud Mac' : null,
+      host.cloudVmState && host.cloudVmState !== 'running' ? host.cloudVmState : null,
+      host.user ? `account ${host.user}` : null,
+      host.hostname && host.hostname !== host.name ? `at ${host.hostname}` : null,
+    ].filter(Boolean)
     return facts.length > 0 ? `"${host.name}" (${facts.join(', ')})` : `"${host.name}"`
   }
   const added = hosts.filter((host) => !host.fromSshConfig)

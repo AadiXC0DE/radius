@@ -1043,11 +1043,22 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     },
     cloudVms: existingBrowserShell.cloudVms ?? {
       list: () => requestOne(client, 'agent.cloudVmAction', { op: 'list' }),
-      create: (input: { name: string; identityTier?: 'agent_only' | 'subset' | 'full' }) =>
+      listMachines: () => requestOne(client, 'agent.cloudVmAction', { op: 'listMachines' }),
+      create: (input: { name?: string; identityTier?: 'agent_only' | 'subset' | 'full' }) =>
         requestOne(client, 'agent.cloudVmAction', { op: 'create', ...input }),
       wake: (vmId: string) => requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'wake', vmId }),
       stop: (vmId: string) => requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'stop', vmId }),
       delete: (vmId: string) => requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'delete', vmId }),
+      getHealth: (vmId: string) => requestOne(client, 'agent.cloudVmAction', { op: 'getHealth', vmId }),
+      getConversationMachine: (conversationId: string) =>
+        requestOne(client, 'agent.cloudVmAction', { op: 'getConversationMachine', conversationId }),
+      setInitialMachine: (input: {
+        conversationId: string
+        kind: 'local' | 'other-mac' | 'cloud-mac'
+        name?: string
+        target?: string
+        vmId?: string
+      }) => requestOne(client, 'agent.cloudVmAction', { op: 'setInitialMachine', ...input }),
       getTurnCredentials: (vmId: string) => requestOne(client, 'agent.cloudVmAction', { op: 'getTurnCredentials', vmId }),
       openWebRtcOffer: (input: { vmId: string; sdp: string }) =>
         requestOne(client, 'agent.cloudVmAction', { op: 'openWebRtcOffer', ...input }),
@@ -1064,6 +1075,9 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
       onSessionChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession) => void) =>
         client.subscribe('agent.cloudVm', ['session'], (payload) =>
           callback(payload as import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession)),
+      onMachineChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').ConversationMachineState) => void) =>
+        client.subscribe('agent.cloudVm', ['machine'], (payload) =>
+          callback(payload as import('@shared/cloud-agents/viewer-contracts').ConversationMachineState)),
       onWebRtcIce: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcIceEvent) => void) =>
         client.subscribe('agent.cloudVm', ['ice'], (payload) =>
           callback(payload as import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcIceEvent)),

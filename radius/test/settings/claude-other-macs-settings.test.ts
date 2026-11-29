@@ -107,6 +107,42 @@ test('closing Settings cancels a sign-in left open in the browser, like the othe
   assert.match(router, /function cancelSettingsOAuthSignInFlows\(\)[\s\S]*?claudeOtherMacsSignIn\(\)\.cancel\(\)\n  codexOtherMacsSignIn\(\)\.cancel\(\)\n\}/)
 })
 
+test('Cloud Macs rows render under their own header and move onto the AI page', () => {
+  const rows = buildClaudeOtherMacsRows({
+    preferences: { claudeCodeOtherMacs: true, claudeCodeLendSignIn: false },
+    signIn: { state: 'signed-out' },
+    codexSignIn: { state: 'signed-out' },
+    macNames: ['mini'],
+    cloudMacsEnabled: true,
+    cloudMacs: [
+      {
+        id: 'vm_0123456789abcdef01234567',
+        name: 'Cloud Mac',
+        state: 'running',
+        identityTier: 'agent_only',
+        gceZone: 'us-central1-b',
+        createdAt: 1,
+        lastActiveAt: 2,
+      },
+    ],
+    formatDate,
+  })
+  const pane = (id: SettingsSectionId, paneRows: NativeSettingsPaneSnapshot['rows']): NativeSettingsPaneSnapshot => ({
+    id, label: id, title: id, toolbarLabel: id, toolbarIcon: 'gearshape', kind: 'rows', rows: paneRows,
+  })
+  const panes = {
+    account: pane('account', []), tabs: pane('tabs', []), privacy: pane('privacy', []), about: pane('about', []),
+    chat: pane('chat', []),
+    advanced: pane('advanced', [{ id: 'radius-config', label: 'Open config.toml' }, ...rows]),
+  } as Record<SettingsSectionId, NativeSettingsPaneSnapshot>
+  arrangeNativeSettingsPanes(panes)
+  const chatRowIds = panes.chat.rows!.map(r => r.id)
+  assert.ok(chatRowIds.includes('cloud-macs-header'))
+  assert.ok(chatRowIds.includes('cloud-mac-vm_0123456789abcdef01234567'))
+  assert.ok(chatRowIds.includes('cloud-mac-create'))
+  assert.deepEqual(panes.advanced.rows!.map(r => r.id), ['radius-config'])
+})
+
 test('Settings redraws when the browser part of a sign-in ends, so a stale Cancel is not left on screen', () => {
   const router = readFileSync(new URL('../../src/main/features/settings/settings-router.ts', import.meta.url), 'utf8')
   assert.match(router, /const redraw = \(\) => scheduleMacPresenterRefresh\(\{ harnessAuthMode: 'cached' \}\)\n\s+void signIn\.signIn\(\{ onSaving: redraw \}\)/)

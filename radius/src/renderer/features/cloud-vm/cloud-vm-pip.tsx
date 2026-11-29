@@ -103,6 +103,7 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   const [controlling, setControlling] = React.useState(false)
   const [hidden, setHidden] = React.useState(false)
   const [connectAttempt, setConnectAttempt] = React.useState(0)
+  const [readyVmKey, setReadyVmKey] = React.useState<string | null>(null)
   const [availableVm, setAvailableVm] = React.useState<CloudVmSummary | null>(null)
   const [attachingVm, setAttachingVm] = React.useState(false)
   const [connState, setConnState] = React.useState<CloudVmConnectionState>('connecting')
@@ -149,12 +150,53 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
     return () => observer.disconnect()
   }, [hasSession, hidden])
 
-  // Establish ONE persistent WebRTC connection per attached VM while visible;
-  // switching between PiP and Takeover keeps the same `<video>` and peer alive.
+  // Wait for hosted macOS Dock & Finder (`desktopReady`) on cold boots so the viewer
+  // shows a clean "Starting macOS…" state instead of the pre-loginwindow backdrop.
+  // Keying readiness by `${activeVmId}:${connectAttempt}` guarantees each new VM
+  // starts in the waiting state before WebRTC connects.
   const activeVmId = session && !hidden ? session.vmId : null
+  const currentVmKey = activeVmId ? `${activeVmId}:${connectAttempt}` : null
+  const hasHealthApi = Boolean(window.browserShell?.cloudVms?.getHealth)
+  const desktopReady = !hasHealthApi || (currentVmKey !== null && readyVmKey === currentVmKey)
+
+  React.useEffect(() => {
+    const api = window.browserShell?.cloudVms
+    if (!activeVmId || !currentVmKey || !api?.getHealth) {
+      return undefined
+    }
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const deadline = Date.now() + 65_000
+
+    const poll = async () => {
+      try {
+        const health = await api.getHealth(activeVmId)
+        if (cancelled) return
+        if (health.desktopReady || Date.now() >= deadline) {
+          setReadyVmKey(currentVmKey)
+          return
+        }
+      } catch {
+        if (cancelled) return
+        // Fall through to WebRTC connect if health RPC is unavailable.
+        setReadyVmKey(currentVmKey)
+        return
+      }
+      timer = setTimeout(() => { void poll() }, 2_500)
+    }
+
+    void poll()
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [activeVmId, currentVmKey])
+
+  // Establish ONE persistent WebRTC connection per attached VM once the desktop is ready;
+  // switching between PiP and Takeover keeps the same `<video>` and peer alive.
   React.useEffect(() => {
     const videoEl = videoRef.current
-    if (!activeVmId || !videoEl) return undefined
+    if (!activeVmId || !videoEl || !desktopReady) return undefined
     setConnState('connecting')
     setConnError(null)
     const handle = connectCloudVmWebRtc({
@@ -171,7 +213,7 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
       rtcRef.current = null
       handle.close()
     }
-  }, [activeVmId, connectAttempt])
+  }, [activeVmId, connectAttempt, desktopReady])
 
   // Always release held modifiers when window loses focus or user returns control.
   React.useEffect(() => {
@@ -415,12 +457,14 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   }
 
   const isTakeover = mode === 'takeover'
-  const connectionMessage = connState === 'failed'
-    ? (connError || 'Disconnected')
-    : connState === 'disconnected'
-      ? 'Disconnected'
-      : 'Connecting…'
-  const visorLabel = connState !== 'connected'
+  const connectionMessage = !desktopReady
+    ? 'Starting macOS…'
+    : connState === 'failed'
+      ? (connError || 'Disconnected')
+      : connState === 'disconnected'
+        ? 'Disconnected'
+        : 'Connecting…'
+  const visorLabel = (!desktopReady || connState !== 'connected')
     ? connectionMessage
     : isTakeover
       ? controlling
@@ -498,7 +542,7 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
         />
 
         {/* Subtle connecting/offline placeholder */}
-        {connState !== 'connected' ? (
+        {(!desktopReady || connState !== 'connected') ? (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-neutral-950/70 text-white/85">
             <Monitor className="h-6 w-6 text-white/70" strokeWidth={1.75} aria-hidden />
             <span className="text-xs font-medium">{session.vmName}</span>

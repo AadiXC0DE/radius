@@ -1,8 +1,25 @@
-import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Server as NetServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { app, ipcMain, webContents as allWebContents } from 'electron'
 
+import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createCloudAgentsClient, cloudAgentsBaseUrl, type CloudAgentsClient } from '@main/lib/cloud-agents/client'
+import { setInitialCodexLocation } from '@main/lib/codex/codex-bridge-runner'
+import {
+  CLOUD_VM_TARGET_PREFIX,
+  listRemoteHosts,
+  parseCloudVmTarget,
+  registerCloudHostBridge,
+  runScript,
+  shellQuote,
+  type RemoteHost,
+  type ScriptChildHandle,
+} from '@main/lib/remote-macs/host'
 import {
   createCloudRelayHostTransport,
   type MinimalWebSocketClient,
@@ -15,22 +32,31 @@ import {
   CLOUD_VM_CREATE_CHANNEL,
   CLOUD_VM_DELETE_CHANNEL,
   CLOUD_VM_DETACH_CONVERSATION_CHANNEL,
+  CLOUD_VM_GET_MACHINE_CHANNEL,
   CLOUD_VM_GET_SESSION_CHANNEL,
   CLOUD_VM_GET_TURN_CHANNEL,
+  CLOUD_VM_HEALTH_CHANNEL,
   CLOUD_VM_LAUNCH_RADIUS_CHANNEL,
   CLOUD_VM_LIST_CHANNEL,
+  CLOUD_VM_LIST_MACHINES_CHANNEL,
+  CLOUD_VM_MACHINE_CHANGED_EVENT,
   CLOUD_VM_SESSION_CHANGED_EVENT,
+  CLOUD_VM_SET_INITIAL_MACHINE_CHANNEL,
   CLOUD_VM_STOP_CHANNEL,
   CLOUD_VM_WAKE_CHANNEL,
   CLOUD_VM_WEBRTC_CLOSE_CHANNEL,
   CLOUD_VM_WEBRTC_ICE_EVENT,
   CLOUD_VM_WEBRTC_ICE_SEND_CHANNEL,
   CLOUD_VM_WEBRTC_OFFER_CHANNEL,
+  type CloudMachineOption,
+  type CloudMachinesSnapshot,
+  type CloudVmHealthResult,
   type CloudVmIceServer,
   type CloudVmSummary,
   type CloudVmTurnCredentialsResult,
   type CloudVmViewerSession,
   type CloudVmWebRtcOfferResult,
+  type ConversationMachineState,
 } from '@shared/cloud-agents/viewer-contracts'
 
 export const DEFAULT_CLOUD_AGENTS_URL = 'https://cloud-agents.radiusbrowser.com'
@@ -97,12 +123,321 @@ function broadcastEvent(channel: string, payload: unknown): void {
   }
 }
 
+/** Decodes JWT `sub` claim locally (for cache invalidation across account switches). */
+function extractJwtSubject(token: string): string | null {
+  try {
+    const parts = token.split('.')
+    if (parts.length !== 3 || !parts[1]) return null
+    const parsed = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as { sub?: unknown }
+    return typeof parsed.sub === 'string' && parsed.sub.length > 0 ? parsed.sub : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Stable, immutable agent-facing host name for a Cloud Mac that never shifts
+ * when sibling VMs are added or deleted.
+ */
+function stableCloudVmHostName(vm: Pick<CloudVmSummary, 'id' | 'name'>): string {
+  return `${vm.name} (${vm.id.slice(-4)})`
+}
+
+const STDIO_BRIDGE_CLIENT_CJS = `'use strict';
+const fs = require('node:fs');
+const net = require('node:net');
+const [socketPath, tokenPath, vmId, ...cmdParts] = process.argv.slice(2);
+const commandLine = cmdParts.join(' ');
+const token = fs.readFileSync(tokenPath, 'utf8').trim();
+const sock = net.createConnection(socketPath);
+let buf = '';
+let exited = false;
+const send = (obj) => { if (!sock.destroyed) sock.write(JSON.stringify(obj) + '\\n'); };
+sock.on('connect', () => {
+  send({ t: 'start', token, vmId, commandLine });
+  process.stdin.on('data', (chunk) => send({ t: 'stdin', b64: Buffer.from(chunk).toString('base64') }));
+  process.stdin.on('end', () => send({ t: 'eof' }));
+  process.stdin.resume();
+});
+sock.on('data', (chunk) => {
+  buf += chunk.toString('utf8');
+  for (let nl = buf.indexOf('\\n'); nl >= 0; nl = buf.indexOf('\\n')) {
+    const line = buf.slice(0, nl);
+    buf = buf.slice(nl + 1);
+    if (!line) continue;
+    try {
+      const msg = JSON.parse(line);
+      if (msg.t === 'stdout') process.stdout.write(Buffer.from(msg.b64, 'base64'));
+      else if (msg.t === 'stderr') process.stderr.write(Buffer.from(msg.b64, 'base64'));
+      else if (msg.t === 'exit') { exited = true; process.exit(typeof msg.code === 'number' ? msg.code : 1); }
+    } catch {}
+  }
+});
+sock.on('close', () => { if (!exited) process.exit(1); });
+sock.on('error', (err) => { process.stderr.write(String(err) + '\\n'); process.exit(1); });
+process.on('SIGTERM', () => { send({ t: 'kill' }); });
+process.on('SIGINT', () => { send({ t: 'kill' }); });
+`
+
 class CloudVmController {
   private client: CloudAgentsClient | null = null
   private relayWsUrl: string | null = null
+  private lastAccountSub: string | null = null
+  private cachedVms: CloudVmSummary[] = []
   private readonly transports = new Map<string, RemoteHostTransport>()
   private readonly rtcSessions = new Map<string, { vmId: string; rtc: WebRtcSignalingSession }>()
   private readonly conversationSessions = new Map<string, CloudVmViewerSession>()
+  private readonly conversationMachines = new Map<string, ConversationMachineState>()
+  private stdioBridge: { server: NetServer; socketPath: string; tokenPath: string; scriptPath: string; launcherPath: string; token: string } | null = null
+
+  isEnabled(): boolean {
+    return resolveControlPlaneBaseUrl() !== null
+  }
+
+  private clearAccountState(): void {
+    this.cachedVms = []
+    this.client = null
+    this.relayWsUrl = null
+    this.lastAccountSub = null
+    for (const transport of this.transports.values()) transport.close()
+    this.transports.clear()
+    for (const entry of this.rtcSessions.values()) entry.rtc.close()
+    this.rtcSessions.clear()
+    for (const [conversationId] of [...this.conversationSessions.entries()]) {
+      this.detachConversation(conversationId)
+    }
+  }
+
+  private ensureStdioBridge(): { socketPath: string; tokenPath: string; launcherPath: string } {
+    if (this.stdioBridge) {
+      return {
+        socketPath: this.stdioBridge.socketPath,
+        tokenPath: this.stdioBridge.tokenPath,
+        launcherPath: this.stdioBridge.launcherPath,
+      }
+    }
+    const id = `${process.pid}-${randomBytes(6).toString('hex')}`
+    const socketPath = join(tmpdir(), `radius-cloud-stdio-${id}.sock`)
+    const tokenPath = join(tmpdir(), `radius-cloud-stdio-${id}.tok`)
+    const scriptPath = join(tmpdir(), `radius-cloud-stdio-${id}.cjs`)
+    const launcherPath = join(tmpdir(), `radius-cloud-exec-${id}.sh`)
+    const token = randomBytes(32).toString('hex')
+    writeFileSync(tokenPath, token, { mode: 0o600 })
+    writeFileSync(scriptPath, STDIO_BRIDGE_CLIENT_CJS, { mode: 0o600 })
+    writeFileSync(
+      launcherPath,
+      `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${shellQuote(process.execPath)} ${shellQuote(scriptPath)} "$@"\n`,
+      { mode: 0o700 },
+    )
+
+    const tokenBuf = Buffer.from(token, 'utf8')
+    const server = createServer((conn) => {
+      let buf = ''
+      let remoteHandle: import('@main/lib/remote-macs/transport').RemoteProcessHandle | null = null
+      let cancelled = false
+      const pendingStdin: Buffer[] = []
+      let pendingEof = false
+      const sendFrame = (obj: Record<string, unknown>) => {
+        if (!conn.destroyed) conn.write(`${JSON.stringify(obj)}\n`)
+      }
+      const cancelRemote = () => {
+        cancelled = true
+        remoteHandle?.kill()
+      }
+
+      conn.on('data', (chunk) => {
+        buf += chunk.toString('utf8')
+        for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+          const line = buf.slice(0, nl)
+          buf = buf.slice(nl + 1)
+          if (!line) continue
+          let msg: { t?: string; token?: string; vmId?: string; commandLine?: string; b64?: string }
+          try {
+            msg = JSON.parse(line) as typeof msg
+          } catch {
+            continue
+          }
+          if (msg.t === 'start') {
+            const supplied = Buffer.from(String(msg.token ?? ''), 'utf8')
+            if (supplied.length !== tokenBuf.length || !timingSafeEqual(supplied, tokenBuf) || !msg.vmId) {
+              sendFrame({ t: 'stderr', b64: Buffer.from('Unauthorized cloud stdio bridge\n').toString('base64') })
+              sendFrame({ t: 'exit', code: 1 })
+              conn.end()
+              return
+            }
+            const targetVmId = msg.vmId
+            const cmdLine = String(msg.commandLine ?? '')
+            void (async () => {
+              try {
+                const transport = await this.getTransport(targetVmId)
+                if (cancelled) return
+                const handle = await transport.spawn('/bin/sh', ['-c', cmdLine], { binary: true })
+                if (cancelled) {
+                  handle.kill()
+                  return
+                }
+                remoteHandle = handle
+                for (const data of pendingStdin.splice(0)) handle.writeStdin(data)
+                if (pendingEof) handle.endStdin?.()
+                handle.on('stdout', (c: string | Buffer) => {
+                  const b = Buffer.isBuffer(c) ? c : Buffer.from(c, 'utf8')
+                  sendFrame({ t: 'stdout', b64: b.toString('base64') })
+                })
+                handle.on('stderr', (c: string | Buffer) => {
+                  const b = Buffer.isBuffer(c) ? c : Buffer.from(c, 'utf8')
+                  sendFrame({ t: 'stderr', b64: b.toString('base64') })
+                })
+                handle.once('exit', (code: number | null) => {
+                  sendFrame({ t: 'exit', code: code ?? 0 })
+                  conn.end()
+                })
+              } catch (err) {
+                if (cancelled) return
+                const text = `${err instanceof Error ? err.message : String(err)}\n`
+                sendFrame({ t: 'stderr', b64: Buffer.from(text).toString('base64') })
+                sendFrame({ t: 'exit', code: 1 })
+                conn.end()
+              }
+            })()
+          } else if (msg.t === 'stdin' && typeof msg.b64 === 'string') {
+            const data = Buffer.from(msg.b64, 'base64')
+            if (remoteHandle) remoteHandle.writeStdin(data)
+            else pendingStdin.push(data)
+          } else if (msg.t === 'eof') {
+            if (remoteHandle) remoteHandle.endStdin?.()
+            else pendingEof = true
+          } else if (msg.t === 'kill') {
+            cancelRemote()
+          }
+        }
+      })
+      conn.on('close', cancelRemote)
+      conn.on('error', cancelRemote)
+    })
+
+    server.listen(socketPath, () => {
+      try { chmodSync(socketPath, 0o600) } catch { /* ignore */ }
+    })
+    server.unref()
+
+    const cleanupBridge = () => {
+      try { server.close() } catch { /* ignore */ }
+      for (const p of [socketPath, tokenPath, scriptPath, launcherPath]) {
+        try { rmSync(p, { force: true }) } catch { /* ignore */ }
+      }
+    }
+    app.once('will-quit', cleanupBridge)
+
+    this.stdioBridge = { server, socketPath, tokenPath, scriptPath, launcherPath, token }
+    return { socketPath, tokenPath, launcherPath }
+  }
+
+  cloudHostCommand(vmId: string, commandLine: string): { program: string; args: string[] } {
+    const bridge = this.ensureStdioBridge()
+    return {
+      program: bridge.launcherPath,
+      args: [bridge.socketPath, bridge.tokenPath, vmId, commandLine],
+    }
+  }
+
+  getCachedVms(): CloudVmSummary[] {
+    return this.cachedVms
+  }
+
+  nextCloudMacName(): string {
+    const activeNames = new Set(
+      this.cachedVms
+        .filter((vm) => vm.state !== 'pruned' && vm.state !== 'deleting' && vm.state !== 'creating_failed')
+        .map((vm) => vm.name),
+    )
+    if (!activeNames.has('Cloud Mac')) return 'Cloud Mac'
+    for (let i = 2; i < 100; i++) {
+      const candidate = `Cloud Mac ${i}`
+      if (!activeNames.has(candidate)) return candidate
+    }
+    return `Cloud Mac ${randomBytes(2).toString('hex')}`
+  }
+
+  getCachedCloudHosts(): RemoteHost[] {
+    const active = this.cachedVms.filter(
+      (vm) => vm.state !== 'pruned' && vm.state !== 'deleting' && vm.state !== 'creating_failed',
+    )
+    return active.map((vm) => ({
+      name: stableCloudVmHostName(vm),
+      target: `${CLOUD_VM_TARGET_PREFIX}${vm.id}`,
+      cloudVmId: vm.id,
+      cloudVmState: vm.state,
+    }))
+  }
+
+  spawnCloudScript(vmId: string, script: string, name: string, args: readonly string[]): ScriptChildHandle {
+    const emitter = new EventEmitter()
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const stderr = new PassThrough()
+    let remoteKill: (() => void) | null = null
+    let killed = false
+    const bufferedStdin: Buffer[] = []
+    let stdinEnded = false
+    let writeRemote: ((chunk: Buffer) => void) | null = null
+    let endRemote: (() => void) | null = null
+
+    stdin.on('data', (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8')
+      if (writeRemote) writeRemote(buf)
+      else bufferedStdin.push(buf)
+    })
+    stdin.on('end', () => {
+      stdinEnded = true
+      endRemote?.()
+    })
+
+    const proc: ScriptChildHandle = Object.assign(emitter, {
+      stdin,
+      stdout,
+      stderr,
+      kill: () => {
+        killed = true
+        remoteKill?.()
+        return true
+      },
+    })
+
+    void (async () => {
+      try {
+        const transport = await this.getTransport(vmId)
+        if (killed) {
+          emitter.emit('close', null)
+          return
+        }
+        const handle = await transport.spawn('/bin/sh', ['-c', script, name, ...args], { binary: true })
+        remoteKill = () => handle.kill()
+        if (killed) {
+          handle.kill()
+          emitter.emit('close', null)
+          return
+        }
+        writeRemote = (buf) => handle.writeStdin(buf)
+        endRemote = () => handle.endStdin?.()
+        for (const pending of bufferedStdin.splice(0)) handle.writeStdin(pending)
+        if (stdinEnded) handle.endStdin?.()
+        handle.on('stdout', (chunk: string | Buffer) => stdout.write(chunk))
+        handle.on('stderr', (chunk: string | Buffer) => stderr.write(chunk))
+        handle.once('exit', (code: number | null) => {
+          stdout.end()
+          stderr.end()
+          emitter.emit('close', code)
+        })
+      } catch (error) {
+        stderr.end(error instanceof Error ? error.message : String(error))
+        stdout.end()
+        emitter.emit('error', error instanceof Error ? error : new Error(String(error)))
+        emitter.emit('close', 1)
+      }
+    })()
+
+    return proc
+  }
 
   private ensureClient(): { client: CloudAgentsClient; baseUrl: string } {
     const baseUrl = resolveControlPlaneBaseUrl()
@@ -226,13 +561,24 @@ class CloudVmController {
 
   async listVms(): Promise<CloudVmSummary[]> {
     const baseUrl = resolveControlPlaneBaseUrl()
-    if (!baseUrl) return []
+    if (!baseUrl) {
+      this.clearAccountState()
+      return []
+    }
     const token = await resolveAccessToken()
-    if (!token) return []
+    if (!token) {
+      this.clearAccountState()
+      return []
+    }
+    const sub = extractJwtSubject(token)
+    if (this.lastAccountSub && sub && this.lastAccountSub !== sub) {
+      this.clearAccountState()
+    }
+    this.lastAccountSub = sub
     const { client } = this.ensureClient()
     const status = await client.status()
     if (status.relayWsUrl) this.relayWsUrl = status.relayWsUrl.replace(/\/$/, '')
-    return status.vms.map((v) => ({
+    this.cachedVms = status.vms.map((v) => ({
       id: v.id,
       name: v.name,
       state: v.state,
@@ -241,6 +587,33 @@ class CloudVmController {
       createdAt: v.createdAt,
       lastActiveAt: v.lastActiveAt,
     }))
+    return this.cachedVms
+  }
+
+  async listMachines(): Promise<CloudMachinesSnapshot> {
+    const enabled = this.isEnabled()
+    const vms = await this.listVms().catch(() => this.cachedVms)
+    const otherMacs: CloudMachineOption[] = listRemoteHosts()
+      .filter((host) => !host.cloudVmId && !parseCloudVmTarget(host.target))
+      .map((host) => ({
+        kind: 'other-mac' as const,
+        name: host.name,
+        target: host.target,
+      }))
+    const activeCloud = vms.filter(
+      (vm) => vm.state !== 'pruned' && vm.state !== 'deleting' && vm.state !== 'creating_failed',
+    )
+    const cloudMacs: CloudMachineOption[] = activeCloud.map((vm) => ({
+      kind: 'cloud-mac' as const,
+      name: stableCloudVmHostName(vm),
+      target: `${CLOUD_VM_TARGET_PREFIX}${vm.id}`,
+      vmId: vm.id,
+      state: vm.state,
+    }))
+    return {
+      enabled,
+      machines: [...otherMacs, ...cloudMacs],
+    }
   }
 
   async createVm(input: { name: string; identityTier?: 'agent_only' | 'subset' | 'full' }): Promise<CloudVmSummary | null> {
@@ -249,6 +622,15 @@ class CloudVmController {
       name: input.name,
       identityTier: input.identityTier ?? 'agent_only',
     })
+    this.cachedVms = res.vms.map((v) => ({
+      id: v.id,
+      name: v.name,
+      state: v.state,
+      identityTier: v.identityTier,
+      gceZone: v.gceZone,
+      createdAt: v.createdAt,
+      lastActiveAt: v.lastActiveAt,
+    }))
     const vm = res.vm
     if (!vm) return null
     return {
@@ -264,21 +646,66 @@ class CloudVmController {
 
   async wakeVm(vmId: string): Promise<void> {
     const { client } = this.ensureClient()
-    await client.wakeCloudVm(vmId)
+    const res = await client.wakeCloudVm(vmId)
+    this.cachedVms = res.vms.map((v) => ({
+      id: v.id,
+      name: v.name,
+      state: v.state,
+      identityTier: v.identityTier,
+      gceZone: v.gceZone,
+      createdAt: v.createdAt,
+      lastActiveAt: v.lastActiveAt,
+    }))
   }
 
   async stopVm(vmId: string): Promise<void> {
     const { client } = this.ensureClient()
     this.transports.get(vmId)?.close()
     this.transports.delete(vmId)
-    await client.stopCloudVm(vmId)
+    const res = await client.stopCloudVm(vmId)
+    this.cachedVms = res.vms.map((v) => ({
+      id: v.id,
+      name: v.name,
+      state: v.state,
+      identityTier: v.identityTier,
+      gceZone: v.gceZone,
+      createdAt: v.createdAt,
+      lastActiveAt: v.lastActiveAt,
+    }))
   }
 
   async deleteVm(vmId: string): Promise<void> {
     const { client } = this.ensureClient()
     this.transports.get(vmId)?.close()
     this.transports.delete(vmId)
-    await client.deleteCloudVm(vmId)
+    const res = await client.deleteCloudVm(vmId)
+    this.cachedVms = res.vms.map((v) => ({
+      id: v.id,
+      name: v.name,
+      state: v.state,
+      identityTier: v.identityTier,
+      gceZone: v.gceZone,
+      createdAt: v.createdAt,
+      lastActiveAt: v.lastActiveAt,
+    }))
+  }
+
+  async getHealth(vmId: string): Promise<CloudVmHealthResult> {
+    try {
+      const transport = await this.getTransport(vmId)
+      if (!transport.health) {
+        return { vmId, online: true, hasTokens: true, desktopReady: true }
+      }
+      const info = await transport.health()
+      return {
+        vmId: info.vmId,
+        online: true,
+        hasTokens: info.hasTokens,
+        desktopReady: info.desktopReady,
+      }
+    } catch {
+      return { vmId, online: false, hasTokens: false, desktopReady: false }
+    }
   }
 
   async getTurnCredentials(vmId: string): Promise<CloudVmTurnCredentialsResult> {
@@ -376,6 +803,110 @@ class CloudVmController {
     return session
   }
 
+  getConversationMachine(conversationId: string): ConversationMachineState {
+    const existing = this.conversationMachines.get(conversationId)
+    if (existing) return existing
+    const viewer = this.getSession(conversationId)
+    if (viewer) {
+      return {
+        conversationId,
+        kind: 'cloud-mac',
+        name: viewer.vmName,
+        target: `${CLOUD_VM_TARGET_PREFIX}${viewer.vmId}`,
+        vmId: viewer.vmId,
+      }
+    }
+    return { conversationId, kind: 'local', name: 'This Mac' }
+  }
+
+  updateConversationMachine(conversationId: string, host: RemoteHost | null): ConversationMachineState {
+    const vmId = host?.cloudVmId ?? (host ? parseCloudVmTarget(host.target) : null)
+    const state: ConversationMachineState = !host
+      ? { conversationId, kind: 'local', name: 'This Mac' }
+      : vmId
+        ? { conversationId, kind: 'cloud-mac', name: host.name, target: host.target, vmId }
+        : { conversationId, kind: 'other-mac', name: host.name, target: host.target }
+    this.conversationMachines.set(conversationId, state)
+    broadcastEvent(CLOUD_VM_MACHINE_CHANGED_EVENT, state)
+    if (vmId && host) {
+      this.attachConversation({ conversationId, vmId, vmName: host.name })
+    } else {
+      this.detachConversation(conversationId)
+    }
+    return state
+  }
+
+  private async resolveRemoteHome(host: RemoteHost): Promise<string> {
+    const res = await runScript(host, 'printf "%s" "$HOME"', [], { timeoutMs: 15_000 })
+    const home = res.stdout.trim()
+    if (res.status !== 0 || !home.startsWith('/')) {
+      throw new Error(`Could not resolve home folder on ${host.name}.`)
+    }
+    return home
+  }
+
+  /**
+   * Sets a fresh conversation's starting machine before its first turn runs:
+   * resolves the remote Mac's absolute `$HOME`, updates both Claude Code and Codex
+   * initial remote locations (keyed stably by `cloud:<vmId>` for Cloud Macs), and
+   * attaches/detaches the Cloud Mac viewer.
+   */
+  async setInitialMachine(input: {
+    conversationId: string
+    kind: 'local' | 'other-mac' | 'cloud-mac'
+    name?: string
+    target?: string
+    vmId?: string
+  }): Promise<ConversationMachineState> {
+    if (input.kind === 'local') {
+      const claudeOk = claudeCodeSessionManager.setInitialRemoteLocation(input.conversationId, null)
+      const codexOk = setInitialCodexLocation(input.conversationId, null)
+      if (!claudeOk || !codexOk) {
+        return this.getConversationMachine(input.conversationId)
+      }
+      return this.updateConversationMachine(input.conversationId, null)
+    }
+    if (input.kind === 'cloud-mac' && input.vmId) {
+      const vm = this.cachedVms.find((v) => v.id === input.vmId)
+      if (vm?.state === 'stopped') {
+        await this.wakeVm(input.vmId)
+      }
+      const uniqueHost = this.getCachedCloudHosts().find((h) => h.cloudVmId === input.vmId)
+      const hostName = uniqueHost?.name ?? input.name ?? `Cloud Mac (${input.vmId.slice(-4)})`
+      const hostTarget = `${CLOUD_VM_TARGET_PREFIX}${input.vmId}`
+      const host: RemoteHost = {
+        name: hostName,
+        target: hostTarget,
+        cloudVmId: input.vmId,
+      }
+      const remoteHome = await this.resolveRemoteHome(host)
+      const claudeOk = claudeCodeSessionManager.setInitialRemoteLocation(input.conversationId, { host: hostTarget, cwd: remoteHome })
+      const codexOk = setInitialCodexLocation(input.conversationId, hostTarget, remoteHome)
+      if (!claudeOk || !codexOk) {
+        if (claudeOk) claudeCodeSessionManager.setInitialRemoteLocation(input.conversationId, null)
+        if (codexOk) setInitialCodexLocation(input.conversationId, null)
+        return this.getConversationMachine(input.conversationId)
+      }
+      return this.updateConversationMachine(input.conversationId, host)
+    }
+    if (input.kind === 'other-mac' && input.name && input.target) {
+      const host: RemoteHost = {
+        name: input.name,
+        target: input.target,
+      }
+      const remoteHome = await this.resolveRemoteHome(host)
+      const claudeOk = claudeCodeSessionManager.setInitialRemoteLocation(input.conversationId, { host: input.name, cwd: remoteHome })
+      const codexOk = setInitialCodexLocation(input.conversationId, input.name, remoteHome)
+      if (!claudeOk || !codexOk) {
+        if (claudeOk) claudeCodeSessionManager.setInitialRemoteLocation(input.conversationId, null)
+        if (codexOk) setInitialCodexLocation(input.conversationId, null)
+        return this.getConversationMachine(input.conversationId)
+      }
+      return this.updateConversationMachine(input.conversationId, host)
+    }
+    return this.getConversationMachine(input.conversationId)
+  }
+
   detachConversation(conversationId: string): void {
     const prev = this.conversationSessions.get(conversationId)
     this.conversationSessions.delete(conversationId)
@@ -393,13 +924,42 @@ export function registerCloudVmHandlers(): void {
   if (registered) return
   registered = true
 
+  registerCloudHostBridge({
+    listCloudHosts: () => cloudVmController.getCachedCloudHosts(),
+    spawnCloudScript: (vmId, script, name, args) => cloudVmController.spawnCloudScript(vmId, script, name, args),
+    cloudHostCommand: (vmId, commandLine) => cloudVmController.cloudHostCommand(vmId, commandLine),
+    onConversationHostChanged: (conversationId, host) => {
+      cloudVmController.updateConversationMachine(conversationId, host)
+    },
+  })
+
+  // Best-effort warmup of cached Cloud Macs so `listRemoteHosts()` / `switch_workspace` sees them right away.
+  if (cloudVmController.isEnabled()) {
+    void cloudVmController.listVms().catch(() => {})
+  }
+
   ipcMain.handle(CLOUD_VM_LIST_CHANNEL, async () => await cloudVmController.listVms())
-  ipcMain.handle(CLOUD_VM_CREATE_CHANNEL, async (_e, input: { name: string; identityTier?: 'agent_only' | 'subset' | 'full' }) =>
-    await cloudVmController.createVm(input),
+  ipcMain.handle(CLOUD_VM_LIST_MACHINES_CHANNEL, async () => await cloudVmController.listMachines())
+  ipcMain.handle(CLOUD_VM_CREATE_CHANNEL, async (_e, input: { name?: string; identityTier?: 'agent_only' | 'subset' | 'full' }) =>
+    await cloudVmController.createVm({
+      name: input.name?.trim() || cloudVmController.nextCloudMacName(),
+      identityTier: input.identityTier,
+    }),
   )
   ipcMain.handle(CLOUD_VM_WAKE_CHANNEL, async (_e, vmId: string) => { await cloudVmController.wakeVm(vmId); return true })
   ipcMain.handle(CLOUD_VM_STOP_CHANNEL, async (_e, vmId: string) => { await cloudVmController.stopVm(vmId); return true })
   ipcMain.handle(CLOUD_VM_DELETE_CHANNEL, async (_e, vmId: string) => { await cloudVmController.deleteVm(vmId); return true })
+  ipcMain.handle(CLOUD_VM_HEALTH_CHANNEL, async (_e, vmId: string) => await cloudVmController.getHealth(vmId))
+  ipcMain.handle(CLOUD_VM_GET_MACHINE_CHANNEL, (_e, conversationId: string) =>
+    cloudVmController.getConversationMachine(conversationId),
+  )
+  ipcMain.handle(
+    CLOUD_VM_SET_INITIAL_MACHINE_CHANNEL,
+    async (
+      _e,
+      input: { conversationId: string; kind: 'local' | 'other-mac' | 'cloud-mac'; name?: string; target?: string; vmId?: string },
+    ) => await cloudVmController.setInitialMachine(input),
+  )
   ipcMain.handle(CLOUD_VM_GET_TURN_CHANNEL, async (_e, vmId: string) => await cloudVmController.getTurnCredentials(vmId))
   ipcMain.handle(CLOUD_VM_WEBRTC_OFFER_CHANNEL, async (_e, input: { vmId: string; sdp: string }) =>
     await cloudVmController.openWebRtcOffer(input),

@@ -1,6 +1,4 @@
-import type { ChildProcess } from 'node:child_process'
-
-import { FOLDERS_IN_EXAMINED_LIMIT, FOLDERS_IN_LIMIT, scriptFailure, startScript, type Place } from './host.ts'
+import { FOLDERS_IN_EXAMINED_LIMIT, FOLDERS_IN_LIMIT, scriptFailure, startScript, type Place, type ScriptChildHandle } from './host.ts'
 
 /**
  * Reads the folders of one place, one folder after another, over a connection
@@ -46,7 +44,7 @@ interface Waiting {
 }
 
 export class FolderBrowser {
-  private child: ChildProcess | null = null
+  private child: ScriptChildHandle | null = null
   private ready: Promise<boolean> = Promise.resolve(false)
   private stdout = ''
   private stderr = ''
@@ -64,7 +62,7 @@ export class FolderBrowser {
   }
 
   /** The loop at the place, started when there is none running. */
-  private running(): ChildProcess {
+  private running(): ScriptChildHandle {
     if (this.child) return this.child
     const { child, ready } = startScript(this.place, BROWSE_SCRIPT, 'radius-folders', [String(FOLDERS_IN_LIMIT), String(FOLDERS_IN_EXAMINED_LIMIT)])
     this.child = child
@@ -159,7 +157,7 @@ export class FolderBrowser {
    * it. One answer that never comes leaves the rest unanswerable, so the next
    * question starts a new loop.
    */
-  private giveUp(child: ChildProcess): Error {
+  private giveUp(child: ScriptChildHandle): Error {
     const error = new Error(`${this.what()}: it did not answer in time`)
     if (this.child === child) this.child = null
     child.kill('SIGKILL')
