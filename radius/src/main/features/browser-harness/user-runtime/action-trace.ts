@@ -124,6 +124,7 @@ export type BrowserRunActionTraceEntry = {
   title?: string
   observation?: Record<string, unknown>
   screenshot?: Record<string, unknown>
+  savedFile?: Record<string, unknown>
   image?: Record<string, unknown>
   evidenceError?: string
   // Path of the failure snapshot sidecar (full mode, failed entries only).

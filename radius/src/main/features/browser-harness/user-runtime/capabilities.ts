@@ -1,5 +1,5 @@
 export const BROWSER_RUN_TAB_CAPABILITIES = {
-  observation: ['ax.get', 'ax.snapshot', 'observe', 'visibleDom', 'screenshot', 'inspect', 'inspectRoutes'],
+  observation: ['ax.get', 'ax.snapshot', 'observe', 'visibleDom', 'screenshot({ path?, format?, quality?, crop? })', 'inspect', 'inspectRoutes'],
   ax: {
     note: 'tab.ax.get() returns the accessibility tree the observation shows: one line per element ("- role \\"name\\" [state] [ref=eN]"), nested by hierarchy, text in reading order. Act on a ref directly; refs stay valid until the element is removed.',
     read: ['get({ maxChars?, root?, mode?: "full" | "diff" | "auto" })', 'snapshot()'],

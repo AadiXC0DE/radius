@@ -14,8 +14,16 @@ import {
 import { parseBrowserScreenshotInput } from './browser-harness-inputs.ts'
 import { withTimeout } from './browser-harness-utils.ts'
 import { getBrowserPageSession } from '../page-session/index.ts'
+import { assertBrowserOperationActive } from '../page-session/operation-scope.ts'
 import { documentScreenshotClip, letterboxScreenshotClip, surfaceScreenshotRect } from '../page-session/viewport-emulation.ts'
 import { inspectScreenshotPixels, serializeScreenshotCapture } from './screenshot-evidence.ts'
+import {
+  resolveScreenshotWorkspaceRoot,
+  resolveWorkspaceScreenshotTarget,
+  writeWorkspaceScreenshot,
+  type SavedWorkspaceScreenshot,
+} from './screenshot-save.ts'
+import { lookupExistingCwdForChat } from '../../../lib/chat/chat-cwd.ts'
 import { readOrNativeDialog } from '../../dialogs/javascript-dialog-registry.ts'
 
 type BrowserHarnessDomSummary = {
@@ -74,26 +82,50 @@ export async function captureBrowserScreenshot(
   label: string,
   observationOptions: { preserveAxBaseline?: boolean } = {},
 ): Promise<Record<string, unknown>> {
-  const { crop, format, quality, timeoutMs } = parseBrowserScreenshotInput(input)
+  const { crop, format, quality, timeoutMs, path: savePath } = parseBrowserScreenshotInput(input)
+  const trustedContext = context ? structuredClone(context) : undefined
+  let workspaceRoot: string | undefined
+  if (savePath) {
+    assertBrowserOperationActive()
+    const resolvedRoot = resolveScreenshotWorkspaceRoot(trustedContext, { lookupChatCwd: lookupExistingCwdForChat })
+    if (!resolvedRoot) {
+      throw new Error('Cannot save screenshot: no task workspace directory is configured for this browser session.')
+    }
+    await resolveWorkspaceScreenshotTarget(resolvedRoot, savePath)
+    workspaceRoot = resolvedRoot
+  }
   let expired = false
   const deadline = Date.now() + timeoutMs
   const remaining = () => Math.max(0, deadline - Date.now())
   const assertActive = () => {
+    assertBrowserOperationActive()
     if (expired || remaining() <= 0) throw new Error(`${label} capture budget ended`)
   }
   try {
     return await readOrNativeDialog<Record<string, unknown>>(wc.id, () => {
       const pending = serializeScreenshotCapture(wc, async () => {
         assertActive()
-        return captureScreenshotTransaction(wc, context, { crop, format, quality }, observationOptions, remaining, assertActive)
+        return captureScreenshotTransaction(
+          wc,
+          trustedContext,
+          { crop, format, quality, savePath, workspaceRoot },
+          observationOptions,
+          remaining,
+          assertActive,
+        )
       }, { queue: false })
       return withTimeout(pending, timeoutMs, label)
-    }, async () => ({
-      ok: true,
-      tab: normalizeBrowserHarnessTab(context, wc),
-      observation: await buildBrowserHarnessObservation(wc, context, observationOptions),
-      note: 'Screenshot unavailable while a native JavaScript dialog is open. Respond using tab.dialogs.',
-    }))
+    }, async () => {
+      if (savePath) {
+        throw new Error(`Cannot save screenshot to "${savePath}" while a native JavaScript dialog is open. Respond using tab.dialogs first.`)
+      }
+      return {
+        ok: true,
+        tab: normalizeBrowserHarnessTab(trustedContext, wc),
+        observation: await buildBrowserHarnessObservation(wc, trustedContext, observationOptions),
+        note: 'Screenshot unavailable while a native JavaScript dialog is open. Respond using tab.dialogs.',
+      }
+    })
   } finally {
     expired = true
   }
@@ -102,7 +134,16 @@ export async function captureBrowserScreenshot(
 async function captureScreenshotTransaction(
   wc: WebContents,
   context: RadiusAgentHostBrowserHarnessContext | undefined,
-  { crop, format, quality }: Pick<ReturnType<typeof parseBrowserScreenshotInput>, 'crop' | 'format' | 'quality'>,
+  {
+    crop,
+    format,
+    quality,
+    savePath,
+    workspaceRoot,
+  }: Pick<ReturnType<typeof parseBrowserScreenshotInput>, 'crop' | 'format' | 'quality'> & {
+    savePath?: string
+    workspaceRoot?: string
+  },
   observationOptions: { preserveAxBaseline?: boolean },
   remaining: () => number,
   assertActive: () => void,
@@ -163,8 +204,25 @@ async function captureScreenshotTransaction(
     }
   }
   assertActive()
+  const capturedAt = new Date().toISOString()
   const size = image.getSize()
-  const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png'
+  const mimeType: 'image/png' | 'image/jpeg' = format === 'jpeg' ? 'image/jpeg' : 'image/png'
+  let savedFile: SavedWorkspaceScreenshot | undefined
+  if (savePath && workspaceRoot) {
+    assertActive()
+    savedFile = await writeWorkspaceScreenshot({
+      workspaceRoot,
+      rawPath: savePath,
+      buffer,
+      mimeType,
+      width: size.width,
+      height: size.height,
+      url: wc.getURL(),
+      capturedAt,
+      assertActive,
+      timeoutMs: remaining(),
+    })
+  }
   const imagePayload = !image.isEmpty() && size.width > 0 && size.height > 0 && buffer.byteLength > 0
     ? {
         mimeType,
@@ -181,7 +239,9 @@ async function captureScreenshotTransaction(
     mimeType,
     dataBytes: buffer.byteLength,
     captureMethod,
+    capturedAt,
     evidence: inspectScreenshotPixels(image.toBitmap()),
+    ...(savedFile ? { savedFile } : {}),
   }
   const observation = await withTimeout(buildBrowserHarnessObservation(wc, context, {
     maxTextChars: BROWSER_VISIBLE_DOM_TEXT_LIMIT,
@@ -196,7 +256,9 @@ async function captureScreenshotTransaction(
     deviceScaleFactor: screenshot.deviceScaleFactor,
     mimeType,
     dataBytes: screenshot.dataBytes,
+    capturedAt,
     screenshot,
+    ...(savedFile ? { savedFile } : {}),
     observation,
     ...(imagePayload ? { image: imagePayload } : {}),
   }

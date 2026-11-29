@@ -146,14 +146,14 @@ function createBrowserRuntimeApi(
 ): Record<string, unknown> {
   const { wc, context, helpers } = options
   const publicContext = context
-    ? {
+    ? structuredClone({
         identity: context.identity,
         currentBrowserTab: context.currentBrowserTab,
         visibleBrowserTabs: context.visibleBrowserTabs,
         browserViewContext: context.browserViewContext,
         openBrowserTabs: context.openBrowserTabs,
         browserUrl: context.browserUrl,
-      }
+      })
     : undefined
   const cdp = {
     send: async (method: string, params?: Record<string, unknown>) => {
@@ -257,6 +257,45 @@ function createBrowserRuntimeApi(
     playwrightFacade: playwright,
     getDomSummary: options.getDomSummary,
   })
+  const runTabScreenshot = async (screenshotOptions: unknown, source: string) => {
+    const startedAtMs = Date.now()
+    try {
+      const shot = await options.captureScreenshot(screenshotOptions, source)
+      const savedFile = shot?.savedFile && typeof shot.savedFile === 'object'
+        ? structuredClone(shot.savedFile) as Record<string, unknown>
+        : undefined
+      const screenshotMeta = shot?.screenshot && typeof shot.screenshot === 'object'
+        ? structuredClone(shot.screenshot) as Record<string, unknown>
+        : undefined
+      if (!options.cellGuard || options.cellGuard.isCurrent()) {
+        await options.recordAction?.({
+          action: 'SCREENSHOT',
+          source,
+          ok: true,
+          startedAtMs,
+          ...(savedFile && typeof savedFile.relativePath === 'string' ? { target: savedFile.relativePath } : {}),
+          ...(savedFile ? { savedFile } : {}),
+          ...(screenshotMeta ? { screenshot: screenshotMeta } : {}),
+        })
+      }
+      return shot
+    } catch (error) {
+      const targetPath = screenshotOptions && typeof screenshotOptions === 'object'
+        ? (screenshotOptions as Record<string, unknown>).path ?? (screenshotOptions as Record<string, unknown>).savePath
+        : undefined
+      if (!options.cellGuard || options.cellGuard.isCurrent()) {
+        await options.recordAction?.({
+          action: 'SCREENSHOT',
+          source,
+          ok: false,
+          startedAtMs,
+          ...(typeof targetPath === 'string' && targetPath.trim() ? { target: targetPath.trim() } : {}),
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+      throw error
+    }
+  }
   const currentTab: Record<string, unknown> = {
     id: wc.id,
     webContentsId: wc.id,
@@ -352,7 +391,7 @@ function createBrowserRuntimeApi(
           : {}),
       }
     },
-    screenshot: (screenshotOptions: unknown = {}) => options.captureScreenshot(screenshotOptions, 'tab.screenshot'),
+    screenshot: (screenshotOptions: unknown = {}) => runTabScreenshot(screenshotOptions, 'tab.screenshot'),
     frames: legacyPage.frames,
     pdf: createPdfFacade({ wc, recordReview: options.recordReview }),
     fetch: browserFetch,
@@ -426,7 +465,7 @@ function createBrowserRuntimeApi(
     sleep: sleepFn,
     captcha,
     snapshot: () => options.getObservation(),
-    annotatedScreenshot: (input?: unknown) => options.captureScreenshot(
+    annotatedScreenshot: (input?: unknown) => runTabScreenshot(
       input ?? {},
       'annotatedScreenshot',
     ),
@@ -502,7 +541,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       const snapshotPath = await snapshotFailure('locator', traced.error ?? `${traced.action} failed`)
       if (snapshotPath) traced.snapshotPath = snapshotPath
     }
-    if (shouldCaptureActionEvidence && !['MOVE'].includes(entry.action)) {
+    if (shouldCaptureActionEvidence && !['MOVE', 'SCREENSHOT'].includes(entry.action)) {
       try {
         const evidence = await options.captureScreenshot({}, `browser_run ${entry.action.toLowerCase()} evidence`)
         if (evidence.observation && typeof evidence.observation === 'object') {

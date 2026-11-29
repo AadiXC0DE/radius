@@ -47,6 +47,20 @@ function persistMap(): void {
   }
 }
 
+export function lookupExistingCwdForChat(chatId: string): string | null {
+  const normalized = chatId.trim()
+  if (!normalized) return null
+  const map = loadMap()
+  if (map[normalized] && existsSync(map[normalized])) {
+    return map[normalized]
+  }
+  const harnessWorkspace = harnessWorkspaceForChat(normalized)
+  if (harnessWorkspace && existsSync(harnessWorkspace)) {
+    return harnessWorkspace
+  }
+  return null
+}
+
 export function resolveCwdForChat(chatId: string, chatTitle?: string): string {
   const map = loadMap()
   if (map[chatId] && existsSync(map[chatId])) {

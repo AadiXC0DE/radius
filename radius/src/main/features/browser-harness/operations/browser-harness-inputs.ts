@@ -3,6 +3,7 @@ import type { Rectangle } from 'electron'
 import { resolveInternalPageAlias } from '../../../../shared/internal-pages/urls.ts'
 
 import { normalizeKeyName } from './key-names.ts'
+import { validateScreenshotSavePath } from './screenshot-save.ts'
 import {
   BROWSER_NAVIGATE_TIMEOUT_MS,
   BROWSER_PAGE_QUERY_TIMEOUT_MS,
@@ -17,6 +18,7 @@ export type BrowserHarnessScreenshotInput = {
   format: 'png' | 'jpeg'
   quality: number
   timeoutMs: number
+  path?: string
 }
 
 export type BrowserHarnessObserveInput = {
@@ -230,7 +232,32 @@ function clampTimeout(value: unknown, fallback: number, max: number): number {
 
 export function parseBrowserScreenshotInput(input: unknown): BrowserHarnessScreenshotInput {
   const candidate = input && typeof input === 'object' ? input as Record<string, unknown> : {}
-  const format = candidate.format === 'jpeg' ? 'jpeg' : 'png'
+  const explicitFormat = candidate.format === 'jpeg'
+    ? 'jpeg'
+    : candidate.format === 'png'
+      ? 'png'
+      : undefined
+  let savePath: string | undefined
+  if (candidate.path !== undefined && typeof candidate.path !== 'string') {
+    throw new Error('tab.screenshot({ path }) must be a non-empty string path inside the task workspace.')
+  }
+  if (candidate.savePath !== undefined && typeof candidate.savePath !== 'string') {
+    throw new Error('tab.screenshot({ savePath }) must be a non-empty string path inside the task workspace.')
+  }
+  if (typeof candidate.path === 'string' && typeof candidate.savePath === 'string' && candidate.path.trim() !== candidate.savePath.trim()) {
+    throw new Error('tab.screenshot received conflicting path and savePath options.')
+  }
+  const rawSavePath = typeof candidate.path === 'string'
+    ? candidate.path
+    : typeof candidate.savePath === 'string'
+      ? candidate.savePath
+      : undefined
+  let format: 'png' | 'jpeg' = explicitFormat ?? 'png'
+  if (rawSavePath !== undefined) {
+    const validated = validateScreenshotSavePath(rawSavePath, explicitFormat)
+    savePath = validated.path
+    format = validated.format
+  }
   const quality = Math.max(1, Math.min(finiteNumber(candidate.quality) ?? 80, 100))
   const timeoutMs = clampTimeout(candidate.timeoutMs, BROWSER_SCREENSHOT_TIMEOUT_MS, BROWSER_SCREENSHOT_TIMEOUT_MS)
   const cropCandidate = candidate.crop && typeof candidate.crop === 'object'
@@ -247,7 +274,7 @@ export function parseBrowserScreenshotInput(input: unknown): BrowserHarnessScree
     }
     crop = { x, y, width, height }
   }
-  return { crop, format, quality, timeoutMs }
+  return { crop, format, quality, timeoutMs, ...(savePath ? { path: savePath } : {}) }
 }
 
 export function parseBrowserObserveInput(input: unknown): BrowserHarnessObserveInput {

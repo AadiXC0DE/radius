@@ -67,18 +67,22 @@ export async function runCode(
   const helpers = await loadBrowserHarnessHelperModules(roots)
   const actionTraceMode = resolveBrowserRunActionTraceMode()
   const failureSnapshotDir = resolveFailureSnapshotDirForMode(actionTraceMode)
+  // Snapshot the trusted context before exposing anything to the browser_run
+  // sandbox so user scripts cannot mutate context.identity paths to redirect
+  // workspace-scoped operations such as tab.screenshot({ path }).
+  const trustedContext = context ? structuredClone(context) : undefined
   const result = await runBrowserHarnessCode({
     code,
     timeoutMs,
     wc,
     gotoUrl: (gotoTarget, gotoTimeoutMs, label, waitUntil) => page.goto(gotoTarget, { timeoutMs: gotoTimeoutMs, label, waitUntil }),
-    context,
+    context: trustedContext,
     helpers,
     getDomSummary: () => getDomSummary(wc),
     getVisibleDom: (maxChars) => getVisibleDom(wc, maxChars),
-    getObservation: () => observe(wc, context),
-    captureScreenshot: (screenshotInput, label) => captureBrowserScreenshot(wc, context, screenshotInput, label),
-    captureTargetDelta: (action) => captureTargetDeltaAround(context, action),
+    getObservation: () => observe(wc, trustedContext),
+    captureScreenshot: (screenshotInput, label) => captureBrowserScreenshot(wc, trustedContext, screenshotInput, label),
+    captureTargetDelta: (action) => captureTargetDeltaAround(trustedContext, action),
     actionTraceMode,
     ...(failureSnapshotDir ? { failureSnapshotDir } : {}),
     agentTabs: createSessionAgentTabsBridge(context),
