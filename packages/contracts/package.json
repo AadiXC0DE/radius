@@ -10,7 +10,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./browser-sync": "./src/browser-sync.ts"
+    "./browser-sync": "./src/browser-sync.ts",
+    "./cloud-agents": "./src/cloud-agents.ts"
   },
   "devDependencies": {
     "typescript": "^6.0.2"

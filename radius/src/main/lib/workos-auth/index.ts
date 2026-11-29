@@ -39,8 +39,19 @@ import {
   type WorkOSAuthDebugContext,
 } from './debug'
 
+import {
+  createScopedVmAuthSession,
+  resolveActiveScopedVmClaims,
+} from './scoped-vm-session'
+
 export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_PROTOCOL } from './auth'
 export { getAccessToken as getWorkOSAuthAccessToken } from './auth'
+export {
+  hasScopedVmScope,
+  isControlActionForbiddenInVm,
+  resolveActiveScopedVmClaims,
+  verifyScopedVmToken,
+} from './scoped-vm-session'
 
 export type WorkOSAuthWindowResult =
   | { type: 'success'; callbackUrl: string }
@@ -293,6 +304,11 @@ export function registerWorkOSAuthProtocol(): void {
 
 export async function getWorkOSAuthSession(options: { rejectIfUnavailable?: boolean } = {}): Promise<BrowserShellWorkOSAuthSession> {
   if (AUTH_BYPASS_ENABLED) return createAuthBypassSession()
+  // Packaged cloud VMs authenticate with a KMS-signed Scoped VM Token (never a raw WorkOS token).
+  const vmClaims = resolveActiveScopedVmClaims()
+  if (vmClaims && vmClaims.scopes.includes('vm:onboarding_bypass')) {
+    return createScopedVmAuthSession(vmClaims)
+  }
   return getSession(options)
 }
 

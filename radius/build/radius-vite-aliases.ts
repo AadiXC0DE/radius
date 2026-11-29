@@ -70,6 +70,7 @@ export function buildRadiusViteAliases(input: {
     { find: 'tailwind-merge', replacement: resolve(input.rootDir, 'node_modules/tailwind-merge') },
     { find: '@inspector/brand-icons/glyphs', replacement: resolve(input.packagesDir, 'brand-icons/src/glyphs.ts') },
     { find: '@inspector/brand-icons', replacement: resolve(input.packagesDir, 'brand-icons/src/index.tsx') },
+    { find: '@inspector/contracts/cloud-agents', replacement: resolve(input.packagesDir, 'contracts/src/cloud-agents.ts') },
     { find: '@inspector/contracts', replacement: resolve(input.packagesDir, 'contracts/src/index.ts') },
     { find: /^@inspector\/ghostty-terminal\/ghostty-vt\.wasm/, replacement: resolve(input.packagesDir, 'ghostty-terminal/assets/ghostty-vt.wasm') },
     { find: /^@inspector\/ghostty-terminal$/, replacement: resolve(input.packagesDir, 'ghostty-terminal/src/index.ts') },

@@ -1,0 +1,333 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+
+import type { RelayEnvelope } from '@inspector/contracts/cloud-agents'
+import type { CloudAgentsClient } from '@main/lib/cloud-agents/client.ts'
+import { hostCommand, identityGuard, remoteScriptLine, type RemoteHost } from './host.ts'
+
+/**
+ * Unified `RemoteHostTransport` abstraction across:
+ * 1. User-controlled Macs (`amika:<rig>` or SSH) via `createSshHostTransport`
+ * 2. Radius Cloud macOS VMs (`cloud:<vmId>`) via Option B GCP Cloud Relay WSS
+ *
+ * Higher layers (chat turns, `switch_workspace` moves, remote projects, folder
+ * browsing) program against `RemoteHostTransport` without caring whether the
+ * destination is a user's Mac mini over Amika or an `xnulinux` cloud VM in GCP.
+ */
+export interface RemoteProcessHandle extends EventEmitter {
+  writeStdin(data: string): void
+  kill(): void
+}
+
+export interface WebRtcSignalingSession {
+  sendOffer(sdp: string): Promise<{ sdp: string }>
+  sendIceCandidate(candidate: Record<string, unknown>): void
+  onIceCandidate(handler: (candidate: Record<string, unknown>) => void): void
+  close(): void
+}
+
+export interface RemoteHostTransport {
+  readonly kind: 'ssh-or-amika' | 'cloud-relay'
+  readonly name: string
+  exec(command: string, args?: readonly string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }>
+  spawn(command: string, args?: readonly string[]): Promise<RemoteProcessHandle>
+  openWebRtcSignaling?(): Promise<WebRtcSignalingSession>
+  close(): void
+}
+
+export function createSshHostTransport(host: RemoteHost): RemoteHostTransport {
+  const children = new Set<ChildProcess>()
+
+  function spawnRemote(command: string, args: readonly string[]): ChildProcess {
+    const script = host.machineId
+      ? `${identityGuard(host.machineId)} exec "$@"`
+      : 'exec "$@"'
+    const cmd = hostCommand(host, remoteScriptLine(script, 'radius-transport', [command, ...args]))
+    const child = spawn(cmd.program, cmd.args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    children.add(child)
+    child.on('close', () => children.delete(child))
+    return child
+  }
+
+  return {
+    kind: 'ssh-or-amika',
+    name: host.name,
+
+    async exec(command, args = []) {
+      const child = spawnRemote(command, args)
+      let stdout = ''
+      let stderr = ''
+      child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') })
+      child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8') })
+      const exitCode = await new Promise<number | null>((resolve, reject) => {
+        child.on('error', reject)
+        child.on('close', (code) => resolve(code))
+      })
+      return { exitCode, stdout, stderr }
+    },
+
+    async spawn(command, args = []) {
+      const child = spawnRemote(command, args)
+      const handle = new EventEmitter() as RemoteProcessHandle
+      child.stdout?.on('data', (chunk: Buffer) => handle.emit('stdout', chunk.toString('utf8')))
+      child.stderr?.on('data', (chunk: Buffer) => handle.emit('stderr', chunk.toString('utf8')))
+      child.on('close', (code) => handle.emit('exit', code))
+      child.on('error', (error) => handle.emit('error', error))
+      handle.writeStdin = (data: string) => { child.stdin?.write(data) }
+      handle.kill = () => { child.kill('SIGTERM') }
+      return handle
+    },
+
+    close() {
+      for (const child of children) child.kill('SIGTERM')
+      children.clear()
+    },
+  }
+}
+
+export interface MinimalWebSocketClient {
+  send(data: string): void
+  close(): void
+  onOpen(handler: () => void): void
+  onMessage(handler: (data: string) => void): void
+  onClose(handler: () => void): void
+  onError(handler: (err: Error) => void): void
+}
+
+export interface CloudRelayTransportOptions {
+  vmId: string
+  name: string
+  relayWsUrl: string
+  getWorkOSAccessToken: () => Promise<string | null>
+  /** Optional control-plane client used to auto-wake a stopped cloud VM on demand. */
+  controlPlaneClient?: Pick<CloudAgentsClient, 'wakeCloudVm'>
+  connectWebSocket: (url: string, headers: Record<string, string>) => MinimalWebSocketClient
+}
+
+export function createCloudRelayHostTransport(options: CloudRelayTransportOptions): RemoteHostTransport {
+  let socket: MinimalWebSocketClient | null = null
+  let connectPromise: Promise<MinimalWebSocketClient> | null = null
+  const pendingRpc = new Map<string, { resolve: (env: Extract<RelayEnvelope, { type: 'rpc.response' }>) => void; reject: (err: Error) => void }>()
+  const activeHandles = new Map<string, { handle: RemoteProcessHandle; push: (event: 'stdout' | 'stderr' | 'exit', payload: string | number | null) => void }>()
+  const webrtcWaiters = new Map<string, { resolveAnswer: (sdp: string) => void; iceHandlers: Array<(c: Record<string, unknown>) => void> }>()
+
+  function createBufferedHandle(): {
+    handle: RemoteProcessHandle
+    push: (event: 'stdout' | 'stderr' | 'exit', payload: string | number | null) => void
+  } {
+    const handle = new EventEmitter() as RemoteProcessHandle
+    const bufferedStdout: string[] = []
+    const bufferedStderr: string[] = []
+    let bufferedExit: { seen: boolean; code: number | null } = { seen: false, code: null }
+
+    const origOn = handle.on.bind(handle)
+    const origOnce = handle.once.bind(handle)
+    const flushFor = (event: string | symbol) => {
+      if (event === 'stdout' && bufferedStdout.length > 0) {
+        const items = bufferedStdout.splice(0)
+        for (const chunk of items) handle.emit('stdout', chunk)
+      } else if (event === 'stderr' && bufferedStderr.length > 0) {
+        const items = bufferedStderr.splice(0)
+        for (const chunk of items) handle.emit('stderr', chunk)
+      } else if (event === 'exit' && bufferedExit.seen) {
+        const code = bufferedExit.code
+        bufferedExit = { seen: false, code: null }
+        handle.emit('exit', code)
+      }
+    }
+
+    handle.on = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+      origOn(event, listener)
+      flushFor(event)
+      return handle
+    }) as RemoteProcessHandle['on']
+    handle.once = ((event: string | symbol, listener: (...args: unknown[]) => void) => {
+      origOnce(event, listener)
+      flushFor(event)
+      return handle
+    }) as RemoteProcessHandle['once']
+
+    return {
+      handle,
+      push(event, payload) {
+        if (handle.listenerCount(event) > 0) {
+          handle.emit(event, payload)
+          return
+        }
+        if (event === 'stdout') bufferedStdout.push(String(payload))
+        else if (event === 'stderr') bufferedStderr.push(String(payload))
+        else bufferedExit = { seen: true, code: typeof payload === 'number' ? payload : null }
+      },
+    }
+  }
+
+  async function ensureConnected(): Promise<MinimalWebSocketClient> {
+    if (socket) return socket
+    if (connectPromise) return connectPromise
+    connectPromise = (async () => {
+      if (options.controlPlaneClient) {
+        await options.controlPlaneClient.wakeCloudVm(options.vmId)
+      }
+      const token = await options.getWorkOSAccessToken()
+      if (!token) throw new Error('WorkOS access token required for Cloud Relay')
+      const base = options.relayWsUrl.replace(/\/$/, '')
+      const url = `${base}/v1/relay/client?vmId=${encodeURIComponent(options.vmId)}`
+      const ws = options.connectWebSocket(url, { authorization: `Bearer ${token}` })
+
+      await new Promise<void>((resolve, reject) => {
+        ws.onOpen(resolve)
+        ws.onError(reject)
+      })
+
+      ws.onMessage((raw) => {
+        let msg: RelayEnvelope
+        try {
+          msg = JSON.parse(raw) as RelayEnvelope
+        } catch {
+          return
+        }
+        if (msg.type === 'rpc.response') {
+          const waiter = pendingRpc.get(msg.requestId)
+          if (waiter) {
+            pendingRpc.delete(msg.requestId)
+            waiter.resolve(msg)
+          }
+          return
+        }
+        if (msg.type === 'stream.chunk') {
+          const entry = activeHandles.get(msg.requestId)
+          if (!entry) return
+          if (msg.stream === 'stdout') entry.push('stdout', msg.data)
+          else if (msg.stream === 'stderr') entry.push('stderr', msg.data)
+          else if (msg.stream === 'exit') {
+            activeHandles.delete(msg.requestId)
+            entry.push('exit', msg.exitCode ?? null)
+          }
+          return
+        }
+        if (msg.type === 'webrtc.answer') {
+          webrtcWaiters.get(msg.sessionId)?.resolveAnswer(msg.sdp)
+          return
+        }
+        if (msg.type === 'webrtc.ice') {
+          for (const h of webrtcWaiters.get(msg.sessionId)?.iceHandlers ?? []) h(msg.candidate)
+        }
+      })
+
+      ws.onClose(() => {
+        socket = null
+        connectPromise = null
+        for (const [, w] of pendingRpc) w.reject(new Error('Cloud Relay disconnected'))
+        pendingRpc.clear()
+        for (const [, entry] of activeHandles) entry.push('exit', null)
+        activeHandles.clear()
+      })
+
+      socket = ws
+      return ws
+    })()
+    try {
+      return await connectPromise
+    } catch (error) {
+      connectPromise = null
+      throw error
+    }
+  }
+
+  async function sendRpc(
+    ws: MinimalWebSocketClient,
+    method: 'exec' | 'spawn' | 'stdin' | 'kill' | 'health',
+    payload: Record<string, unknown>,
+    requestId: string = randomUUID(),
+  ): Promise<Extract<RelayEnvelope, { type: 'rpc.response' }>> {
+    const responsePromise = new Promise<Extract<RelayEnvelope, { type: 'rpc.response' }>>((resolve, reject) => {
+      pendingRpc.set(requestId, { resolve, reject })
+    })
+    const env: RelayEnvelope = { type: 'rpc.request', requestId, vmId: options.vmId, method, payload }
+    ws.send(JSON.stringify(env))
+    return await responsePromise
+  }
+
+  async function startProcess(
+    command: string,
+    args: readonly string[],
+    onHandleCreated?: (handle: RemoteProcessHandle) => void,
+  ): Promise<RemoteProcessHandle> {
+    const ws = await ensureConnected()
+    const requestId = randomUUID()
+    const entry = createBufferedHandle()
+    const { handle } = entry
+    activeHandles.set(requestId, entry)
+    handle.writeStdin = (data: string) => {
+      void sendRpc(ws, 'stdin', { targetRequestId: requestId, data }).catch(() => {})
+    }
+    handle.kill = () => {
+      void sendRpc(ws, 'kill', { targetRequestId: requestId }).catch(() => {})
+    }
+    onHandleCreated?.(handle)
+    const res = await sendRpc(ws, 'spawn', { command, args }, requestId)
+    if (!res.ok) {
+      activeHandles.delete(requestId)
+      throw new Error(res.error ?? 'Cloud VM spawn failed')
+    }
+    return handle
+  }
+
+  return {
+    kind: 'cloud-relay',
+    name: options.name,
+
+    async spawn(command, args = []) {
+      return await startProcess(command, args)
+    },
+
+    async exec(command, args = []) {
+      let stdout = ''
+      let stderr = ''
+      let resolveExit!: (code: number | null) => void
+      const exitPromise = new Promise<number | null>((resolve) => { resolveExit = resolve })
+      await startProcess(command, args, (handle) => {
+        handle.on('stdout', (chunk: string) => { stdout += chunk })
+        handle.on('stderr', (chunk: string) => { stderr += chunk })
+        handle.once('exit', (code: number | null) => resolveExit(code))
+      })
+      const exitCode = await exitPromise
+      return { exitCode, stdout, stderr }
+    },
+
+    async openWebRtcSignaling(): Promise<WebRtcSignalingSession> {
+      const ws = await ensureConnected()
+      const sessionId = randomUUID()
+      let resolveAnswerFn: ((sdp: string) => void) | null = null
+      const iceHandlers: Array<(candidate: Record<string, unknown>) => void> = []
+      webrtcWaiters.set(sessionId, {
+        resolveAnswer: (sdp) => resolveAnswerFn?.(sdp),
+        iceHandlers,
+      })
+
+      return {
+        async sendOffer(sdp: string) {
+          const answerPromise = new Promise<string>((resolve) => { resolveAnswerFn = resolve })
+          ws.send(JSON.stringify({ type: 'webrtc.offer', sessionId, vmId: options.vmId, sdp } satisfies RelayEnvelope))
+          return { sdp: await answerPromise }
+        },
+        sendIceCandidate(candidate) {
+          ws.send(JSON.stringify({ type: 'webrtc.ice', sessionId, vmId: options.vmId, candidate } satisfies RelayEnvelope))
+        },
+        onIceCandidate(handler) {
+          iceHandlers.push(handler)
+        },
+        close() {
+          webrtcWaiters.delete(sessionId)
+        },
+      }
+    },
+
+    close() {
+      socket?.close()
+      socket = null
+      connectPromise = null
+    },
+  }
+}

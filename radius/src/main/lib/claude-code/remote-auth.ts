@@ -3,6 +3,7 @@ import { homedir, userInfo } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import { buildClaudeEgressEnv, readEgressSessionTokens } from '@main/lib/cloud-agents/egress-env.ts'
 import { remoteClaudePreferences } from '@main/lib/remote-macs/preferences.ts'
 
 const execFileAsync = promisify(execFile)
@@ -30,7 +31,7 @@ const PORTABLE_AUTH_VARIABLES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'C
 
 export interface RemoteClaudeAuth {
   env: Record<string, string>
-  source: 'session-environment' | 'stored-token' | 'lent-login'
+  source: 'session-environment' | 'cloud-egress-proxy' | 'stored-token' | 'lent-login'
 }
 
 export interface RemoteAuthDependencies {
@@ -128,6 +129,13 @@ export async function resolveRemoteClaudeAuth(
 
   const explicit = processEnv.RADIUS_CLAUDE_REMOTE_OAUTH_TOKEN?.trim()
   if (explicit) return { env: { CLAUDE_CODE_OAUTH_TOKEN: explicit }, source: 'session-environment' }
+
+  // Prefer the short-lived external GCP Egress Gateway session when running in
+  // a cloud VM or unattended Amika Mac (raw 365-day tokens never enter the host).
+  const egressSession = readEgressSessionTokens(processEnv, now)
+  if (egressSession) {
+    return { env: buildClaudeEgressEnv(egressSession), source: 'cloud-egress-proxy' }
+  }
 
   const fromSession: Record<string, string> = {}
   for (const name of PORTABLE_AUTH_VARIABLES) {

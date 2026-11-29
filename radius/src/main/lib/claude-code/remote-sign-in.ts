@@ -40,6 +40,10 @@ export interface RemoteSignInDependencies {
   readKeychain?: (service: string) => Promise<string | null>
   writeKeychain?: (service: string, value: string) => Promise<void>
   deleteKeychain?: (service: string) => Promise<void>
+  /** Optional hook called after a successful sign-in to sync the credential to the GCP Control Plane. */
+  onSignedIn?: (minted: { token: string; expiresAt: number }, signal: AbortSignal) => Promise<void> | void
+  /** Optional hook called after signing out to delete the credential from the GCP Control Plane. */
+  onSignedOut?: () => Promise<void> | void
   now?: () => number
 }
 
@@ -178,7 +182,34 @@ export class RemoteClaudeSignIn {
         }
         // Nothing below this line waits, so a sign-in ends one of two ways:
         // finished and stored, or not finished with the keychain as it was.
-        if (!failure && !controller.signal.aborted) return { ok: true }
+        if (!failure && !controller.signal.aborted) {
+          let syncedCloud = false
+          try {
+            await this.deps.onSignedIn?.(minted, controller.signal)
+            syncedCloud = Boolean(this.deps.onSignedIn)
+          } catch (error) {
+            if (!controller.signal.aborted) {
+              failure = { ok: false, message: error instanceof Error ? error.message : String(error) }
+            }
+          }
+          if (!failure && !controller.signal.aborted) {
+            return { ok: true }
+          }
+          // Only undo a cloud write that this attempt actually made; if replacing an
+          // earlier sign-in, restore the previous token instead of signing cloud out.
+          if (syncedCloud) {
+            const previousToken = parseStoredRemoteToken(previous)
+            try {
+              if (previousToken?.expiresAt !== undefined) {
+                await this.deps.onSignedIn?.({ token: previousToken.token, expiresAt: previousToken.expiresAt }, new AbortController().signal)
+              } else if (previous === null) {
+                await this.deps.onSignedOut?.()
+              }
+            } catch {
+              // Best effort cleanup on cancel/rollback.
+            }
+          }
+        }
         try {
           if (previous === null) await (this.deps.deleteKeychain ?? deleteKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
           else await write(REMOTE_TOKEN_KEYCHAIN_SERVICE, previous)
@@ -213,6 +244,11 @@ export class RemoteClaudeSignIn {
     await this.exclusive(async () => {
       await (this.deps.deleteKeychain ?? deleteKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
       this.changed()
+      try {
+        await this.deps.onSignedOut?.()
+      } catch {
+        // Local sign-out always succeeds even if cloud control plane is unreachable.
+      }
     })
   }
 }

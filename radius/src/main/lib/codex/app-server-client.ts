@@ -6,6 +6,7 @@ import { readHarnessStderrLines } from '@main/lib/agent-runtime/extensions/harne
 import { isCodexSqliteInitializationFailure } from './app-server-failure.ts'
 import { CodexSqliteStartupDiagnostics } from './sqlite-startup-diagnostics.ts'
 
+import { startLocalCodexEgressProxy, type LocalCodexEgressProxy } from '@main/lib/cloud-agents/egress-env.ts'
 import {
   ensureCodexAppServerCommand,
 } from './binary.ts'
@@ -98,6 +99,7 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   private initialized = false
   private pendingExit: Promise<void> | null = null
   private sqliteDiagnostics: CodexSqliteStartupDiagnostics | undefined
+  private codexEgressProxy: LocalCodexEgressProxy | null = null
   private closeRequested = false
   /**
    * Settles when the process may be written to. At once on this Mac; on
@@ -130,6 +132,13 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
     // stable-by-default tool enabled also makes Azure OpenAI reject every turn
     // unless an image deployment is supplied through its provider-specific
     // header, even for ordinary coding prompts.
+    const codexEgressProxy = !remote ? await startLocalCodexEgressProxy(env) : null
+    if (this.closed || this.child) {
+      await codexEgressProxy?.close()
+      if (this.closed) throw new Error('Codex app-server is closed.')
+      return await this.ready
+    }
+    this.codexEgressProxy = codexEgressProxy
     const appServerArgs = [
       'app-server',
       '--stdio',
@@ -137,13 +146,15 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
       'image_generation',
       '--enable',
       'apply_patch_streaming_events',
+      ...(codexEgressProxy ? codexEgressProxy.configArgs : []),
     ]
+    const spawnEnv = codexEgressProxy ? { ...env, ...codexEgressProxy.env } : env
     const remoteCommand = remote ? buildRemoteCodexCommand(remote, appServerArgs) : null
     const child = remoteCommand
       ? spawn(remoteCommand.program, remoteCommand.args, { stdio: ['pipe', 'pipe', 'pipe'] })
       : spawn(command ?? '', appServerArgs, {
           cwd: this.options.cwd,
-          env,
+          env: spawnEnv,
           stdio: ['pipe', 'pipe', 'pipe'],
         })
     // What the other Mac said before it was ready is the reason when it never becomes ready.
@@ -197,6 +208,9 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
         ? await this.sqliteDiagnostics?.failure().catch(() => undefined)
         : undefined
       this.sqliteDiagnostics?.stop()
+      const egressProxy = this.codexEgressProxy
+      this.codexEgressProxy = null
+      void egressProxy?.close()
       const failure: HarnessFailureDetails = {
         failureCode: sqliteInitializationFailed ? 'sqlite_state_init_failed' : 'app_server_exited',
         phase: this.initialized ? 'turn' : 'startup',
@@ -372,6 +386,9 @@ export class CodexAppServerClient extends EventEmitter<CodexAppServerClientEvent
   close(error = new Error('Codex app-server is closed.')): void {
     this.closeRequested = true
     this.sqliteDiagnostics?.stop()
+    const egressProxy = this.codexEgressProxy
+    this.codexEgressProxy = null
+    void egressProxy?.close()
     this.closed = true
     // A caller still waiting for another Mac to answer stops waiting.
     this.failReady?.(error)

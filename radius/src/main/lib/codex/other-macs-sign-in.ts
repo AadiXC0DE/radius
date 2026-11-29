@@ -28,12 +28,23 @@ export interface CodexOtherMacsSignInDependencies {
   /** Signs that home out the way Codex does. */
   logout?: () => Promise<void>
   openExternal?: (url: string) => Promise<void> | void
+  /** Optional hook called after a successful sign-in to sync the OAuth grant to the GCP Control Plane. */
+  onSignedIn?: (signal: AbortSignal) => Promise<void> | void
+  /** Optional hook called after signing out to delete the Codex credential from the GCP Control Plane. */
+  onSignedOut?: () => Promise<void> | void
 }
 
 export class CodexOtherMacsSignIn {
   private inFlight: AbortController | null = null
+  private syncQueue: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly deps: CodexOtherMacsSignInDependencies = {}) {}
+
+  private serialize<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.syncQueue.then(work, work)
+    this.syncQueue = run.catch(() => {})
+    return run
+  }
 
   private environment: Promise<NodeJS.ProcessEnv> | null = null
 
@@ -81,6 +92,28 @@ export class CodexOtherMacsSignIn {
         ...(this.deps.openExternal ? { openExternal: this.deps.openExternal } : {}),
       })))(controller.signal)
       if (controller.signal.aborted) return { ok: false, canceled: true }
+      let cloudError: Error | null = null
+      let syncedCloud = false
+      await this.serialize(async () => {
+        if (controller.signal.aborted) return
+        try {
+          await this.deps.onSignedIn?.(controller.signal)
+          syncedCloud = Boolean(this.deps.onSignedIn)
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            cloudError = error instanceof Error ? error : new Error(String(error))
+          }
+        }
+        if (controller.signal.aborted && syncedCloud) {
+          try {
+            await this.deps.onSignedOut?.()
+          } catch {
+            // Best-effort cloud cleanup on cancel.
+          }
+        }
+      })
+      if (controller.signal.aborted) return { ok: false, canceled: true }
+      if (cloudError) return { ok: false, message: (cloudError as Error).message }
       return { ok: true }
     } catch (error) {
       if (controller.signal.aborted) return { ok: false, canceled: true }
@@ -101,6 +134,14 @@ export class CodexOtherMacsSignIn {
     } finally {
       // Whatever Codex made of it, the sign-in is not left on disk after the person chose Sign Out.
       await rm(await this.authPath(), { force: true })
+      // Wait for any canceled in-flight cloud upload to finish BEFORE deleting the cloud grant (#35).
+      await this.serialize(async () => {
+        try {
+          await this.deps.onSignedOut?.()
+        } catch {
+          // Local sign-out always succeeds even if cloud control plane is unreachable.
+        }
+      })
     }
   }
 
