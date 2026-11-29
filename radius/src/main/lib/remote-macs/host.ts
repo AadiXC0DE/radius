@@ -32,6 +32,17 @@ export interface RemoteHost {
 }
 
 const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u
+export const CLOUD_VM_TARGET_PREFIX = 'cloud:'
+
+export function isCloudVmTarget(target: string): boolean {
+  return target.startsWith(CLOUD_VM_TARGET_PREFIX) && target.length > CLOUD_VM_TARGET_PREFIX.length
+}
+
+export function parseCloudVmTarget(target: string): string | null {
+  if (!isCloudVmTarget(target)) return null
+  const vmId = target.slice(CLOUD_VM_TARGET_PREFIX.length).trim()
+  return /^vm_[0-9a-f]{24,32}$/.test(vmId) ? vmId : null
+}
 
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/gu, `'\\''`)}'`

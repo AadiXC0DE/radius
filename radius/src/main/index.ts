@@ -1113,6 +1113,7 @@ import {
 import { registerTooltipHandlers } from '@main/features/tooltip/tooltip'
 import { registerTranslationHandlers } from '@main/features/translation/translation-offers'
 import { registerBrowserHarnessFeature } from '@main/features/browser-harness/register-browser-harness-feature'
+import { registerCloudVmHandlers } from '@main/features/cloud-agents/cloud-vm-controller'
 import { browserSessions } from '@main/features/browser-harness/session/index'
 import { closeNativeBrowserSurfaceForWindow } from '@main/features/browser-surfaces/native-surface-coordinator'
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
@@ -7920,6 +7921,7 @@ app.whenReady().then(async () => {
   setWorktreeMetadataChangeListener(broadcastRecentWorkspacesChanged)
   registerTerminalHandlers()
   registerBrowserHarnessFeature((request) => chatTurnService.cancelTurn(request))
+  registerCloudVmHandlers()
   startupDebug('main:feature-ipc-registered')
   installContentFetchIpcBridge()
   installPDFJSBackend()

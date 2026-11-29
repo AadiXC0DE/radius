@@ -17,7 +17,15 @@ import {
   readEgressSessionTokens,
   startLocalCodexEgressProxy,
 } from '@main/lib/cloud-agents/egress-env.ts'
+import { isCloudVmTarget, parseCloudVmTarget } from '@main/lib/remote-macs/host.ts'
 import { createCloudRelayHostTransport, type MinimalWebSocketClient } from '@main/lib/remote-macs/transport.ts'
+import {
+  encodeKeyEvent,
+  encodePointerButton,
+  encodeWheelScroll,
+  modifierMask,
+  normalizedVideoPoint,
+} from '@renderer/features/cloud-vm/cloud-vm-input.ts'
 import {
   createScopedVmAuthSession,
   hasScopedVmScope,
@@ -432,5 +440,68 @@ describe('Radius Phase 2 & Phase 3 integration', () => {
     assert.equal(replaceCancel.canceled, true)
     assert.equal(storedKeychain, existingStored)
     assert.equal(replacementSignedOut, false)
+  })
+
+  it('encodes Cloud VM WebRTC input accurately (letterbox mapping + modifiers) and parses cloud:<vmId> targets', () => {
+    assert.equal(isCloudVmTarget('cloud:vm_0123456789abcdef01234567'), true)
+    assert.equal(parseCloudVmTarget('cloud:vm_0123456789abcdef01234567'), 'vm_0123456789abcdef01234567')
+    assert.equal(parseCloudVmTarget('cloud:invalid'), null)
+    assert.equal(isCloudVmTarget('amika:rig1'), false)
+
+    // 1280x800 (1.6 aspect) inside a 1000x500 (2.0 aspect) pillarboxed container:
+    // rendered video is 800x500 centered at left=100..900.
+    const pt = normalizedVideoPoint(500, 250, { left: 0, top: 0, width: 1000, height: 500 }, 1280, 800)
+    assert.deepEqual(pt, { x: 0.5, y: 0.5 })
+    const leftEdge = normalizedVideoPoint(100, 0, { left: 0, top: 0, width: 1000, height: 500 }, 1280, 800)
+    assert.deepEqual(leftEdge, { x: 0, y: 0 })
+
+    assert.equal(modifierMask({ shiftKey: true, metaKey: true }), 9)
+    assert.deepEqual(encodePointerButton(0.25, 0.75, 0, true, 8), { t: 'b', x: 0.25, y: 0.75, b: 0, d: 1, mods: 8 })
+    assert.deepEqual(encodeWheelScroll(12.4, -40.6, 0), { t: 's', dx: 12, dy: -41, mods: 0 })
+    assert.deepEqual(encodeKeyEvent('KeyA', true, 1), { t: 'k', c: 'KeyA', d: 1, mods: 1 })
+  })
+
+  it('sends launch_radius RPC and rejects pending WebRTC offers on timeout or disconnect', async () => {
+    const handlers: { onMsg?: (data: string) => void; onClose?: () => void } = {}
+    const sentMethods: string[] = []
+    const transport = createCloudRelayHostTransport({
+      vmId: 'vm_test_launch_1234',
+      name: 'Cloud Mac',
+      relayWsUrl: 'wss://relay.radiusbrowser.com',
+      getWorkOSAccessToken: async () => 'tok_test',
+      connectWebSocket: () => ({
+        send(raw) {
+          const parsed = JSON.parse(raw) as { type: string; method?: string; requestId?: string; vmId?: string }
+          if (parsed.type === 'rpc.request' && parsed.method) {
+            sentMethods.push(parsed.method)
+            handlers.onMsg?.(JSON.stringify({
+              type: 'rpc.response',
+              requestId: parsed.requestId,
+              vmId: parsed.vmId,
+              ok: true,
+              result: { pid: 1234 },
+            }))
+          }
+        },
+        close() { handlers.onClose?.() },
+        onOpen(h) { queueMicrotask(h) },
+        onMessage(h) { handlers.onMsg = h },
+        onClose(h) { handlers.onClose = h },
+        onError() {},
+      }),
+    })
+
+    assert.equal(await transport.launchRadius?.(), true)
+    assert.deepEqual(sentMethods, ['launch_radius'])
+
+    const rtc1 = await transport.openWebRtcSignaling!()
+    await assert.rejects(rtc1.sendOffer('v=0\r\n', 40), /Timed out waiting for Cloud VM WebRTC answer/)
+    rtc1.close()
+
+    const rtc2 = await transport.openWebRtcSignaling!()
+    const offerPromise = rtc2.sendOffer('v=0\r\n', 5_000)
+    handlers.onClose?.()
+    await assert.rejects(offerPromise, /Cloud Relay disconnected/)
+    transport.close()
   })
 })

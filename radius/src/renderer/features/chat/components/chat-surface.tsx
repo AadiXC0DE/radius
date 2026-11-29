@@ -2,6 +2,7 @@ import { useComposerKeybindings } from '@renderer/features/chat/runtime/use-comp
 import { useChatModelFavorites } from '@renderer/features/chat/runtime/use-chat-model-favorites'
 import { useAsyncQuestionFlow } from './use-async-question-flow'
 import { AgentBrowserPip } from '@renderer/features/browser-harness/agent-browser-pip'
+import { CloudVmPip } from '@renderer/features/cloud-vm/cloud-vm-pip'
 import * as React from 'react'
 import {
   getBrowserFocusIntent,
@@ -548,7 +549,12 @@ export function ChatSurfaceCore({
           </ChatLinkNavigationBoundary>
         )}
         permissionBanner={controller.permissionBanner}
-        transcriptOverlay={<AgentBrowserPip conversationId={controller.toolHost.conversationId} />}
+        transcriptOverlay={(
+          <>
+            <AgentBrowserPip conversationId={controller.toolHost.conversationId} />
+            <CloudVmPip conversationId={controller.toolHost.conversationId} />
+          </>
+        )}
         authFallbackBanner={controller.authFallbackBanner}
         errorBanner={controller.errorBanner}
         inputShellRef={controller.inputShellRef}

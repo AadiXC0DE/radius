@@ -21,7 +21,7 @@ export interface RemoteProcessHandle extends EventEmitter {
 }
 
 export interface WebRtcSignalingSession {
-  sendOffer(sdp: string): Promise<{ sdp: string }>
+  sendOffer(sdp: string, timeoutMs?: number): Promise<{ sdp: string }>
   sendIceCandidate(candidate: Record<string, unknown>): void
   onIceCandidate(handler: (candidate: Record<string, unknown>) => void): void
   close(): void
@@ -32,6 +32,7 @@ export interface RemoteHostTransport {
   readonly name: string
   exec(command: string, args?: readonly string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }>
   spawn(command: string, args?: readonly string[]): Promise<RemoteProcessHandle>
+  launchRadius?(): Promise<boolean>
   openWebRtcSignaling?(): Promise<WebRtcSignalingSession>
   close(): void
 }
@@ -110,7 +111,14 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
   let connectPromise: Promise<MinimalWebSocketClient> | null = null
   const pendingRpc = new Map<string, { resolve: (env: Extract<RelayEnvelope, { type: 'rpc.response' }>) => void; reject: (err: Error) => void }>()
   const activeHandles = new Map<string, { handle: RemoteProcessHandle; push: (event: 'stdout' | 'stderr' | 'exit', payload: string | number | null) => void }>()
-  const webrtcWaiters = new Map<string, { resolveAnswer: (sdp: string) => void; iceHandlers: Array<(c: Record<string, unknown>) => void> }>()
+  const webrtcWaiters = new Map<
+    string,
+    {
+      resolveAnswer: (sdp: string) => void
+      rejectAnswer: (err: Error) => void
+      iceHandlers: Array<(c: Record<string, unknown>) => void>
+    }
+  >()
 
   function createBufferedHandle(): {
     handle: RemoteProcessHandle
@@ -220,6 +228,8 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
         connectPromise = null
         for (const [, w] of pendingRpc) w.reject(new Error('Cloud Relay disconnected'))
         pendingRpc.clear()
+        for (const [, w] of webrtcWaiters) w.rejectAnswer(new Error('Cloud Relay disconnected'))
+        webrtcWaiters.clear()
         for (const [, entry] of activeHandles) entry.push('exit', null)
         activeHandles.clear()
       })
@@ -237,7 +247,7 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
 
   async function sendRpc(
     ws: MinimalWebSocketClient,
-    method: 'exec' | 'spawn' | 'stdin' | 'kill' | 'health',
+    method: 'exec' | 'spawn' | 'stdin' | 'kill' | 'health' | 'launch_radius',
     payload: Record<string, unknown>,
     requestId: string = randomUUID(),
   ): Promise<Extract<RelayEnvelope, { type: 'rpc.response' }>> {
@@ -296,19 +306,53 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
       return { exitCode, stdout, stderr }
     },
 
+    async launchRadius(): Promise<boolean> {
+      const ws = await ensureConnected()
+      const res = await sendRpc(ws, 'launch_radius', {})
+      if (!res.ok) throw new Error(res.error ?? 'Cloud VM Radius launch failed')
+      return true
+    },
+
     async openWebRtcSignaling(): Promise<WebRtcSignalingSession> {
       const ws = await ensureConnected()
       const sessionId = randomUUID()
       let resolveAnswerFn: ((sdp: string) => void) | null = null
+      let rejectAnswerFn: ((err: Error) => void) | null = null
       const iceHandlers: Array<(candidate: Record<string, unknown>) => void> = []
       webrtcWaiters.set(sessionId, {
-        resolveAnswer: (sdp) => resolveAnswerFn?.(sdp),
+        resolveAnswer: (sdp) => {
+          const fn = resolveAnswerFn
+          resolveAnswerFn = null
+          rejectAnswerFn = null
+          fn?.(sdp)
+        },
+        rejectAnswer: (err) => {
+          const fn = rejectAnswerFn
+          resolveAnswerFn = null
+          rejectAnswerFn = null
+          fn?.(err)
+        },
         iceHandlers,
       })
 
       return {
-        async sendOffer(sdp: string) {
-          const answerPromise = new Promise<string>((resolve) => { resolveAnswerFn = resolve })
+        async sendOffer(sdp: string, timeoutMs = 25_000) {
+          const answerPromise = new Promise<string>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              resolveAnswerFn = null
+              rejectAnswerFn = null
+              reject(new Error('Timed out waiting for Cloud VM WebRTC answer'))
+            }, timeoutMs)
+            timer.unref?.()
+            resolveAnswerFn = (ansSdp) => {
+              clearTimeout(timer)
+              resolve(ansSdp)
+            }
+            rejectAnswerFn = (err) => {
+              clearTimeout(timer)
+              reject(err)
+            }
+          })
           ws.send(JSON.stringify({ type: 'webrtc.offer', sessionId, vmId: options.vmId, sdp } satisfies RelayEnvelope))
           return { sdp: await answerPromise }
         },
@@ -319,7 +363,9 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
           iceHandlers.push(handler)
         },
         close() {
+          const waiter = webrtcWaiters.get(sessionId)
           webrtcWaiters.delete(sessionId)
+          waiter?.rejectAnswer(new Error('WebRTC signaling closed'))
         },
       }
     },

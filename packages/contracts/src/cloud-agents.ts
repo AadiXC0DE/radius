@@ -286,7 +286,7 @@ export type RelayEnvelope =
       type: 'rpc.request'
       requestId: string
       vmId: string
-      method: 'exec' | 'spawn' | 'stdin' | 'kill' | 'health'
+      method: 'exec' | 'spawn' | 'stdin' | 'kill' | 'health' | 'launch_radius'
       payload: Record<string, unknown>
     }
   | {

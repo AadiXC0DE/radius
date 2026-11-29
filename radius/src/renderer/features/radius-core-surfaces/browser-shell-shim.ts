@@ -1041,6 +1041,33 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
       focusTarget: (webContentsId: number) =>
         requestOne<boolean>(client, 'agent.focusBrowserPreviewTarget', { webContentsId }),
     },
+    cloudVms: existingBrowserShell.cloudVms ?? {
+      list: () => requestOne(client, 'agent.cloudVmAction', { op: 'list' }),
+      create: (input: { name: string; identityTier?: 'agent_only' | 'subset' | 'full' }) =>
+        requestOne(client, 'agent.cloudVmAction', { op: 'create', ...input }),
+      wake: (vmId: string) => requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'wake', vmId }),
+      stop: (vmId: string) => requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'stop', vmId }),
+      delete: (vmId: string) => requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'delete', vmId }),
+      getTurnCredentials: (vmId: string) => requestOne(client, 'agent.cloudVmAction', { op: 'getTurnCredentials', vmId }),
+      openWebRtcOffer: (input: { vmId: string; sdp: string }) =>
+        requestOne(client, 'agent.cloudVmAction', { op: 'openWebRtcOffer', ...input }),
+      sendWebRtcIce: (input: { sessionId: string; candidate: Record<string, unknown> }) =>
+        requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'sendWebRtcIce', ...input }),
+      closeWebRtcSession: (sessionId: string) =>
+        requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'closeWebRtcSession', sessionId }),
+      launchGuestRadius: (vmId: string) => requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'launchGuestRadius', vmId }),
+      getSession: (conversationId: string) => requestOne(client, 'agent.cloudVmAction', { op: 'getSession', conversationId }),
+      attachConversation: (input: { conversationId: string; vmId: string; vmName: string }) =>
+        requestOne(client, 'agent.cloudVmAction', { op: 'attachConversation', ...input }),
+      detachConversation: (conversationId: string) =>
+        requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'detachConversation', conversationId }),
+      onSessionChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession) => void) =>
+        client.subscribe('agent.cloudVm', ['session'], (payload) =>
+          callback(payload as import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession)),
+      onWebRtcIce: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcIceEvent) => void) =>
+        client.subscribe('agent.cloudVm', ['ice'], (payload) =>
+          callback(payload as import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcIceEvent)),
+    },
     debugLog: existingBrowserShell.debugLog ?? debugLog,
     writeClipboardText: existingBrowserShell.writeClipboardText ?? ((text: string) =>
       requestOne<boolean>(client, 'clipboard.writeText', { text })),

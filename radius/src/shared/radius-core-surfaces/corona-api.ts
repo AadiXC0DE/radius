@@ -376,6 +376,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       resolveQuestion: 'agent.resolveQuestion',
       resolveApplicationIcon: 'agent.resolveApplicationIcon',
       focusBrowserPreviewTarget: 'agent.focusBrowserPreviewTarget',
+      cloudVmAction: 'agent.cloudVmAction',
     },
     subscriptions: {
       turnEvents: 'agent.turnEvents',
@@ -383,6 +384,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       turnStarted: 'agent.turnStarted',
       backgroundTasksChanged: 'agent.backgroundTasksChanged',
       browserPreview: 'agent.browserPreview',
+      cloudVm: 'agent.cloudVm',
       onChanged: 'agent.onChanged',
     },
   },

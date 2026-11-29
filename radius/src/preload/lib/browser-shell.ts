@@ -899,6 +899,7 @@ import {
   browserHarnessPreviewApi,
   browserHarnessSyntheticInputApi,
 } from '@preload/features/browser-harness/api'
+import { cloudVmApi } from '@preload/features/cloud-agents/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
 import { profilesApi } from '@preload/features/profiles/api'
 import { parseMacOSMajorVersion } from '@shared/platform/macos-version'
@@ -2938,6 +2939,7 @@ export const browserShell = {
 
   browserHarnessCursor: browserHarnessCursorApi,
   browserHarnessPreview: browserHarnessPreviewApi,
+  cloudVms: cloudVmApi,
 
   browserHarnessPane: browserHarnessPaneApi,
 

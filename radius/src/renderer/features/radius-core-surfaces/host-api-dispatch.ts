@@ -108,6 +108,7 @@ const chatConversationScopedPaths = new Set<string>([
   'agent.replyToPlan',
   'agent.resolveQuestion',
   'agent.focusBrowserPreviewTarget',
+  'agent.cloudVmAction',
 ])
 
 const currentWindowGroupKeys = new Map<string, number>()
@@ -788,6 +789,32 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
     if (webContentsId === null || !agentBrowserPreviewStore.showsTarget(conversationId, webContentsId)) return false
     return await rendererAgentTabsBridgeService.focusTabByWebContentsId(webContentsId)
   }
+  if (path === 'agent.cloudVmAction') {
+    const cloudVms = browserShell.cloudVms
+    if (!cloudVms) return null
+    const req = toRecord(scopedArgs[0])
+    const op = toStringValue(req.op)
+    const conversationId = toStringValue(req.conversationId)
+    switch (op) {
+      case 'list': return await cloudVms.list()
+      case 'create': return await cloudVms.create({ name: toStringValue(req.name) ?? 'Cloud Mac', identityTier: req.identityTier as 'agent_only' | 'subset' | 'full' | undefined })
+      case 'wake': return await cloudVms.wake(toStringValue(req.vmId) ?? '')
+      case 'stop': return await cloudVms.stop(toStringValue(req.vmId) ?? '')
+      case 'delete': return await cloudVms.delete(toStringValue(req.vmId) ?? '')
+      case 'getTurnCredentials': return await cloudVms.getTurnCredentials(toStringValue(req.vmId) ?? '')
+      case 'openWebRtcOffer': return await cloudVms.openWebRtcOffer({ vmId: toStringValue(req.vmId) ?? '', sdp: toStringValue(req.sdp) ?? '' })
+      case 'sendWebRtcIce': return await cloudVms.sendWebRtcIce({ sessionId: toStringValue(req.sessionId) ?? '', candidate: toRecord(req.candidate) })
+      case 'closeWebRtcSession': return await cloudVms.closeWebRtcSession(toStringValue(req.sessionId) ?? '')
+      case 'launchGuestRadius': return await cloudVms.launchGuestRadius(toStringValue(req.vmId) ?? '')
+      case 'getSession': return conversationId ? await cloudVms.getSession(conversationId) : null
+      case 'attachConversation':
+        return conversationId
+          ? await cloudVms.attachConversation({ conversationId, vmId: toStringValue(req.vmId) ?? '', vmName: toStringValue(req.vmName) ?? 'Cloud Mac' })
+          : null
+      case 'detachConversation': return conversationId ? await cloudVms.detachConversation(conversationId) : false
+      default: return null
+    }
+  }
   if (path === 'agent.resolveApplicationIcon') {
     // Historical tool rows can resolve icons without an active/bound turn.
     // Forward only app identity, never arbitrary tool arguments or file data.
@@ -1102,6 +1129,19 @@ export function subscribeRadiusCoreBrowserShellPath(
         return preview.onVisibility?.((event) => { if (isThisChat(event)) emit(event) }) ?? (() => {})
       }
       return preview.onFrame((frame) => { if (isThisChat(frame)) emit(frame) })
+    }
+    if (path === 'agent.cloudVm') {
+      const cloudVms = window.browserShell.cloudVms
+      if (!cloudVms) return () => {}
+      const kind = toStringValue(args[0])
+      if (kind === 'ice') {
+        return cloudVms.onWebRtcIce((event) => emit(event))
+      }
+      const isThisChat = (event: { conversationId: string | null }) => {
+        const conversationId = (currentScope ? currentScope() : scope)?.chatConversationId
+        return Boolean(conversationId) && event.conversationId === conversationId
+      }
+      return cloudVms.onSessionChanged((event) => { if (isThisChat(event)) emit(event) })
     }
     // Conversation-scoped (no turn id): fires when main starts a turn the
     // renderer didn't request, e.g. a background-task follow-up.

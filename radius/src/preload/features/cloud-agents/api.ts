@@ -1,0 +1,59 @@
+import { ipcRenderer, type IpcRendererEvent } from 'electron'
+
+import {
+  CLOUD_VM_ATTACH_CONVERSATION_CHANNEL,
+  CLOUD_VM_CREATE_CHANNEL,
+  CLOUD_VM_DELETE_CHANNEL,
+  CLOUD_VM_DETACH_CONVERSATION_CHANNEL,
+  CLOUD_VM_GET_SESSION_CHANNEL,
+  CLOUD_VM_GET_TURN_CHANNEL,
+  CLOUD_VM_LAUNCH_RADIUS_CHANNEL,
+  CLOUD_VM_LIST_CHANNEL,
+  CLOUD_VM_SESSION_CHANGED_EVENT,
+  CLOUD_VM_STOP_CHANNEL,
+  CLOUD_VM_WAKE_CHANNEL,
+  CLOUD_VM_WEBRTC_CLOSE_CHANNEL,
+  CLOUD_VM_WEBRTC_ICE_EVENT,
+  CLOUD_VM_WEBRTC_ICE_SEND_CHANNEL,
+  CLOUD_VM_WEBRTC_OFFER_CHANNEL,
+  type CloudVmSummary,
+  type CloudVmTurnCredentialsResult,
+  type CloudVmViewerSession,
+  type CloudVmWebRtcIceEvent,
+  type CloudVmWebRtcOfferResult,
+} from '@shared/cloud-agents/viewer-contracts'
+
+export const cloudVmApi = {
+  list: () => ipcRenderer.invoke(CLOUD_VM_LIST_CHANNEL) as Promise<CloudVmSummary[]>,
+  create: (input: { name: string; identityTier?: 'agent_only' | 'subset' | 'full' }) =>
+    ipcRenderer.invoke(CLOUD_VM_CREATE_CHANNEL, input) as Promise<CloudVmSummary | null>,
+  wake: (vmId: string) => ipcRenderer.invoke(CLOUD_VM_WAKE_CHANNEL, vmId) as Promise<boolean>,
+  stop: (vmId: string) => ipcRenderer.invoke(CLOUD_VM_STOP_CHANNEL, vmId) as Promise<boolean>,
+  delete: (vmId: string) => ipcRenderer.invoke(CLOUD_VM_DELETE_CHANNEL, vmId) as Promise<boolean>,
+  getTurnCredentials: (vmId: string) =>
+    ipcRenderer.invoke(CLOUD_VM_GET_TURN_CHANNEL, vmId) as Promise<CloudVmTurnCredentialsResult>,
+  openWebRtcOffer: (input: { vmId: string; sdp: string }) =>
+    ipcRenderer.invoke(CLOUD_VM_WEBRTC_OFFER_CHANNEL, input) as Promise<CloudVmWebRtcOfferResult>,
+  sendWebRtcIce: (input: { sessionId: string; candidate: Record<string, unknown> }) =>
+    ipcRenderer.invoke(CLOUD_VM_WEBRTC_ICE_SEND_CHANNEL, input) as Promise<boolean>,
+  closeWebRtcSession: (sessionId: string) =>
+    ipcRenderer.invoke(CLOUD_VM_WEBRTC_CLOSE_CHANNEL, sessionId) as Promise<boolean>,
+  launchGuestRadius: (vmId: string) =>
+    ipcRenderer.invoke(CLOUD_VM_LAUNCH_RADIUS_CHANNEL, vmId) as Promise<boolean>,
+  getSession: (conversationId: string) =>
+    ipcRenderer.invoke(CLOUD_VM_GET_SESSION_CHANNEL, conversationId) as Promise<CloudVmViewerSession | null>,
+  attachConversation: (input: { conversationId: string; vmId: string; vmName: string }) =>
+    ipcRenderer.invoke(CLOUD_VM_ATTACH_CONVERSATION_CHANNEL, input) as Promise<CloudVmViewerSession>,
+  detachConversation: (conversationId: string) =>
+    ipcRenderer.invoke(CLOUD_VM_DETACH_CONVERSATION_CHANNEL, conversationId) as Promise<boolean>,
+  onSessionChanged: (callback: (event: CloudVmViewerSession) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: CloudVmViewerSession) => callback(payload)
+    ipcRenderer.on(CLOUD_VM_SESSION_CHANGED_EVENT, handler)
+    return () => { ipcRenderer.removeListener(CLOUD_VM_SESSION_CHANGED_EVENT, handler) }
+  },
+  onWebRtcIce: (callback: (event: CloudVmWebRtcIceEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: CloudVmWebRtcIceEvent) => callback(payload)
+    ipcRenderer.on(CLOUD_VM_WEBRTC_ICE_EVENT, handler)
+    return () => { ipcRenderer.removeListener(CLOUD_VM_WEBRTC_ICE_EVENT, handler) }
+  },
+}

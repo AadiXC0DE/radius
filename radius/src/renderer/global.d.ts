@@ -2678,6 +2678,25 @@ declare global {
         focusTarget?: (webContentsId: number) => Promise<boolean>
       }
 
+      /** Cloud Mac VM lifecycle, TURN credentials, and WebRTC signaling (see viewer-contracts). */
+      cloudVms?: {
+        list: () => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmSummary[]>
+        create: (input: { name: string; identityTier?: 'agent_only' | 'subset' | 'full' }) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmSummary | null>
+        wake: (vmId: string) => Promise<boolean>
+        stop: (vmId: string) => Promise<boolean>
+        delete: (vmId: string) => Promise<boolean>
+        getTurnCredentials: (vmId: string) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmTurnCredentialsResult>
+        openWebRtcOffer: (input: { vmId: string; sdp: string }) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcOfferResult>
+        sendWebRtcIce: (input: { sessionId: string; candidate: Record<string, unknown> }) => Promise<boolean>
+        closeWebRtcSession: (sessionId: string) => Promise<boolean>
+        launchGuestRadius: (vmId: string) => Promise<boolean>
+        getSession: (conversationId: string) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession | null>
+        attachConversation: (input: { conversationId: string; vmId: string; vmName: string }) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession>
+        detachConversation: (conversationId: string) => Promise<boolean>
+        onSessionChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession) => void) => () => void
+        onWebRtcIce: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcIceEvent) => void) => () => void
+      }
+
       /** Shell reports a bound ContentView's on-screen pane size; see pane-contracts. */
       browserHarnessPane?: {
         notifyResized: (event: { webContentsId: number; width: number; height: number }) => void

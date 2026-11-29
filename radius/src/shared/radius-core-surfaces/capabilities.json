@@ -230,7 +230,8 @@
         "agent.replyToPlan",
         "agent.resolveQuestion",
         "agent.resolveApplicationIcon",
-        "agent.focusBrowserPreviewTarget"
+        "agent.focusBrowserPreviewTarget",
+        "agent.cloudVmAction"
       ],
       "projectGit": [
         "projectGit.status",
@@ -336,6 +337,7 @@
         "agent.turnStarted",
         "agent.backgroundTasksChanged",
         "agent.browserPreview",
+        "agent.cloudVm",
         "agent.onChanged"
       ],
       "projectGit": [
