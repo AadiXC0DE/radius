@@ -2173,6 +2173,47 @@ test('an open chat follows the Other Macs switch: the tool appears when it is tu
   await manager.closeAll()
 })
 
+test('the move tool is offered even with zero existing hosts when Cloud Macs are enabled', async () => {
+  const sessionId = '22222222-3333-4444-5555-666666666666'
+  let cloudEnabled = true
+  const remoteSessions = new ClaudeCodeRemoteSessions({
+    listHosts: () => [],
+    cloudMacsEnabled: () => cloudEnabled,
+    ensureCloudHost: async () => ({
+      name: 'Cloud Mac (ab12)',
+      target: 'cloud:vm_0123456789abcdef01234567',
+      cloudVmId: 'vm_0123456789abcdef01234567',
+      cloudVmState: 'running',
+    }),
+  })
+  const { manager, clients, clientOptions } = managerWithFakes({
+    remoteSessions,
+    remotePreferences: async () => ({ otherMacs: true, lendSignIn: false }),
+  })
+  const workspace = (index: number) => (clientOptions[index] as unknown as {
+    sdkOptions: { mcpServers?: { radius_workspace?: { instance: { _registeredTools: { switch_workspace?: { description?: string } } } } } }
+  }).sdkOptions.mcpServers?.radius_workspace
+
+  const turn = async (index: number, text: string) => {
+    const done = manager.startTurn(turnOpts(startRequest({ conversationId: 'cloud-empty', text }), recordingSink().sink))
+    await waitUntil(() => clients.length === index + 1 && clients[index].sent.length > 0)
+    clients[index].push({ type: 'system', subtype: 'init', session_id: sessionId })
+    clients[index].push({ type: 'result', subtype: 'success', is_error: false, session_id: sessionId })
+    await done
+  }
+
+  await turn(0, 'spin up a cloud mac')
+  const tool = workspace(0)?.instance._registeredTools.switch_workspace
+  assert.ok(tool, 'switch_workspace is attached with 0 hosts when Cloud Macs are enabled')
+  assert.match(tool.description ?? '', /"Cloud Mac" \(Cloud Mac, spins up a new Cloud Mac on demand\)/)
+
+  // Turning Cloud Macs off removes the tool on the next turn when no other hosts exist.
+  cloudEnabled = false
+  await turn(1, 'local only now')
+  assert.equal(workspace(1), undefined)
+  await manager.closeAll()
+})
+
 test('the model moves its own session to another Mac and back: checked first, moved when its turn ends, resumed there', async () => {
   const previous = process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES
   process.env.RADIUS_CLAUDE_REMOTE_WORKSPACES = '1'

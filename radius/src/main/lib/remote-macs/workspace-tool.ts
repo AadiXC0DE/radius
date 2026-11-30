@@ -1,4 +1,4 @@
-import type { RemoteHost } from './host.ts'
+import { CLOUD_MAC_AUTO_NAME, NEW_CLOUD_MAC_NAME, isCloudVmTarget, type RemoteHost } from './host.ts'
 
 /** The tool an agent moves its own session between Macs with, whatever harness offers it. */
 export const SWITCH_WORKSPACE_TOOL = 'switch_workspace'
@@ -15,12 +15,24 @@ export interface WorkspaceLocation {
   cwd: string
 }
 
+export interface SwitchWorkspaceDescriptionOptions {
+  /** True when Radius Cloud Macs are enabled and can be spun up on demand. */
+  cloudMacsEnabled?: boolean
+}
+
 /** What the model is told the tool does, which Macs there are, and where the session is now. */
-export function switchWorkspaceDescription(hosts: readonly RemoteHost[], current?: WorkspaceLocation | null): string {
+export function switchWorkspaceDescription(
+  hosts: readonly RemoteHost[],
+  current?: WorkspaceLocation | null,
+  options?: SwitchWorkspaceDescriptionOptions,
+): string {
   const describe = (host: RemoteHost): string => {
+    const isCloud = Boolean(host.cloudVmId || isCloudVmTarget(host.target))
     const facts = [
-      host.cloudVmId ? 'Cloud Mac' : null,
-      host.cloudVmState && host.cloudVmState !== 'running' ? host.cloudVmState : null,
+      isCloud ? 'Cloud Mac' : null,
+      host.cloudVmState && host.cloudVmState !== 'running'
+        ? (host.cloudVmState === 'stopped' ? 'stopped, wakes on move' : host.cloudVmState)
+        : null,
       host.user ? `account ${host.user}` : null,
       host.hostname && host.hostname !== host.name ? `at ${host.hostname}` : null,
     ].filter(Boolean)
@@ -28,7 +40,14 @@ export function switchWorkspaceDescription(hosts: readonly RemoteHost[], current
   }
   const added = hosts.filter((host) => !host.fromSshConfig)
   const fromSshConfig = hosts.filter((host) => host.fromSshConfig)
-  const machines = [`"${LOCAL_MACHINE_NAME}" (the Mac Radius runs on)`, ...added.map(describe)]
+  const hasCloudMac = added.some((host) => Boolean(host.cloudVmId || isCloudVmTarget(host.target)))
+  const machines = [
+    `"${LOCAL_MACHINE_NAME}" (the Mac Radius runs on)`,
+    ...added.map(describe),
+    ...(options?.cloudMacsEnabled && !hasCloudMac
+      ? [`"${CLOUD_MAC_AUTO_NAME}" (Cloud Mac, spins up a new Cloud Mac on demand)`]
+      : []),
+  ]
   return [
     'Move this session to a folder on another of the user\'s Macs, or back to the Mac Radius runs on.',
     'After the move your file and shell tools run on that Mac, in that folder; browser tools keep using the browser on the Mac Radius runs on.',
@@ -36,6 +55,9 @@ export function switchWorkspaceDescription(hosts: readonly RemoteHost[], current
     'Each Mac has its own account and folders, so a path from one Mac is usually wrong on another.',
     'When the person names no folder, leave `path` out: the session starts in that Mac\'s home folder, and you can look for the project from there.',
     `Machines: ${machines.join(', ')}.`,
+    ...(options?.cloudMacsEnabled && hasCloudMac
+      ? [`Pass "${NEW_CLOUD_MAC_NAME}" to spin up a fresh Cloud Mac on demand.`]
+      : []),
     ...(fromSshConfig.length > 0
       ? [`Also in the person's ssh config, not added yet (the first move adds one; it needs ssh key login, nothing installed there): ${fromSshConfig.map(describe).join(', ')}. Several aliases can reach the same Mac; prefer an added one.`]
       : []),

@@ -8,6 +8,7 @@ import {
 import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 import { getShellEnhancedProcessEnv } from '@main/lib/process-env'
 
+import { isCloudVmTarget } from '@main/lib/remote-macs/host.ts'
 import type { CodexAppServerClient } from './app-server-client.ts'
 import { CODEX_REMOTE_AUTH_MISSING_MESSAGE, lendCodexSignIn, type LentCodexSignIn } from './remote-auth.ts'
 import type { CodexRemoteSpawn } from './remote-spawn.ts'
@@ -138,6 +139,10 @@ export function codexRemoteSignInProblem(source: CodexRemoteSignInSource): strin
   return codexRemoteOwnProviderMessage(source.providerLabel || source.providerId)
 }
 
+function isCloudMacRemoteSpawn(remote?: CodexRemoteSpawn): boolean {
+  return Boolean(remote && (remote.host.cloudVmId || isCloudVmTarget(remote.host.target)))
+}
+
 export function registerCodexBridgeNativeConfigHandlers(
   client: CodexAppServerClient,
   nativeConfig: CodexBridgeResolvedNativeConfig,
@@ -145,7 +150,9 @@ export function registerCodexBridgeNativeConfigHandlers(
   signIn: CodexRemoteSignIn = {},
 ): void {
   void nativeConfig
-  if (!remote) return
+  // Cloud Macs authenticate through the VM-side Egress Gateway and loopback token proxy,
+  // never via local keychain token lending.
+  if (!remote || isCloudMacRemoteSpawn(remote)) return
   // Codex there holds only the access token it was lent. When that stops being
   // accepted it asks here, where the sign-in is kept and renewed.
   client.onServerRequest('account/chatgptAuthTokens/refresh', async () => {
@@ -161,7 +168,7 @@ export async function prepareCodexAppServerNativeConfig(
   remote?: CodexRemoteSpawn,
   signIn: CodexRemoteSignIn = {},
 ): Promise<{ ok: true } | { ok: false; message: string }> {
-  if (!remote) return { ok: true }
+  if (!remote || isCloudMacRemoteSpawn(remote)) return { ok: true }
   const problem = codexRemoteSignInProblem(nativeConfig)
   if (problem) return { ok: false, message: problem }
   const lent = await (signIn.lend ?? lendCodexSignIn)()

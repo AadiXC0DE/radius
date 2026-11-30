@@ -6,7 +6,18 @@ import { parse } from 'smol-toml'
 import type { ToolDefinition } from '@main/lib/browser-use/types.ts'
 import { expandRadiusBrowserHomePath } from '@main/lib/persistence/radius-browser-state.ts'
 import { askedFolderProblem, resolveFolderOnHost, type FolderLookups, type MoveDestination } from '@main/lib/remote-macs/destination.ts'
-import { addHostForMoves, copyFile, findRemoteHost, prepareHost, type RemoteHost } from '@main/lib/remote-macs/host.ts'
+import {
+  addHostForMoves,
+  copyFile,
+  ensureCloudHostForMove,
+  findRemoteHost,
+  isCloudMacsAvailable,
+  isCloudVmTarget,
+  parseCloudMacAlias,
+  prepareHost,
+  type EnsureCloudHostOptions,
+  type RemoteHost,
+} from '@main/lib/remote-macs/host.ts'
 import {
   LOCAL_MACHINE_NAME,
   OTHER_MACS_OFF_MESSAGE,
@@ -64,6 +75,10 @@ export interface ResolveCodexMoveDependencies extends FolderLookups {
   findHost?: (name: string) => RemoteHost | null
   /** Adds a host from the ssh config before the first move there. */
   addHost?: (host: RemoteHost) => Promise<RemoteHost>
+  /** Whether Radius Cloud Macs are enabled and can be spun up on demand. */
+  cloudMacsEnabled?: () => boolean
+  /** Ensures a Cloud Mac exists, is awake, and is ready to accept commands. */
+  ensureCloudHost?: (options?: EnsureCloudHostOptions) => Promise<RemoteHost>
   prepareHost?: typeof prepareHost
   pinnedPlan?: typeof codexPinnedRuntimePlan
   /** Whether a sign-in for other Macs exists. */
@@ -94,21 +109,53 @@ export async function resolveCodexMove(
   try {
     // Coming home stays possible when the switch is off; going anywhere else does not.
     if (!otherMacsEnabled(dependencies.env)) return refused(OTHER_MACS_OFF_MESSAGE)
-    const signInProblem = codexRemoteSignInProblem(context.signIn)
-    if (signInProblem) return refused(signInProblem)
+    const cloudEnabled = dependencies.cloudMacsEnabled
+      ? dependencies.cloudMacsEnabled()
+      : (Boolean(dependencies.ensureCloudHost) || isCloudMacsAvailable())
+    const ensureCloud = dependencies.ensureCloudHost ?? (isCloudMacsAvailable() ? ensureCloudHostForMove : null)
+    const alias = parseCloudMacAlias(asked.host)
+    const found = alias?.createNew
+      ? null
+      : (dependencies.findHost ?? ((name: string) => findRemoteHost(name, process.env, { sshConfig: true })))(asked.host)
+    const isCloudTarget = Boolean(
+      (found && (found.cloudVmId || isCloudVmTarget(found.target)))
+      || (alias && cloudEnabled),
+    )
+    if (!isCloudTarget) {
+      const signInProblem = codexRemoteSignInProblem(context.signIn)
+      if (signInProblem) return refused(signInProblem)
+    }
     if (!asked.cwd && current?.host === asked.host) return alreadyThere(current)
     const problem = askedFolderProblem(asked)
     if (problem) return refused(problem)
-    const found = (dependencies.findHost ?? ((name: string) => findRemoteHost(name, process.env, { sshConfig: true })))(asked.host)
-    if (!found) return refused(`"${asked.host}" is not one of this Mac's other Macs. Add one with: radius machine add <ssh-target>`)
-    // A host from the ssh config is added on its first move there.
-    const host = await (dependencies.addHost ?? addHostForMoves)(found)
+
+    let host: RemoteHost
+    if (alias?.createNew) {
+      if (!cloudEnabled || !ensureCloud) {
+        return refused('Cloud Macs are not enabled. Enable Cloud Macs in Radius Settings to spin one up on demand.')
+      }
+      host = await ensureCloud({ createNew: true })
+    } else if (found) {
+      if (found.cloudVmId && cloudEnabled && ensureCloud) {
+        host = await ensureCloud({ vmId: found.cloudVmId })
+      } else {
+        // A host from the ssh config is added on its first move there.
+        host = await (dependencies.addHost ?? addHostForMoves)(found)
+      }
+    } else if (alias && cloudEnabled && ensureCloud) {
+      host = await ensureCloud({ createNew: false })
+    } else {
+      return refused(`"${asked.host}" is not one of this Mac's other Macs. Add one with: radius machine add <ssh-target>`)
+    }
+
     const prepared = await (dependencies.prepareHost ?? prepareHost)(host, (dependencies.pinnedPlan ?? codexPinnedRuntimePlan)().plan)
     const folder = await resolveFolderOnHost(host, asked, prepared.home, dependencies)
     if (!folder.ok) return refused(folder.message)
     if (current?.host === host.name && current.cwd === folder.cwd) return alreadyThere(current)
-    const signedIn = await (dependencies.signedIn ?? (async () => (await lendCodexSignIn({ env: dependencies.env })) !== null))()
-    if (!signedIn) return refused(CODEX_REMOTE_AUTH_MISSING_MESSAGE)
+    if (!host.cloudVmId && !isCloudVmTarget(host.target)) {
+      const signedIn = await (dependencies.signedIn ?? (async () => (await lendCodexSignIn({ env: dependencies.env })) !== null))()
+      if (!signedIn) return refused(CODEX_REMOTE_AUTH_MISSING_MESSAGE)
+    }
     return { ok: true, to: { host: host.name, cwd: folder.cwd }, home: prepared.home.replace(/\/+$/u, '') || '/' }
   } catch (error) {
     return refused(error instanceof Error ? error.message : String(error))
@@ -122,12 +169,13 @@ export async function resolveCodexMove(
  */
 export function createCodexWorkspaceTool(args: {
   hosts: readonly RemoteHost[]
+  cloudMacsEnabled?: boolean
   requestMove: (to: MoveDestination | null, toolCallId: string) => Promise<{ ok: boolean; message: string }>
 }): ToolDefinition {
   return {
     name: SWITCH_WORKSPACE_TOOL,
     label: 'Move session',
-    description: switchWorkspaceDescription(args.hosts),
+    description: switchWorkspaceDescription(args.hosts, undefined, { cloudMacsEnabled: args.cloudMacsEnabled }),
     parameters: {
       type: 'object',
       properties: {

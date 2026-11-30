@@ -758,9 +758,11 @@ export class ClaudeCodeSessionManager {
    * already open follows the switch.
    */
   private offeredHosts: RemoteHost[] = []
+  private offeredOtherMacs = false
 
   private async refreshOfferedHosts(): Promise<RemoteHost[]> {
     const preferences = await (this.hooks.remotePreferences ?? remoteClaudePreferences)()
+    this.offeredOtherMacs = preferences.otherMacs
     this.offeredHosts = preferences.otherMacs ? this.remoteSessions().hosts() : []
     return this.offeredHosts
   }
@@ -1692,7 +1694,11 @@ export class ClaudeCodeSessionManager {
     const fallbackModel = options.fallbackModel ?? ''
     const where = location ? `${location.host}:${location.cwd}` : ''
     // The move tool is built with the Macs on offer, so a session follows that list.
-    const otherMacs = this.offeredHosts.map((host) => host.name).sort().join('|')
+    const cloudMacsEnabled = this.offeredOtherMacs && this.remoteSessions().isCloudMacsEnabled()
+    const otherMacs = [
+      ...this.offeredHosts.map((host) => host.name).sort(),
+      ...(cloudMacsEnabled ? ['__cloud_macs__'] : []),
+    ].join('|')
     return `${cwd}\0${roots}\0${skills}\0${bypassCapability}\0${fallbackModel}\0${this.sessionEnvFingerprint(env)}\0${where}\0${otherMacs}`
   }
 
@@ -1981,10 +1987,12 @@ export class ClaudeCodeSessionManager {
     }
     // The model can move its own session between Macs only when that is switched on.
     const remoteHosts = this.offeredHosts
-    const workspaceMcpServer = remoteHosts.length > 0 || location
+    const cloudMacsEnabled = this.offeredOtherMacs && this.remoteSessions().isCloudMacsEnabled()
+    const workspaceMcpServer = remoteHosts.length > 0 || cloudMacsEnabled || location
       ? await createClaudeCodeWorkspaceMcpServer({
           hosts: remoteHosts,
           current: location,
+          cloudMacsEnabled,
           requestMove: (to) => this.requestMove(session, args.env, to),
         })
       : null

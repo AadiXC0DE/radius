@@ -16,18 +16,24 @@ import { REMOTE_AUTH_MISSING_MESSAGE, resolveRemoteClaudeAuth, type RemoteClaude
 import {
   attachmentNamesInTranscript,
   claudeProjectFolder,
+  CLOUD_MAC_AUTO_NAME,
   copyTranscript,
   addHostForMoves,
+  ensureCloudHostForMove,
   findRemoteHost,
   type folderExists,
   type foldersNear,
   hostCommand,
   isAttachmentFolderName,
+  isCloudMacsAvailable,
+  isCloudVmTarget,
   listRemoteHosts,
   matchRemoteHost,
   mirrorFolder,
+  parseCloudMacAlias,
   prepareHost,
   type ClaudePlace,
+  type EnsureCloudHostOptions,
   type PinnedRuntimePlan,
   type PreparedHost,
   type RemoteHost,
@@ -81,6 +87,10 @@ export interface RemoteSessionDependencies {
   listHosts?: () => RemoteHost[]
   /** Adds a host from the ssh config before the first move there. */
   addHost?: (host: RemoteHost) => Promise<RemoteHost>
+  /** Whether Radius Cloud Macs are enabled and can be spun up on demand. */
+  cloudMacsEnabled?: () => boolean
+  /** Ensures a Cloud Mac exists, is awake, and is ready to accept commands. */
+  ensureCloudHost?: (options?: EnsureCloudHostOptions) => Promise<RemoteHost>
   prepareHost?: (host: RemoteHost, plan: PinnedRuntimePlan) => Promise<PreparedHost>
   resolveAuth?: (sessionEnv: NodeJS.ProcessEnv) => Promise<RemoteClaudeAuth | null>
   mirrorFolder?: typeof mirrorFolder
@@ -150,17 +160,52 @@ export class ClaudeCodeRemoteSessions {
     return this.deps.listHosts ? this.deps.listHosts() : listRemoteHosts(this.deps.env, { sshConfig: true })
   }
 
-  private host(name: string): RemoteHost {
-    const host = this.deps.listHosts
+  isCloudMacsEnabled(): boolean {
+    if (this.deps.cloudMacsEnabled) return this.deps.cloudMacsEnabled()
+    return Boolean(this.deps.ensureCloudHost) || isCloudMacsAvailable()
+  }
+
+  private findHost(name: string): RemoteHost | null {
+    return this.deps.listHosts
       ? matchRemoteHost(this.deps.listHosts(), name)
       : findRemoteHost(name, this.deps.env, { sshConfig: true })
+  }
+
+  private host(name: string): RemoteHost {
+    const host = this.findHost(name)
     if (!host) {
       const known = this.hosts().map((entry) => entry.name)
+      if (this.isCloudMacsEnabled() && !known.includes(CLOUD_MAC_AUTO_NAME)) {
+        known.push(CLOUD_MAC_AUTO_NAME)
+      }
       throw new Error(known.length > 0
         ? `"${name}" is not one of this Mac's other Macs (${known.join(', ')}).`
         : `"${name}" is not one of this Mac's other Macs. Add one with: radius machine add <ssh-target>`)
     }
     return host
+  }
+
+  private async resolveHostForMove(name: string): Promise<RemoteHost> {
+    const ensureCloud = this.deps.ensureCloudHost ?? (isCloudMacsAvailable() ? ensureCloudHostForMove : null)
+    const alias = parseCloudMacAlias(name)
+    if (alias?.createNew) {
+      if (!this.isCloudMacsEnabled() || !ensureCloud) {
+        throw new Error('Cloud Macs are not enabled. Enable Cloud Macs in Radius Settings to spin one up on demand.')
+      }
+      return await ensureCloud({ createNew: true })
+    }
+    const existing = this.findHost(name)
+    if (existing) {
+      const cloudVmId = existing.cloudVmId
+      if (cloudVmId && this.isCloudMacsEnabled() && ensureCloud) {
+        return await ensureCloud({ vmId: cloudVmId })
+      }
+      return await (this.deps.addHost ?? addHostForMoves)(existing)
+    }
+    if (alias && this.isCloudMacsEnabled() && ensureCloud) {
+      return await ensureCloud({ createNew: false })
+    }
+    return this.host(name)
   }
 
   private async prepare(host: RemoteHost): Promise<{ prepared: PreparedHost; plan: PinnedRuntimePlan }> {
@@ -171,7 +216,7 @@ export class ClaudeCodeRemoteSessions {
   private async auth(sessionEnv: NodeJS.ProcessEnv, host?: RemoteHost): Promise<RemoteClaudeAuth> {
     // Cloud Macs never receive raw provider credentials from this Mac: `radius-vm-agent`
     // injects short-lived rotated Egress Gateway tokens on the VM side.
-    if (host && (host.cloudVmId || host.target.startsWith('cloud:'))) {
+    if (host && (host.cloudVmId || isCloudVmTarget(host.target))) {
       return { env: {}, source: 'cloud-egress-proxy' }
     }
     const auth = await (this.deps.resolveAuth ?? ((env) => resolveRemoteClaudeAuth(env, this.deps.env)))(sessionEnv)
@@ -192,7 +237,7 @@ export class ClaudeCodeRemoteSessions {
       // Said without reaching the other Mac: a relative path is wrong wherever it is.
       const problem = askedFolderProblem(to)
       if (problem) return refused(problem)
-      const host = await (this.deps.addHost ?? addHostForMoves)(this.host(to.host))
+      const host = await this.resolveHostForMove(to.host)
       const { prepared } = await this.prepare(host)
       const folder = await resolveFolderOnHost(host, to, prepared.home, { folderExists: this.deps.folderExists, foldersNear: this.deps.foldersNear })
       if (!folder.ok) return refused(folder.message)

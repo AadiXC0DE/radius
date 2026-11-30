@@ -24,6 +24,7 @@ export { LOCAL_MACHINE_NAME, switchWorkspaceDescription }
 export async function createClaudeCodeWorkspaceMcpServer(args: {
   hosts: readonly RemoteHost[]
   current: SessionLocation | null
+  cloudMacsEnabled?: boolean
   requestMove: (to: MoveDestination | null, localPath: string | null) => Promise<{ ok: boolean; message: string }>
 }): Promise<McpSdkServerConfigWithInstance> {
   const { createSdkMcpServer } = await import('@anthropic-ai/claude-agent-sdk')
@@ -39,7 +40,7 @@ export async function createClaudeCodeWorkspaceMcpServer(args: {
   }
   const switchWorkspace: SdkMcpToolDefinition = {
     name: CLAUDE_CODE_SWITCH_WORKSPACE_TOOL,
-    description: switchWorkspaceDescription(args.hosts, args.current),
+    description: switchWorkspaceDescription(args.hosts, args.current, { cloudMacsEnabled: args.cloudMacsEnabled }),
     inputSchema: {
       machine: z.string().describe(SWITCH_WORKSPACE_MACHINE_DESCRIPTION),
       path: z.string().optional().describe(SWITCH_WORKSPACE_PATH_DESCRIPTION),

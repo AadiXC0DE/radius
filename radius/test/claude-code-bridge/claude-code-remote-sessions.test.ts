@@ -3,6 +3,7 @@ import test from 'node:test'
 import { resolveRemoteClaudeAuth } from '../../src/main/lib/claude-code/remote-auth.ts'
 import { ClaudeCodeRemoteSessions } from '../../src/main/lib/claude-code/remote-sessions.ts'
 import { createClaudeCodeWorkspaceMcpServer, switchWorkspaceDescription } from '../../src/main/lib/claude-code/workspace-tools.ts'
+import { parseCloudMacAlias, type EnsureCloudHostOptions, type RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 const noKeychain = { readKeychain: async () => null }
 
@@ -259,3 +260,95 @@ test('the Claude Code move tool is never deferred behind tool search', async () 
   const registered = (server.instance as unknown as { _registeredTools: Record<string, { _meta?: Record<string, unknown> }> })._registeredTools
   assert.equal(registered.switch_workspace?._meta?.['anthropic/alwaysLoad'], true)
 })
+
+test('Cloud Mac aliases and on-demand tool descriptions advertise spinning up or waking a Cloud Mac', () => {
+  assert.deepEqual(parseCloudMacAlias('Cloud Mac'), { createNew: false })
+  assert.deepEqual(parseCloudMacAlias('cloud-mac'), { createNew: false })
+  assert.deepEqual(parseCloudMacAlias('cloud'), { createNew: false })
+  assert.deepEqual(parseCloudMacAlias('New Cloud Mac'), { createNew: true })
+  assert.deepEqual(parseCloudMacAlias('new-cloud-mac'), { createNew: true })
+  assert.equal(parseCloudMacAlias('mini'), null)
+  assert.equal(parseCloudMacAlias('Cloud Mac (ab12)'), null)
+
+  // No existing Cloud Macs yet: advertises "Cloud Mac" as created on demand.
+  const emptyCloud = switchWorkspaceDescription([], null, { cloudMacsEnabled: true })
+  assert.match(emptyCloud, /"Cloud Mac" \(Cloud Mac, spins up a new Cloud Mac on demand\)/)
+
+  // Existing stopped Cloud Mac: notes it wakes on move and advertises "New Cloud Mac".
+  const existingCloud = switchWorkspaceDescription(
+    [{ name: 'Cloud Mac (ab12)', target: 'cloud:vm_0123456789abcdef01234567', cloudVmId: 'vm_0123456789abcdef01234567', cloudVmState: 'stopped' }],
+    null,
+    { cloudMacsEnabled: true },
+  )
+  assert.match(existingCloud, /"Cloud Mac \(ab12\)" \(Cloud Mac, stopped, wakes on move\)/)
+  assert.match(existingCloud, /Pass "New Cloud Mac" to spin up a fresh Cloud Mac on demand\./)
+})
+
+test('switch_workspace spins up, wakes, or creates a fresh Cloud Mac on demand without local provider auth', async () => {
+  const calls: EnsureCloudHostOptions[] = []
+  const createdHost: RemoteHost = {
+    name: 'Cloud Mac (ab12)',
+    target: 'cloud:vm_0123456789abcdef01234567',
+    cloudVmId: 'vm_0123456789abcdef01234567',
+    cloudVmState: 'running',
+  }
+  const secondHost: RemoteHost = {
+    name: 'Cloud Mac 2 (cd34)',
+    target: 'cloud:vm_abcdef0123456789abcdef01',
+    cloudVmId: 'vm_abcdef0123456789abcdef01',
+    cloudVmState: 'running',
+  }
+  let hosts: RemoteHost[] = []
+  const sessions = new ClaudeCodeRemoteSessions({
+    listHosts: () => hosts,
+    cloudMacsEnabled: () => true,
+    ensureCloudHost: async (options = {}) => {
+      calls.push(options)
+      if (options.createNew) {
+        hosts = [...hosts, secondHost]
+        return secondHost
+      }
+      if (options.vmId) {
+        return { ...createdHost, cloudVmState: 'running' }
+      }
+      hosts = [createdHost]
+      return createdHost
+    },
+    prepareHost: async () => ({ home: '/Users/xnu', arch: 'arm64', installed: false }),
+    folderExists: async (_place, folder) => folder === '/Users/xnu',
+    // Local auth is unavailable — Cloud Macs use the VM-side Egress Gateway instead.
+    resolveAuth: async () => null,
+  })
+
+  // 1. Zero Cloud Macs exist: "Cloud Mac" spins one up on demand.
+  assert.deepEqual(
+    await sessions.resolveDestination({ host: 'Cloud Mac', cwd: null }, {}),
+    { ok: true, location: { host: 'Cloud Mac (ab12)', cwd: '/Users/xnu' } },
+  )
+  assert.deepEqual(calls[0], { createNew: false })
+
+  // 2. Existing Cloud Mac by explicit name: ensures/wakes that specific vmId.
+  hosts = [{ ...createdHost, cloudVmState: 'stopped' }]
+  assert.deepEqual(
+    await sessions.resolveDestination({ host: 'Cloud Mac (ab12)', cwd: null }, {}),
+    { ok: true, location: { host: 'Cloud Mac (ab12)', cwd: '/Users/xnu' } },
+  )
+  assert.deepEqual(calls[1], { vmId: 'vm_0123456789abcdef01234567' })
+
+  // 3. Explicit "New Cloud Mac": creates a fresh VM even when one already exists.
+  assert.deepEqual(
+    await sessions.resolveDestination({ host: 'New Cloud Mac', cwd: null }, {}),
+    { ok: true, location: { host: 'Cloud Mac 2 (cd34)', cwd: '/Users/xnu' } },
+  )
+  assert.deepEqual(calls[2], { createNew: true })
+
+  // 4. Disabled Cloud Macs refuse "New Cloud Mac" cleanly.
+  const disabled = new ClaudeCodeRemoteSessions({
+    listHosts: () => [],
+    cloudMacsEnabled: () => false,
+  })
+  const denied = await disabled.resolveDestination({ host: 'New Cloud Mac', cwd: null }, {})
+  assert.equal(denied.ok, false)
+  if (!denied.ok) assert.match(denied.message, /Cloud Macs are not enabled/)
+})
+

@@ -17,6 +17,7 @@ import {
   registerCloudHostBridge,
   runScript,
   shellQuote,
+  type EnsureCloudHostOptions,
   type RemoteHost,
   type ScriptChildHandle,
 } from '@main/lib/remote-macs/host'
@@ -189,6 +190,7 @@ class CloudVmController {
   private readonly conversationSessions = new Map<string, CloudVmViewerSession>()
   private readonly conversationMachines = new Map<string, ConversationMachineState>()
   private stdioBridge: { server: NetServer; socketPath: string; tokenPath: string; scriptPath: string; launcherPath: string; token: string } | null = null
+  private pendingEnsureReusableCloudHost: Promise<RemoteHost> | null = null
 
   isEnabled(): boolean {
     return resolveControlPlaneBaseUrl() !== null
@@ -199,6 +201,7 @@ class CloudVmController {
     this.client = null
     this.relayWsUrl = null
     this.lastAccountSub = null
+    this.pendingEnsureReusableCloudHost = null
     for (const transport of this.transports.values()) transport.close()
     this.transports.clear()
     for (const entry of this.rtcSessions.values()) entry.rtc.close()
@@ -338,6 +341,11 @@ class CloudVmController {
       program: bridge.launcherPath,
       args: [bridge.socketPath, bridge.tokenPath, vmId, commandLine],
     }
+  }
+
+  getStdioBridgeInfo(): { socketPath: string; tokenPath: string; launcherPath: string } | null {
+    if (!this.isEnabled()) return null
+    return this.ensureStdioBridge()
   }
 
   getCachedVms(): CloudVmSummary[] {
@@ -836,6 +844,118 @@ class CloudVmController {
     return state
   }
 
+  private async waitUntilReady(vmId: string, timeoutMs = 120_000, pollIntervalMs = 2_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const health = await this.getHealth(vmId)
+      if (health.online && health.desktopReady) return
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, remaining)))
+    }
+    throw new Error('Cloud Mac did not finish booting in time. Try again in a moment.')
+  }
+
+  private toRemoteHost(vm: Pick<CloudVmSummary, 'id' | 'name' | 'state'>): RemoteHost {
+    return {
+      name: stableCloudVmHostName(vm),
+      target: `${CLOUD_VM_TARGET_PREFIX}${vm.id}`,
+      cloudVmId: vm.id,
+      cloudVmState: vm.state,
+    }
+  }
+
+  /**
+   * Ensures a Cloud Mac exists, is awake, and has finished booting so remote
+   * commands (`prepareHost`, `resolveFolderOnHost`, agent spawn) succeed immediately.
+   */
+  async ensureCloudHost(options: EnsureCloudHostOptions = {}): Promise<RemoteHost> {
+    if (!this.isEnabled()) {
+      throw new Error('Cloud Macs are not configured (set RADIUS_CLOUD_AGENTS_URL or RADIUS_CLOUD_AGENTS_ENABLED=1).')
+    }
+    const isActive = (vm: CloudVmSummary): boolean =>
+      vm.state !== 'pruned' && vm.state !== 'deleting' && vm.state !== 'creating_failed'
+
+    if (options.vmId) {
+      const fastHealth = await this.getHealth(options.vmId)
+      if (fastHealth.online && fastHealth.desktopReady) {
+        const cached = this.cachedVms.find((v) => v.id === options.vmId)
+        if (cached) return this.toRemoteHost({ ...cached, state: 'running' })
+        const refreshed = await this.listVms()
+        const match = refreshed.find((v) => v.id === options.vmId)
+        if (match) return this.toRemoteHost({ ...match, state: 'running' })
+        return {
+          name: `Cloud Mac (${options.vmId.slice(-4)})`,
+          target: `${CLOUD_VM_TARGET_PREFIX}${options.vmId}`,
+          cloudVmId: options.vmId,
+          cloudVmState: 'running',
+        }
+      }
+      const vms = await this.listVms()
+      const vm = vms.find((v) => v.id === options.vmId && isActive(v))
+      if (!vm) {
+        throw new Error(`Cloud Mac ${options.vmId} is no longer available.`)
+      }
+      if (vm.state === 'stopped') {
+        await this.wakeVm(vm.id)
+      }
+      await this.waitUntilReady(vm.id)
+      this.cachedVms = this.cachedVms.map((v) => (v.id === vm.id ? { ...v, state: 'running' } : v))
+      return this.toRemoteHost({ ...vm, state: 'running' })
+    }
+
+    if (!options.createNew) {
+      if (this.pendingEnsureReusableCloudHost) {
+        return await this.pendingEnsureReusableCloudHost
+      }
+      const inFlight = (async (): Promise<RemoteHost> => {
+        const vms = await this.listVms()
+        const rank = (state: string): number => (state === 'running' ? 0 : state === 'starting' ? 1 : state === 'stopped' ? 2 : 3)
+        const reusable = vms
+          .filter(isActive)
+          .sort((a, b) => rank(a.state) - rank(b.state))[0]
+        if (reusable) {
+          if (reusable.state === 'stopped') {
+            await this.wakeVm(reusable.id)
+          }
+          await this.waitUntilReady(reusable.id)
+          this.cachedVms = this.cachedVms.map((v) => (v.id === reusable.id ? { ...v, state: 'running' } : v))
+          return this.toRemoteHost({ ...reusable, state: 'running' })
+        }
+        const created = await this.createVm({
+          name: options.name?.trim() || this.nextCloudMacName(),
+          identityTier: 'agent_only',
+        })
+        if (!created) {
+          throw new Error('Could not create a new Cloud Mac.')
+        }
+        await this.waitUntilReady(created.id)
+        this.cachedVms = this.cachedVms.map((v) => (v.id === created.id ? { ...v, state: 'running' } : v))
+        return this.toRemoteHost({ ...created, state: 'running' })
+      })()
+      this.pendingEnsureReusableCloudHost = inFlight
+      try {
+        return await inFlight
+      } finally {
+        if (this.pendingEnsureReusableCloudHost === inFlight) {
+          this.pendingEnsureReusableCloudHost = null
+        }
+      }
+    }
+
+    await this.listVms()
+    const created = await this.createVm({
+      name: options.name?.trim() || this.nextCloudMacName(),
+      identityTier: 'agent_only',
+    })
+    if (!created) {
+      throw new Error('Could not create a new Cloud Mac.')
+    }
+    await this.waitUntilReady(created.id)
+    this.cachedVms = this.cachedVms.map((v) => (v.id === created.id ? { ...v, state: 'running' } : v))
+    return this.toRemoteHost({ ...created, state: 'running' })
+  }
+
   private async resolveRemoteHome(host: RemoteHost): Promise<string> {
     const res = await runScript(host, 'printf "%s" "$HOME"', [], { timeoutMs: 15_000 })
     const home = res.stdout.trim()
@@ -870,6 +990,9 @@ class CloudVmController {
       const vm = this.cachedVms.find((v) => v.id === input.vmId)
       if (vm?.state === 'stopped') {
         await this.wakeVm(input.vmId)
+      }
+      if (!vm || vm.state !== 'running') {
+        await this.waitUntilReady(input.vmId)
       }
       const uniqueHost = this.getCachedCloudHosts().find((h) => h.cloudVmId === input.vmId)
       const hostName = uniqueHost?.name ?? input.name ?? `Cloud Mac (${input.vmId.slice(-4)})`
@@ -926,6 +1049,8 @@ export function registerCloudVmHandlers(): void {
 
   registerCloudHostBridge({
     listCloudHosts: () => cloudVmController.getCachedCloudHosts(),
+    isCloudMacsEnabled: () => cloudVmController.isEnabled(),
+    ensureCloudHost: (options) => cloudVmController.ensureCloudHost(options),
     spawnCloudScript: (vmId, script, name, args) => cloudVmController.spawnCloudScript(vmId, script, name, args),
     cloudHostCommand: (vmId, commandLine) => cloudVmController.cloudHostCommand(vmId, commandLine),
     onConversationHostChanged: (conversationId, host) => {

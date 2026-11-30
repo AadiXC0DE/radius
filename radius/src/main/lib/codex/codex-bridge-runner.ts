@@ -68,7 +68,8 @@ import {
   type CodexPlace,
 } from './remote-move.ts'
 import { codexWorkspaceMoveRow } from './codex-canonical-events.ts'
-import { findRemoteHost, listRemoteHosts, type RemoteHost } from '@main/lib/remote-macs/host.ts'
+import { findRemoteHost, isCloudMacsAvailable, listRemoteHosts, type RemoteHost } from '@main/lib/remote-macs/host.ts'
+import { syncWorkerCloudHostBridge } from '@main/lib/remote-macs/worker-cloud-bridge.ts'
 import { LOCAL_MACHINE_NAME } from '@main/lib/remote-macs/workspace-tool.ts'
 import { remoteProjectOf } from '@main/lib/remote-macs/remote-project.ts'
 import { captureCodexPrompt } from './prompt-capture.ts'
@@ -1060,6 +1061,10 @@ async function runCodexBridgeChatWithLease(opts: RunOptions, continuation?: Cont
     credentialSource: nativeConfig.credentialSource,
     providerId: nativeConfig.providerId,
   })
+  // When running inside the external agent-harness worker process, hydrate the
+  // Cloud Mac bridge from Electron's main process over `browserHarnessRpc` so
+  // `listRemoteHosts()`, `isCloudMacsAvailable()`, and `switch_workspace` work identically.
+  await syncWorkerCloudHostBridge(opts.browserHarnessRpc)
   // A conversation that runs on another Mac: get that Mac ready before anything is started.
   const storedLocation = codexThreadLocationAtStart(request.conversationId, cwd)
   const remoteLocation: CodexPlace = storedLocation ? { host: storedLocation.host, cwd: storedLocation.cwd } : null
@@ -1118,6 +1123,7 @@ async function runCodexBridgeChatWithLease(opts: RunOptions, continuation?: Cont
   const moveTool = otherMacsEnabled() || storedLocation
     ? createCodexWorkspaceTool({
         hosts: listRemoteHosts(process.env, { sshConfig: true }),
+        cloudMacsEnabled: isCloudMacsAvailable(),
         requestMove: async (asked, toolCallId) => {
           if (active.aborted || turnFinished) return { ok: false, message: 'This session is no longer running.' }
           const resolved = await resolveCodexMove(asked, remoteLocation, { localCwd: cwd, signIn: nativeConfig })

@@ -44,8 +44,19 @@ export interface ScriptChildHandle extends EventEmitter {
   kill(signal?: NodeJS.Signals | number): boolean
 }
 
+export interface EnsureCloudHostOptions {
+  /** When true, always provision a fresh Cloud Mac even if one already exists. */
+  createNew?: boolean
+  /** Target a specific existing Cloud Mac VM by ID (wakes if stopped and waits until ready). */
+  vmId?: string
+  /** Optional friendly name when creating a new Cloud Mac. */
+  name?: string
+}
+
 export interface CloudHostBridge {
   listCloudHosts(): RemoteHost[]
+  isCloudMacsEnabled?(): boolean
+  ensureCloudHost?(options?: EnsureCloudHostOptions): Promise<RemoteHost>
   spawnCloudScript(vmId: string, script: string, name: string, args: readonly string[]): ScriptChildHandle
   cloudHostCommand(vmId: string, commandLine: string): { program: string; args: string[] }
   onConversationHostChanged?(conversationId: string, host: RemoteHost | null): void
@@ -57,12 +68,40 @@ export function registerCloudHostBridge(bridge: CloudHostBridge | null): void {
   activeCloudHostBridge = bridge
 }
 
+export function hasCloudHostBridge(): boolean {
+  return activeCloudHostBridge !== null
+}
+
 export function notifyCloudHostConversationChanged(conversationId: string, host: RemoteHost | null): void {
   activeCloudHostBridge?.onConversationHostChanged?.(conversationId, host)
 }
 
 const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u
 export const CLOUD_VM_TARGET_PREFIX = 'cloud:'
+/** Machine name the model can pass to reuse/wake a Cloud Mac or spin up a new one on demand. */
+export const CLOUD_MAC_AUTO_NAME = 'Cloud Mac'
+/** Machine name the model can pass to explicitly provision a fresh Cloud Mac on demand. */
+export const NEW_CLOUD_MAC_NAME = 'New Cloud Mac'
+
+export function isCloudMacsAvailable(): boolean {
+  return Boolean(activeCloudHostBridge?.isCloudMacsEnabled?.() && activeCloudHostBridge?.ensureCloudHost)
+}
+
+/** Recognizes generic Cloud Mac aliases the model may pass to `switch_workspace`. */
+export function parseCloudMacAlias(name: string): { createNew: boolean } | null {
+  const normalized = name.trim().toLowerCase().replace(/[\s_-]+/gu, ' ')
+  if (normalized === 'cloud mac' || normalized === 'cloud') return { createNew: false }
+  if (normalized === 'new cloud mac' || normalized === 'new cloud') return { createNew: true }
+  return null
+}
+
+/** Ensures a Cloud Mac exists, is awake, and is ready to accept commands. */
+export async function ensureCloudHostForMove(options: EnsureCloudHostOptions = {}): Promise<RemoteHost> {
+  if (!activeCloudHostBridge?.ensureCloudHost || !activeCloudHostBridge.isCloudMacsEnabled?.()) {
+    throw new Error('Cloud Macs are not enabled. Enable Cloud Macs in Radius Settings to spin one up on demand.')
+  }
+  return await activeCloudHostBridge.ensureCloudHost(options)
+}
 
 export function isCloudVmTarget(target: string): boolean {
   return target.startsWith(CLOUD_VM_TARGET_PREFIX) && target.length > CLOUD_VM_TARGET_PREFIX.length

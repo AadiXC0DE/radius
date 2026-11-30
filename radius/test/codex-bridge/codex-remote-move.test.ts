@@ -4,7 +4,26 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { CODEX_REMOTE_API_KEY_MESSAGE, codexRemoteOwnProviderMessage } from '../../src/main/lib/codex/native-config.ts'
+import {
+  CODEX_REMOTE_API_KEY_MESSAGE,
+  codexRemoteOwnProviderMessage,
+  prepareCodexAppServerNativeConfig,
+  registerCodexBridgeNativeConfigHandlers,
+  type CodexBridgeResolvedNativeConfig,
+} from '../../src/main/lib/codex/native-config.ts'
+import type { CodexAppServerClient } from '../../src/main/lib/codex/app-server-client.ts'
+import { BrowserHarnessRpcServer } from '../../src/main/features/browser-harness/rpc/browser-harness-rpc-core.ts'
+import {
+  hostCommand,
+  isCloudMacsAvailable,
+  listRemoteHosts,
+  type RemoteHost,
+} from '../../src/main/lib/remote-macs/host.ts'
+import { buildRemoteCodexCommand, GUEST_CODEX_EGRESS_PROXY_CJS } from '../../src/main/lib/codex/remote-spawn.ts'
+import {
+  resetWorkerCloudHostBridgeForTests,
+  syncWorkerCloudHostBridge,
+} from '../../src/main/lib/remote-macs/worker-cloud-bridge.ts'
 import { CodexOtherMacsSignIn } from '../../src/main/lib/codex/other-macs-sign-in.ts'
 import { CODEX_REMOTE_AUTH_MISSING_MESSAGE } from '../../src/main/lib/codex/remote-auth.ts'
 import {
@@ -19,7 +38,6 @@ import {
 import { CodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
 import { codexWorkspaceMoveRow } from '../../src/main/lib/codex/codex-canonical-events.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
-import type { RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
 
 function scratch(t: test.TestContext): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'radius-codex-move-')))
@@ -505,3 +523,155 @@ test('Stop pressed while the conversation is being copied ends the turn there, a
   assert.equal(macs.requests().some((entry) => entry.home === macs.remoteCodexHome), false, 'no Codex ran on the other Mac')
   assert.equal(getCodexBridgeThreadStore().getLocation(macs.conversationId), null)
 })
+
+test('Codex switch_workspace spins up a Cloud Mac on demand and skips local Codex sign-in lending', async () => {
+  const calls: Array<{ createNew?: boolean; vmId?: string }> = []
+  const cloudHost: RemoteHost = {
+    name: 'Cloud Mac (ef56)',
+    target: 'cloud:vm_11223344556677889900aabb',
+    cloudVmId: 'vm_11223344556677889900aabb',
+    cloudVmState: 'running',
+  }
+  const deps = moveDependencies({
+    findHost: () => null,
+    cloudMacsEnabled: () => true,
+    ensureCloudHost: async (options = {}) => {
+      calls.push({ createNew: options.createNew, vmId: options.vmId })
+      return cloudHost
+    },
+    prepareHost: async () => ({ home: '/Users/xnu', arch: 'arm64', installed: false }),
+    folderExists: async (_place, folder) => folder === '/Users/xnu',
+    signedIn: async () => false,
+  })
+  const apiKeyContext = {
+    localCwd: '/Users/me/app',
+    signIn: { configMode: 'radius-api-key' as const, providerId: 'openai', providerLabel: 'openai' },
+  }
+  const resolved = await resolveCodexMove({ host: 'Cloud Mac', cwd: null }, null, apiKeyContext, deps)
+  assert.deepEqual(resolved, { ok: true, to: { host: 'Cloud Mac (ef56)', cwd: '/Users/xnu' }, home: '/Users/xnu' })
+  assert.deepEqual(calls, [{ createNew: false, vmId: undefined }])
+
+  const fresh = await resolveCodexMove({ host: 'New Cloud Mac', cwd: null }, null, apiKeyContext, deps)
+  assert.deepEqual(fresh, { ok: true, to: { host: 'Cloud Mac (ef56)', cwd: '/Users/xnu' }, home: '/Users/xnu' })
+  assert.deepEqual(calls[1], { createNew: true, vmId: undefined })
+})
+
+test('Codex Cloud Mac startup and token-refresh handlers skip local keychain sign-in lending', async () => {
+  const requests: string[] = []
+  const registeredMethods: string[] = []
+  const fakeClient = {
+    request: async (method: string) => { requests.push(method); return {} },
+    onServerRequest: (method: string) => { registeredMethods.push(method) },
+  } as unknown as CodexAppServerClient
+  const apiKeyNativeConfig = {
+    configMode: 'radius-api-key',
+    providerId: 'openai',
+    providerLabel: 'openai',
+    credentialSource: 'api-key',
+    homePath: '/tmp/codex',
+    configPath: '/tmp/codex/config.toml',
+    env: {},
+  } as unknown as CodexBridgeResolvedNativeConfig
+  const pinned = { version: '0.171.0', executable: { arm64: 'a', x64: 'b' } }
+  const cloudRemote = {
+    host: {
+      name: 'Cloud Mac (ef56)',
+      target: 'cloud:vm_11223344556677889900aabb',
+      cloudVmId: 'vm_11223344556677889900aabb',
+    },
+    cwd: '/Users/xnu',
+    pinned,
+  }
+  let lendCalls = 0
+  registerCodexBridgeNativeConfigHandlers(fakeClient, apiKeyNativeConfig, cloudRemote, {
+    lend: async () => { lendCalls += 1; return null },
+  })
+  assert.deepEqual(registeredMethods, [])
+  const prepared = await prepareCodexAppServerNativeConfig(fakeClient, apiKeyNativeConfig, cloudRemote, {
+    lend: async () => { lendCalls += 1; return null },
+  })
+  assert.deepEqual(prepared, { ok: true })
+  assert.equal(lendCalls, 0)
+  assert.deepEqual(requests, [])
+
+  // SSH remote hosts still register refresh and enforce sign-in lending.
+  const sshRemote = { host: mini, cwd: '/Users/dev', pinned }
+  registerCodexBridgeNativeConfigHandlers(fakeClient, apiKeyNativeConfig, sshRemote)
+  assert.deepEqual(registeredMethods, ['account/chatgptAuthTokens/refresh'])
+  const sshPrepared = await prepareCodexAppServerNativeConfig(fakeClient, apiKeyNativeConfig, sshRemote)
+  assert.equal(sshPrepared.ok, false)
+})
+
+test('worker-side Cloud Mac RPC bridge exposes Cloud Macs and ensureCloudHost across processes', async (t) => {
+  const provisioned: RemoteHost = {
+    name: 'Cloud Mac (99aa)',
+    target: 'cloud:vm_00112233445566778899aabb',
+    cloudVmId: 'vm_00112233445566778899aabb',
+    cloudVmState: 'running',
+  }
+  const stdioBridge = {
+    socketPath: '/tmp/fake-cloud.sock',
+    tokenPath: '/tmp/fake-cloud.tok',
+    launcherPath: '/tmp/fake-cloud-launcher.sh',
+  }
+  const rpcCalls: Array<{ method: string; input: unknown }> = []
+  const rpcServer = new BrowserHarnessRpcServer(async (payload) => {
+    const input = payload.params && typeof payload.params === 'object' && 'input' in payload.params
+      ? (payload.params as { input?: unknown }).input
+      : payload.params
+    rpcCalls.push({ method: String(payload.method), input })
+    if (payload.method === 'cloud_mac.snapshot') {
+      return { enabled: true, hosts: [], stdioBridge }
+    }
+    if (payload.method === 'cloud_mac.ensure') {
+      return { host: provisioned, hosts: [provisioned], stdioBridge }
+    }
+    return { ok: true }
+  })
+  const endpoint = await rpcServer.ensureStarted()
+  t.after(async () => {
+    resetWorkerCloudHostBridgeForTests()
+    await rpcServer.close()
+  })
+
+  await syncWorkerCloudHostBridge(endpoint)
+  assert.equal(isCloudMacsAvailable(), true)
+  const resolved = await resolveCodexMove(
+    { host: 'Cloud Mac', cwd: null },
+    null,
+    { localCwd: '/Users/me/app', signIn: { configMode: 'radius-api-key', providerId: 'openai', providerLabel: 'openai' } },
+    {
+      env: { RADIUS_CLAUDE_REMOTE_WORKSPACES: '1' },
+      prepareHost: async () => ({ home: '/Users/xnu', arch: 'arm64', installed: false }),
+      pinnedPlan: moveDependencies().pinnedPlan,
+      folderExists: async (_place, folder) => folder === '/Users/xnu',
+      signedIn: async () => false,
+    },
+  )
+  assert.deepEqual(resolved, { ok: true, to: { host: 'Cloud Mac (99aa)', cwd: '/Users/xnu' }, home: '/Users/xnu' })
+  assert.ok(listRemoteHosts().some((h) => h.cloudVmId === provisioned.cloudVmId))
+  assert.deepEqual(hostCommand(provisioned, 'echo hi'), {
+    program: stdioBridge.launcherPath,
+    args: [stdioBridge.socketPath, stdioBridge.tokenPath, provisioned.cloudVmId, 'echo hi'],
+  })
+  const cloudCodexCmd = buildRemoteCodexCommand({
+    host: provisioned,
+    cwd: '/Users/xnu',
+    pinned: { version: '0.171.0', executable: { arm64: 'a', x64: 'b' } },
+  }, ['app-server', '--stdio'])
+  assert.equal(cloudCodexCmd.program, stdioBridge.launcherPath)
+  assert.match(cloudCodexCmd.args[3] ?? '', /model_provider="radius-cloud"/)
+  assert.match(cloudCodexCmd.args[3] ?? '', /base_url=\\"http:\/\/127\.0\.0\.1:\$\{proxy_port\}\\"/)
+  assert.match(GUEST_CODEX_EGRESS_PROXY_CJS, /RADIUS_VM_TOKENS_FILE/)
+  assert.match(GUEST_CODEX_EGRESS_PROXY_CJS, /timingSafeEqual/)
+
+  const sshCodexCmd = buildRemoteCodexCommand({
+    host: mini,
+    cwd: '/Users/dev',
+    pinned: { version: '0.171.0', executable: { arm64: 'a', x64: 'b' } },
+  }, ['app-server', '--stdio'])
+  assert.doesNotMatch(sshCodexCmd.args.join(' '), /radius-cloud/)
+  assert.deepEqual(rpcCalls.map((c) => c.method), ['cloud_mac.snapshot', 'cloud_mac.ensure'])
+})
+
+
