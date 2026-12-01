@@ -2,8 +2,17 @@ import { hostname } from 'node:os'
 import type {
   CloudAgentProvider,
   CloudAgentPublicJwk,
+  CloudAgentSessionRecord,
   CloudAgentsControlRequest,
   CloudAgentsStatusResponse,
+  CloudMemorySyncRequest,
+  CloudMemorySyncResponse,
+  CloudPeerMessageRecord,
+  CloudPeerMessageSendRequest,
+  CloudSessionUpsertRequest,
+  CloudTranscriptAppendRequest,
+  CloudTranscriptAppendResponse,
+  CloudTranscriptFetchResponse,
   CloudVmIdentityTier,
   ProxyTokenResponse,
   PutClaudeCredentialInput,
@@ -222,6 +231,122 @@ export function createCloudAgentsClient(options: CloudAgentsClientOptions) {
         { version: 1, action: 'update-vm-tier', vmId, identityTier, ...(subsetGrants ? { subsetGrants } : {}) },
         device,
       )
+    },
+
+    async syncMemory(request: CloudMemorySyncRequest): Promise<CloudMemorySyncResponse> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const response = await fetchImpl(`${baseUrl}/v1/sync/memory`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(request),
+        signal: AbortSignal.timeout(20_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string } & Partial<CloudMemorySyncResponse>
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'memory_sync_failed')
+      return body as CloudMemorySyncResponse
+    },
+
+    async upsertSession(request: CloudSessionUpsertRequest): Promise<CloudAgentSessionRecord> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const response = await fetchImpl(`${baseUrl}/v1/sync/sessions/upsert`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(request),
+        signal: AbortSignal.timeout(15_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string; session?: CloudAgentSessionRecord }
+      if (!response.ok || !body.session) throw new CloudAgentsClientError(response.status, body.error ?? 'session_upsert_failed')
+      return body.session
+    },
+
+    async listSessions(query: { projectKey?: string; sinceMs?: number; limit?: number } = {}): Promise<CloudAgentSessionRecord[]> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const params = new URLSearchParams()
+      if (query.projectKey) params.set('projectKey', query.projectKey)
+      if (query.sinceMs !== undefined) params.set('sinceMs', String(query.sinceMs))
+      if (query.limit !== undefined) params.set('limit', String(query.limit))
+      const qs = params.toString()
+      const response = await fetchImpl(`${baseUrl}/v1/sync/sessions${qs ? `?${qs}` : ''}`, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string; sessions?: CloudAgentSessionRecord[] }
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'sessions_list_failed')
+      return Array.isArray(body.sessions) ? body.sessions : []
+    },
+
+    async appendTranscriptChunk(request: CloudTranscriptAppendRequest): Promise<CloudTranscriptAppendResponse> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const response = await fetchImpl(`${baseUrl}/v1/sync/transcripts/append`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(request),
+        signal: AbortSignal.timeout(30_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string } & Partial<CloudTranscriptAppendResponse>
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'transcript_append_failed')
+      return body as CloudTranscriptAppendResponse
+    },
+
+    async fetchTranscriptChunks(query: { sessionId: string; afterByte?: number }): Promise<CloudTranscriptFetchResponse> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const params = new URLSearchParams({ sessionId: query.sessionId })
+      if (query.afterByte !== undefined) params.set('afterByte', String(query.afterByte))
+      const response = await fetchImpl(`${baseUrl}/v1/sync/transcripts?${params.toString()}`, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(30_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string } & Partial<CloudTranscriptFetchResponse>
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'transcript_fetch_failed')
+      return body as CloudTranscriptFetchResponse
+    },
+
+    async sendPeerMessage(request: CloudPeerMessageSendRequest): Promise<CloudPeerMessageRecord> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const response = await fetchImpl(`${baseUrl}/v1/sync/peer-messages/send`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(request),
+        signal: AbortSignal.timeout(15_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string; message?: CloudPeerMessageRecord }
+      if (!response.ok || !body.message) throw new CloudAgentsClientError(response.status, body.error ?? 'peer_message_send_failed')
+      return body.message
+    },
+
+    async listPendingPeerMessages(sessionId: string): Promise<CloudPeerMessageRecord[]> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const response = await fetchImpl(`${baseUrl}/v1/sync/peer-messages/pending?sessionId=${encodeURIComponent(sessionId)}`, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string; messages?: CloudPeerMessageRecord[] }
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'peer_messages_pending_failed')
+      return Array.isArray(body.messages) ? body.messages : []
+    },
+
+    async ackPeerMessage(msgId: string): Promise<boolean> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const response = await fetchImpl(`${baseUrl}/v1/sync/peer-messages/ack`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ msgId }),
+        signal: AbortSignal.timeout(10_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string; delivered?: boolean }
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'peer_message_ack_failed')
+      return body.delivered === true
     },
 
     /**

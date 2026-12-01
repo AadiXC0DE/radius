@@ -60,6 +60,16 @@ export interface CloudHostBridge {
   spawnCloudScript(vmId: string, script: string, name: string, args: readonly string[]): ScriptChildHandle
   cloudHostCommand(vmId: string, commandLine: string): { program: string; args: string[] }
   onConversationHostChanged?(conversationId: string, host: RemoteHost | null): void
+  syncWorkspaceBeforeTurn?(args: { cwd: string; claudeHome?: string }): Promise<void>
+  syncWorkspaceAfterTurn?(args: {
+    cwd: string
+    claudeHome?: string
+    sessionId: string
+    slugName: string
+    status: 'busy' | 'idle' | 'stopped' | 'completed'
+    lastTurnSummary?: string | null
+  }): Promise<void>
+  materializeSessionForResume?(args: { sessionId: string; cwd: string; claudeHome?: string }): Promise<void>
 }
 
 let activeCloudHostBridge: CloudHostBridge | null = null
@@ -74,6 +84,29 @@ export function hasCloudHostBridge(): boolean {
 
 export function notifyCloudHostConversationChanged(conversationId: string, host: RemoteHost | null): void {
   activeCloudHostBridge?.onConversationHostChanged?.(conversationId, host)
+}
+
+export async function syncCloudWorkspaceBeforeTurn(args: { cwd: string; claudeHome?: string }): Promise<void> {
+  await activeCloudHostBridge?.syncWorkspaceBeforeTurn?.(args)
+}
+
+export async function syncCloudWorkspaceAfterTurn(args: {
+  cwd: string
+  claudeHome?: string
+  sessionId: string
+  slugName: string
+  status: 'busy' | 'idle' | 'stopped' | 'completed'
+  lastTurnSummary?: string | null
+}): Promise<void> {
+  await activeCloudHostBridge?.syncWorkspaceAfterTurn?.(args)
+}
+
+export async function materializeCloudSessionForResume(args: {
+  sessionId: string
+  cwd: string
+  claudeHome?: string
+}): Promise<void> {
+  await activeCloudHostBridge?.materializeSessionForResume?.(args)
 }
 
 const HOST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/u

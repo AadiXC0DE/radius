@@ -327,6 +327,194 @@ export type RelayEnvelope =
     }
   | { type: 'vm.ping'; at: number }
   | { type: 'vm.pong'; at: number }
+  // Unified cross-machine peer presence, durable messaging, memory invalidation, and VM-agent sync RPCs
+  | {
+      type: 'peer.presence.announce'
+      machineId: string
+      machineName: string
+      sessions: CloudPeerPresence[]
+    }
+  | {
+      type: 'peer.presence.snapshot'
+      peers: CloudPeerPresence[]
+    }
+  | {
+      type: 'peer.message.send'
+      clientMsgId: string
+      fromSessionId: string
+      fromName: string
+      toSessionId: string
+      toName: string
+      body: string
+    }
+  | {
+      type: 'peer.message.deliver'
+      message: CloudPeerMessageRecord
+    }
+  | {
+      type: 'peer.message.ack'
+      msgId: string
+      clientMsgId?: string
+      status: 'delivered' | 'queued' | 'failed'
+      error?: string
+    }
+  | {
+      type: 'memory.updated'
+      projectKey: string
+      serverSeq: number
+      sourceMachine: string
+    }
+  | {
+      type: 'sync.rpc.request'
+      requestId: string
+      method: 'memory.sync' | 'sessions.upsert' | 'sessions.list' | 'transcript.append' | 'transcript.fetch' | 'peer_messages.pending' | 'peer_messages.ack'
+      payload: Record<string, unknown>
+    }
+  | {
+      type: 'sync.rpc.response'
+      requestId: string
+      ok: boolean
+      result?: unknown
+      error?: string
+    }
+
+export type CloudMemoryEntry = {
+  projectKey: string
+  slug: string
+  title: string
+  description: string
+  body: string
+  rowVersion: number
+  syncSeq: number
+  sourceMachine: string
+  updatedAt: number
+  deletedAt: number | null
+}
+
+export type CloudMemorySyncMutation = {
+  slug: string
+  title: string
+  description: string
+  body: string
+  baseVersion: number
+  deleted?: boolean
+}
+
+export type CloudMemorySyncRequest = {
+  version: 1
+  projectKey: string
+  sourceMachine: string
+  sinceSeq: number
+  mutations: CloudMemorySyncMutation[]
+}
+
+export type CloudMemorySyncConflict = {
+  slug: string
+  serverEntry: CloudMemoryEntry
+}
+
+export type CloudMemorySyncResponse = {
+  version: 1
+  projectKey: string
+  serverSeq: number
+  entries: CloudMemoryEntry[]
+  conflicts: CloudMemorySyncConflict[]
+}
+
+export type CloudAgentSessionStatus = 'busy' | 'idle' | 'stopped' | 'completed'
+
+export type CloudAgentSessionRecord = {
+  sessionId: string
+  projectKey: string
+  machineId: string
+  machineName: string
+  slugName: string
+  cwd: string
+  status: CloudAgentSessionStatus
+  lastTurnSummary: string | null
+  byteOffset: number
+  updatedAt: number
+}
+
+export type CloudSessionUpsertRequest = {
+  version: 1
+  sessionId: string
+  projectKey: string
+  machineId: string
+  machineName: string
+  slugName: string
+  cwd: string
+  status: CloudAgentSessionStatus
+  lastTurnSummary?: string | null
+}
+
+export type CloudTranscriptAppendRequest = {
+  version: 1
+  sessionId: string
+  projectKey: string
+  machineId: string
+  machineName: string
+  slugName: string
+  cwd: string
+  status?: CloudAgentSessionStatus
+  lastTurnSummary?: string | null
+  byteStart: number
+  chunkUtf8: string
+}
+
+export type CloudTranscriptAppendResponse = {
+  version: 1
+  sessionId: string
+  seq: number
+  byteOffset: number
+}
+
+export type CloudTranscriptChunkRecord = {
+  seq: number
+  byteStart: number
+  byteEnd: number
+  chunkUtf8: string
+}
+
+export type CloudTranscriptFetchResponse = {
+  version: 1
+  sessionId: string
+  byteOffset: number
+  chunks: CloudTranscriptChunkRecord[]
+}
+
+export type CloudPeerPresence = {
+  sessionId: string
+  machineId: string
+  machineName: string
+  slugName: string
+  peerName: string
+  projectKey: string
+  cwd: string
+  status: 'busy' | 'idle'
+  updatedAt: number
+}
+
+export type CloudPeerMessageRecord = {
+  id: string
+  fromSessionId: string
+  fromName: string
+  toSessionId: string
+  toName: string
+  body: string
+  status: 'queued' | 'delivered' | 'expired'
+  createdAt: number
+  deliveredAt: number | null
+}
+
+export type CloudPeerMessageSendRequest = {
+  version: 1
+  fromSessionId: string
+  fromName: string
+  toSessionId: string
+  toName: string
+  body: string
+}
 
 export function scopesForVmIdentityTier(tier: CloudVmIdentityTier): CloudVmScope[] {
   const base: CloudVmScope[] = ['vm:onboarding_bypass', 'egress:claude', 'egress:codex', 'relay:session']
@@ -622,4 +810,162 @@ export function parseProxyTokenExchangeRequest(value: unknown): ProxyTokenExchan
     unique.add(p)
   }
   return { version: 1, machineId: req.machineId, providers: [...unique] }
+}
+
+const PROJECT_KEY_RE = /^[a-z0-9._/-]{1,200}$/
+const MEMORY_SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/
+const SESSION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/
+const SESSION_STATUSES: readonly CloudAgentSessionStatus[] = ['busy', 'idle', 'stopped', 'completed']
+
+const UTF8_ENCODER = new TextEncoder()
+const utf8ByteLength = (value: string): number => UTF8_ENCODER.encode(value).byteLength
+
+export const isCloudProjectKey = (value: unknown): value is string =>
+  typeof value === 'string' && PROJECT_KEY_RE.test(value) && !value.includes('..')
+
+export const isMemorySlug = (value: unknown): value is string =>
+  typeof value === 'string' && MEMORY_SLUG_RE.test(value)
+
+export const isCloudSessionId = (value: unknown): value is string =>
+  typeof value === 'string' && SESSION_ID_RE.test(value)
+
+export const isCloudSessionStatus = (value: unknown): value is CloudAgentSessionStatus =>
+  typeof value === 'string' && (SESSION_STATUSES as readonly string[]).includes(value)
+
+export function parseCloudMemorySyncRequest(value: unknown): CloudMemorySyncRequest {
+  const label = 'cloud memory sync request'
+  const req = asRecord(value, label)
+  assertOnlyKeys(req, ['version', 'projectKey', 'sourceMachine', 'sinceSeq', 'mutations'], label)
+  if (req.version !== CLOUD_AGENTS_API_VERSION) throw new Error(`Invalid ${label}`)
+  if (!isCloudProjectKey(req.projectKey)) throw new Error('Invalid projectKey')
+  if (typeof req.sourceMachine !== 'string' || req.sourceMachine.trim().length === 0 || req.sourceMachine.length > 128) {
+    throw new Error('Invalid sourceMachine')
+  }
+  if (typeof req.sinceSeq !== 'number' || !Number.isSafeInteger(req.sinceSeq) || req.sinceSeq < 0) {
+    throw new Error('Invalid sinceSeq')
+  }
+  if (!Array.isArray(req.mutations) || req.mutations.length > 100) {
+    throw new Error('Invalid mutations')
+  }
+  const mutations: CloudMemorySyncMutation[] = req.mutations.map((entry) => {
+    const m = asRecord(entry, 'memory mutation')
+    assertOnlyKeys(m, ['slug', 'title', 'description', 'body', 'baseVersion', 'deleted'], 'memory mutation')
+    if (!isMemorySlug(m.slug)) throw new Error('Invalid memory slug')
+    if (typeof m.title !== 'string' || m.title.trim().length === 0 || m.title.length > 200) {
+      throw new Error('Invalid memory title')
+    }
+    if (typeof m.description !== 'string' || m.description.length > 500) {
+      throw new Error('Invalid memory description')
+    }
+    if (typeof m.body !== 'string' || utf8ByteLength(m.body) > 256 * 1024) {
+      throw new Error('Invalid memory body')
+    }
+    if (typeof m.baseVersion !== 'number' || !Number.isSafeInteger(m.baseVersion) || m.baseVersion < 0) {
+      throw new Error('Invalid baseVersion')
+    }
+    if (m.deleted !== undefined && typeof m.deleted !== 'boolean') {
+      throw new Error('Invalid deleted flag')
+    }
+    return {
+      slug: m.slug,
+      title: m.title.trim(),
+      description: m.description.trim(),
+      body: m.body,
+      baseVersion: m.baseVersion,
+      ...(m.deleted === true ? { deleted: true } : {}),
+    }
+  })
+  return {
+    version: 1,
+    projectKey: req.projectKey,
+    sourceMachine: req.sourceMachine.trim(),
+    sinceSeq: req.sinceSeq,
+    mutations,
+  }
+}
+
+export function parseCloudSessionUpsertRequest(value: unknown): CloudSessionUpsertRequest {
+  const label = 'cloud session upsert request'
+  const req = asRecord(value, label)
+  assertOnlyKeys(req, ['version', 'sessionId', 'projectKey', 'machineId', 'machineName', 'slugName', 'cwd', 'status', 'lastTurnSummary'], label)
+  if (req.version !== CLOUD_AGENTS_API_VERSION) throw new Error(`Invalid ${label}`)
+  if (!isCloudSessionId(req.sessionId)) throw new Error('Invalid sessionId')
+  if (!isCloudProjectKey(req.projectKey)) throw new Error('Invalid projectKey')
+  if (typeof req.machineId !== 'string' || req.machineId.trim().length === 0 || req.machineId.length > 128) throw new Error('Invalid machineId')
+  if (!isSafeDisplayName(req.machineName)) throw new Error('Invalid machineName')
+  if (typeof req.slugName !== 'string' || req.slugName.trim().length === 0 || req.slugName.length > 128) throw new Error('Invalid slugName')
+  if (typeof req.cwd !== 'string' || req.cwd.trim().length === 0 || req.cwd.length > 1024) throw new Error('Invalid cwd')
+  if (!isCloudSessionStatus(req.status)) throw new Error('Invalid status')
+  if (req.lastTurnSummary !== undefined && req.lastTurnSummary !== null && (typeof req.lastTurnSummary !== 'string' || req.lastTurnSummary.length > 1000)) {
+    throw new Error('Invalid lastTurnSummary')
+  }
+  return {
+    version: 1,
+    sessionId: req.sessionId,
+    projectKey: req.projectKey,
+    machineId: req.machineId.trim(),
+    machineName: req.machineName.trim(),
+    slugName: req.slugName.trim(),
+    cwd: req.cwd.trim(),
+    status: req.status,
+    ...(req.lastTurnSummary !== undefined ? { lastTurnSummary: req.lastTurnSummary as string | null } : {}),
+  }
+}
+
+export function parseCloudTranscriptAppendRequest(value: unknown): CloudTranscriptAppendRequest {
+  const label = 'cloud transcript append request'
+  const req = asRecord(value, label)
+  assertOnlyKeys(req, ['version', 'sessionId', 'projectKey', 'machineId', 'machineName', 'slugName', 'cwd', 'status', 'lastTurnSummary', 'byteStart', 'chunkUtf8'], label)
+  if (req.version !== CLOUD_AGENTS_API_VERSION) throw new Error(`Invalid ${label}`)
+  if (!isCloudSessionId(req.sessionId)) throw new Error('Invalid sessionId')
+  if (!isCloudProjectKey(req.projectKey)) throw new Error('Invalid projectKey')
+  if (typeof req.machineId !== 'string' || req.machineId.trim().length === 0 || req.machineId.length > 128) throw new Error('Invalid machineId')
+  if (!isSafeDisplayName(req.machineName)) throw new Error('Invalid machineName')
+  if (typeof req.slugName !== 'string' || req.slugName.trim().length === 0 || req.slugName.length > 128) throw new Error('Invalid slugName')
+  if (typeof req.cwd !== 'string' || req.cwd.trim().length === 0 || req.cwd.length > 1024) throw new Error('Invalid cwd')
+  if (req.status !== undefined && !isCloudSessionStatus(req.status)) throw new Error('Invalid status')
+  if (req.lastTurnSummary !== undefined && req.lastTurnSummary !== null && (typeof req.lastTurnSummary !== 'string' || req.lastTurnSummary.length > 1000)) {
+    throw new Error('Invalid lastTurnSummary')
+  }
+  if (typeof req.byteStart !== 'number' || !Number.isSafeInteger(req.byteStart) || req.byteStart < 0) {
+    throw new Error('Invalid byteStart')
+  }
+  if (typeof req.chunkUtf8 !== 'string' || utf8ByteLength(req.chunkUtf8) > 2 * 1024 * 1024) {
+    throw new Error('Invalid chunkUtf8')
+  }
+  return {
+    version: 1,
+    sessionId: req.sessionId,
+    projectKey: req.projectKey,
+    machineId: req.machineId.trim(),
+    machineName: req.machineName.trim(),
+    slugName: req.slugName.trim(),
+    cwd: req.cwd.trim(),
+    ...(req.status !== undefined ? { status: req.status } : {}),
+    ...(req.lastTurnSummary !== undefined ? { lastTurnSummary: req.lastTurnSummary as string | null } : {}),
+    byteStart: req.byteStart,
+    chunkUtf8: req.chunkUtf8,
+  }
+}
+
+export function parseCloudPeerMessageSendRequest(value: unknown): CloudPeerMessageSendRequest {
+  const label = 'cloud peer message send request'
+  const req = asRecord(value, label)
+  assertOnlyKeys(req, ['version', 'fromSessionId', 'fromName', 'toSessionId', 'toName', 'body'], label)
+  if (req.version !== CLOUD_AGENTS_API_VERSION) throw new Error(`Invalid ${label}`)
+  if (!isCloudSessionId(req.fromSessionId)) throw new Error('Invalid fromSessionId')
+  if (typeof req.fromName !== 'string' || req.fromName.trim().length === 0 || req.fromName.length > 128) throw new Error('Invalid fromName')
+  if (!isCloudSessionId(req.toSessionId)) throw new Error('Invalid toSessionId')
+  if (typeof req.toName !== 'string' || req.toName.trim().length === 0 || req.toName.length > 128) throw new Error('Invalid toName')
+  if (typeof req.body !== 'string' || req.body.trim().length === 0 || utf8ByteLength(req.body) > 128 * 1024) {
+    throw new Error('Invalid body')
+  }
+  return {
+    version: 1,
+    fromSessionId: req.fromSessionId,
+    fromName: req.fromName.trim(),
+    toSessionId: req.toSessionId,
+    toName: req.toName.trim(),
+    body: req.body,
+  }
 }

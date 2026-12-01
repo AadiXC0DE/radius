@@ -32,7 +32,14 @@ import {
   buildAttachedFilesPromptBlock,
   prepareFileAttachmentsForAgent,
 } from '@main/lib/chat/file-attachment-processing.ts'
-import { matchRemoteHost, notifyCloudHostConversationChanged } from '@main/lib/remote-macs/host.ts'
+import {
+  isCloudVmTarget,
+  matchRemoteHost,
+  materializeCloudSessionForResume,
+  notifyCloudHostConversationChanged,
+  syncCloudWorkspaceAfterTurn,
+  syncCloudWorkspaceBeforeTurn,
+} from '@main/lib/remote-macs/host.ts'
 import {
   classifyChatAttachmentKind,
   isImageAttachmentKind,
@@ -1321,13 +1328,23 @@ export class ClaudeCodeSessionManager {
 
   private pullRemoteMemory(session: ClaudeCodeSession): void {
     if (!session.remote) return
-    void this.remoteSessions().pullMemory(session.remote).catch((error: unknown) => {
-      warnHarnessRuntime('claude-code:remote-memory-pull-failed', {
-        failureStage: 'remote-memory',
-        conversationId: session.conversationId,
-        error,
+    const isCloudMac = Boolean(session.remote.host.cloudVmId || isCloudVmTarget(session.remote.host.target))
+    void this.remoteSessions().pullMemory(session.remote)
+      .then(() => {
+        // Ordinary SSH Macs do not run `radius-vm-agent`; push their pulled memory to Cloud Hub
+        // once the copy home finishes.
+        if (!isCloudMac) {
+          return syncCloudWorkspaceBeforeTurn({ cwd: session.cwd, claudeHome: session.claudeHome }).catch(() => {})
+        }
+        return undefined
       })
-    })
+      .catch((error: unknown) => {
+        warnHarnessRuntime('claude-code:remote-memory-pull-failed', {
+          failureStage: 'remote-memory',
+          conversationId: session.conversationId,
+          error,
+        })
+      })
   }
 
   /**
@@ -1953,6 +1970,28 @@ export class ClaudeCodeSessionManager {
       if (project) this.setLocation(args.conversationId, project)
     }
     const location = this.locationOf(args.conversationId)
+    // Best-effort unified cloud memory/transcript sync before spawn (and materialize
+    // missing `.jsonl` from Cloud Hub when resuming a stopped/pruned Cloud Mac's session).
+    if (!location) {
+      if (existingSessionId) {
+        await materializeCloudSessionForResume({
+          sessionId: existingSessionId,
+          cwd: args.cwd,
+          claudeHome,
+        }).catch(() => {})
+      }
+      // Wait for a bounded window so fresh Macs receive cloud memory before turn 1 reads MEMORY.md.
+      let memoryTimer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([
+        syncCloudWorkspaceBeforeTurn({ cwd: args.cwd, claudeHome }).catch(() => {}),
+        new Promise<void>((resolve) => {
+          memoryTimer = setTimeout(resolve, 2_500)
+          memoryTimer.unref?.()
+        }),
+      ]).finally(() => {
+        if (memoryTimer) clearTimeout(memoryTimer)
+      })
+    }
     let remote: ClaudeCodeRemoteSpawnConfig | null = null
     let remoteState: RemoteSessionState | undefined
     if (location) {
@@ -2371,6 +2410,18 @@ export class ClaudeCodeSessionManager {
         ...(isError ? { reason: turn.aborted ? 'aborted' : 'error' } : {}),
       })
       if (session.remote) this.pullRemoteMemory(session)
+      // Local sessions push memory + transcript deltas directly from this Mac;
+      // Cloud Mac sessions upload their guest transcripts & memory via `radius-vm-agent` (`guest-sync.ts`).
+      const activeSessionId = this.store().getClaudeSessionId(session.conversationId)
+      if (activeSessionId && !session.remote) {
+        void syncCloudWorkspaceAfterTurn({
+          cwd: session.cwd,
+          claudeHome: session.claudeHome,
+          sessionId: activeSessionId,
+          slugName: session.conversationId.slice(0, 32),
+          status: 'idle',
+        }).catch(() => {})
+      }
     }
     const next = session.pendingTurns.shift()
     if (next) {

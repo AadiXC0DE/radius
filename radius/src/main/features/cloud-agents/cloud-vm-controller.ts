@@ -2,13 +2,14 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server as NetServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { app, ipcMain, webContents as allWebContents } from 'electron'
 
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createCloudAgentsClient, cloudAgentsBaseUrl, type CloudAgentsClient } from '@main/lib/cloud-agents/client'
+import { CloudSyncCoordinator } from '@main/lib/cloud-agents/sync-coordinator'
 import { setInitialCodexLocation } from '@main/lib/codex/codex-bridge-runner'
 import {
   CLOUD_VM_TARGET_PREFIX,
@@ -191,6 +192,8 @@ class CloudVmController {
   private readonly conversationMachines = new Map<string, ConversationMachineState>()
   private stdioBridge: { server: NetServer; socketPath: string; tokenPath: string; scriptPath: string; launcherPath: string; token: string } | null = null
   private pendingEnsureReusableCloudHost: Promise<RemoteHost> | null = null
+  private syncCoordinator: CloudSyncCoordinator | null = null
+  private peerMeshConnectPromise: Promise<void> | null = null
 
   isEnabled(): boolean {
     return resolveControlPlaneBaseUrl() !== null
@@ -202,6 +205,9 @@ class CloudVmController {
     this.relayWsUrl = null
     this.lastAccountSub = null
     this.pendingEnsureReusableCloudHost = null
+    this.peerMeshConnectPromise = null
+    this.syncCoordinator?.close()
+    this.syncCoordinator = null
     for (const transport of this.transports.values()) transport.close()
     this.transports.clear()
     for (const entry of this.rtcSessions.values()) entry.rtc.close()
@@ -1030,6 +1036,102 @@ class CloudVmController {
     return this.getConversationMachine(input.conversationId)
   }
 
+  private ensureSyncCoordinator(): CloudSyncCoordinator | null {
+    if (!this.isEnabled()) return null
+    if (!this.syncCoordinator) {
+      const { client } = this.ensureClient()
+      const cleanHost = hostname().replace(/\.local$/iu, '') || 'this-mac'
+      this.syncCoordinator = new CloudSyncCoordinator({
+        client,
+        machineId: `home-${cleanHost.toLowerCase().replace(/[^a-z0-9-]/gu, '-')}`,
+        machineName: cleanHost,
+      })
+      app.once('will-quit', () => {
+        this.syncCoordinator?.close()
+        this.syncCoordinator = null
+      })
+    }
+    return this.syncCoordinator
+  }
+
+  async ensurePeerMeshConnected(): Promise<void> {
+    if (!this.isEnabled()) return
+    const coordinator = this.ensureSyncCoordinator()
+    if (!coordinator || coordinator.isPeerMeshConnected()) return
+    if (this.peerMeshConnectPromise) return await this.peerMeshConnectPromise
+    const promise = (async () => {
+      const relayWsUrl = await this.resolveRelayWs()
+      await coordinator.connectPeerMesh({
+        relayWsUrl,
+        getAccessToken: () => resolveAccessToken(),
+        connectWebSocket: (url, headers) => {
+          let inner: MinimalWebSocketClient | null = null
+          let closedBeforeOpen = false
+          const pendingSends: string[] = []
+          const openHandlers: Array<() => void> = []
+          const msgHandlers: Array<(data: string) => void> = []
+          const closeHandlers: Array<() => void> = []
+          const errHandlers: Array<(err: Error) => void> = []
+          void connectNodeWebSocket(url, headers).then((ws) => {
+            if (closedBeforeOpen) {
+              ws.close()
+              return
+            }
+            inner = ws
+            for (const h of openHandlers) ws.onOpen(h)
+            for (const h of msgHandlers) ws.onMessage(h)
+            for (const h of closeHandlers) ws.onClose(h)
+            for (const h of errHandlers) ws.onError(h)
+            ws.onOpen(() => {
+              for (const msg of pendingSends.splice(0)) ws.send(msg)
+            })
+          }).catch((err) => {
+            const e = err instanceof Error ? err : new Error(String(err))
+            for (const h of errHandlers) h(e)
+          })
+          return {
+            send: (data) => { if (inner) inner.send(data); else pendingSends.push(data) },
+            close: () => { closedBeforeOpen = true; inner?.close() },
+            onOpen: (h) => { if (inner) inner.onOpen(h); else openHandlers.push(h) },
+            onMessage: (h) => { if (inner) inner.onMessage(h); else msgHandlers.push(h) },
+            onClose: (h) => { if (inner) inner.onClose(h); else closeHandlers.push(h) },
+            onError: (h) => { if (inner) inner.onError(h); else errHandlers.push(h) },
+          }
+        },
+      })
+    })().finally(() => {
+      this.peerMeshConnectPromise = null
+    })
+    this.peerMeshConnectPromise = promise
+    await promise
+  }
+
+  async syncWorkspaceBeforeTurn(args: { cwd: string; claudeHome?: string }): Promise<void> {
+    const coordinator = this.ensureSyncCoordinator()
+    if (!coordinator) return
+    void this.ensurePeerMeshConnected().catch(() => {})
+    await coordinator.syncWorkspaceBeforeTurn(args)
+  }
+
+  async syncWorkspaceAfterTurn(args: {
+    cwd: string
+    claudeHome?: string
+    sessionId: string
+    slugName: string
+    status: 'busy' | 'idle' | 'stopped' | 'completed'
+    lastTurnSummary?: string | null
+  }): Promise<void> {
+    const coordinator = this.ensureSyncCoordinator()
+    if (!coordinator) return
+    await coordinator.syncWorkspaceAfterTurn(args)
+  }
+
+  async materializeSessionForResume(args: { sessionId: string; cwd: string; claudeHome?: string }): Promise<void> {
+    const coordinator = this.ensureSyncCoordinator()
+    if (!coordinator) return
+    await coordinator.materializeSessionForResume(args)
+  }
+
   detachConversation(conversationId: string): void {
     const prev = this.conversationSessions.get(conversationId)
     this.conversationSessions.delete(conversationId)
@@ -1056,11 +1158,15 @@ export function registerCloudVmHandlers(): void {
     onConversationHostChanged: (conversationId, host) => {
       cloudVmController.updateConversationMachine(conversationId, host)
     },
+    syncWorkspaceBeforeTurn: (args) => cloudVmController.syncWorkspaceBeforeTurn(args),
+    syncWorkspaceAfterTurn: (args) => cloudVmController.syncWorkspaceAfterTurn(args),
+    materializeSessionForResume: (args) => cloudVmController.materializeSessionForResume(args),
   })
 
-  // Best-effort warmup of cached Cloud Macs so `listRemoteHosts()` / `switch_workspace` sees them right away.
+  // Best-effort warmup of cached Cloud Macs and cross-machine peer mesh.
   if (cloudVmController.isEnabled()) {
     void cloudVmController.listVms().catch(() => {})
+    void cloudVmController.ensurePeerMeshConnected().catch(() => {})
   }
 
   ipcMain.handle(CLOUD_VM_LIST_CHANNEL, async () => await cloudVmController.listVms())
