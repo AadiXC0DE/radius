@@ -850,7 +850,7 @@ class CloudVmController {
     return state
   }
 
-  private async waitUntilReady(vmId: string, timeoutMs = 120_000, pollIntervalMs = 2_000): Promise<void> {
+  private async waitUntilReady(vmId: string, timeoutMs = 180_000, pollIntervalMs = 2_000): Promise<void> {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       const health = await this.getHealth(vmId)

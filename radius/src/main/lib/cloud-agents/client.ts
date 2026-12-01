@@ -46,10 +46,13 @@ export class CloudAgentsClientError extends Error {
   }
 }
 
+export const DEFAULT_CLOUD_AGENTS_URL = 'https://cloud-agents.radiusbrowser.com'
+
 export function cloudAgentsBaseUrl(env: NodeJS.ProcessEnv = process.env): string | null {
   const raw = env.RADIUS_CLOUD_AGENTS_URL?.trim()
-  if (!raw) return null
-  return raw.replace(/\/$/, '')
+  if (raw) return raw.replace(/\/$/, '')
+  if (env.RADIUS_CLOUD_AGENTS_ENABLED === '1') return DEFAULT_CLOUD_AGENTS_URL
+  return null
 }
 
 export function createCloudAgentsClient(options: CloudAgentsClientOptions) {
@@ -92,7 +95,12 @@ export function createCloudAgentsClient(options: CloudAgentsClientOptions) {
         nowMs: now(),
       })
     }
-    const timeoutSignal = AbortSignal.timeout(15_000)
+    const isVmLifecycleMutation =
+      request.action === 'create-vm'
+      || request.action === 'wake-vm'
+      || request.action === 'stop-vm'
+      || request.action === 'delete-vm'
+    const timeoutSignal = AbortSignal.timeout(isVmLifecycleMutation ? 180_000 : 15_000)
     const fetchSignal = signal ? AbortSignal.any([timeoutSignal, signal]) : timeoutSignal
     const response = await fetchImpl(`${baseUrl}${path}`, {
       method: 'POST',
