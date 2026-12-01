@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server as NetServer } from 'node:net'
-import { hostname, tmpdir } from 'node:os'
+import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { app, ipcMain, webContents as allWebContents } from 'electron'
@@ -13,6 +13,7 @@ import { CloudSyncCoordinator } from '@main/lib/cloud-agents/sync-coordinator'
 import { setInitialCodexLocation } from '@main/lib/codex/codex-bridge-runner'
 import {
   CLOUD_VM_TARGET_PREFIX,
+  claudeProjectFolder,
   listRemoteHosts,
   parseCloudVmTarget,
   registerCloudHostBridge,
@@ -64,10 +65,7 @@ import {
 export const DEFAULT_CLOUD_AGENTS_URL = 'https://cloud-agents.radiusbrowser.com'
 
 function resolveControlPlaneBaseUrl(env: NodeJS.ProcessEnv = process.env): string | null {
-  const explicit = cloudAgentsBaseUrl(env)
-  if (explicit) return explicit
-  if (env.RADIUS_CLOUD_AGENTS_ENABLED === '1') return DEFAULT_CLOUD_AGENTS_URL
-  return null
+  return cloudAgentsBaseUrl(env, { isPackaged: app.isPackaged })
 }
 
 function deriveRelayWsUrl(controlPlaneUrl: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -197,6 +195,20 @@ class CloudVmController {
 
   isEnabled(): boolean {
     return resolveControlPlaneBaseUrl() !== null
+  }
+
+  /**
+   * True only when automatic cloud memory/transcript sync and the peer mesh should
+   * engage for local chats: either the user explicitly opted in via env or already
+   * has an active/stopped Cloud Mac on their account (never uploads local chats for
+   * users who have never created a Cloud Mac).
+   */
+  private isCloudSyncOptedIn(): boolean {
+    if (!this.isEnabled()) return false
+    if (process.env.RADIUS_CLOUD_AGENTS_ENABLED === '1' || Boolean(process.env.RADIUS_CLOUD_AGENTS_URL?.trim())) {
+      return true
+    }
+    return this.getCachedCloudHosts().length > 0
   }
 
   private clearAccountState(): void {
@@ -1055,7 +1067,7 @@ class CloudVmController {
   }
 
   async ensurePeerMeshConnected(): Promise<void> {
-    if (!this.isEnabled()) return
+    if (!this.isCloudSyncOptedIn()) return
     const coordinator = this.ensureSyncCoordinator()
     if (!coordinator || coordinator.isPeerMeshConnected()) return
     if (this.peerMeshConnectPromise) return await this.peerMeshConnectPromise
@@ -1107,6 +1119,7 @@ class CloudVmController {
   }
 
   async syncWorkspaceBeforeTurn(args: { cwd: string; claudeHome?: string }): Promise<void> {
+    if (!this.isCloudSyncOptedIn()) return
     const coordinator = this.ensureSyncCoordinator()
     if (!coordinator) return
     void this.ensurePeerMeshConnected().catch(() => {})
@@ -1121,12 +1134,21 @@ class CloudVmController {
     status: 'busy' | 'idle' | 'stopped' | 'completed'
     lastTurnSummary?: string | null
   }): Promise<void> {
+    if (!this.isCloudSyncOptedIn()) return
     const coordinator = this.ensureSyncCoordinator()
     if (!coordinator) return
     await coordinator.syncWorkspaceAfterTurn(args)
   }
 
   async materializeSessionForResume(args: { sessionId: string; cwd: string; claudeHome?: string }): Promise<void> {
+    if (!this.isEnabled()) return
+    const claudeHome = args.claudeHome ?? join(homedir(), '.claude')
+    const localPath = join(claudeHome, 'projects', claudeProjectFolder(args.cwd), `${args.sessionId}.jsonl`)
+    const localExists = existsSync(localPath)
+    // When the transcript already exists locally, only check for newer remote chunks
+    // if the user is opted into cloud sync (avoiding any network call for local-only users).
+    // When missing locally, allow recovery even after the user's last Cloud Mac was pruned.
+    if (localExists && !this.isCloudSyncOptedIn()) return
     const coordinator = this.ensureSyncCoordinator()
     if (!coordinator) return
     await coordinator.materializeSessionForResume(args)
@@ -1163,10 +1185,11 @@ export function registerCloudVmHandlers(): void {
     materializeSessionForResume: (args) => cloudVmController.materializeSessionForResume(args),
   })
 
-  // Best-effort warmup of cached Cloud Macs and cross-machine peer mesh.
+  // Best-effort warmup of cached Cloud Macs (and peer mesh only if the user already has Cloud Macs or opted in).
   if (cloudVmController.isEnabled()) {
-    void cloudVmController.listVms().catch(() => {})
-    void cloudVmController.ensurePeerMeshConnected().catch(() => {})
+    void cloudVmController.listVms().then(() => {
+      void cloudVmController.ensurePeerMeshConnected().catch(() => {})
+    }).catch(() => {})
   }
 
   ipcMain.handle(CLOUD_VM_LIST_CHANNEL, async () => await cloudVmController.listVms())

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { diagnosticErrorCategory, diagnosticExitCode, emitTurnDiagnostic } from '../observability/agent-turn-diagnostics'
 import { claudeMessageDiagnostic } from './turn-diagnostics'
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
 
 import type {
   ChatAttachment,
@@ -33,6 +34,7 @@ import {
   prepareFileAttachmentsForAgent,
 } from '@main/lib/chat/file-attachment-processing.ts'
 import {
+  claudeProjectFolder,
   isCloudVmTarget,
   matchRemoteHost,
   materializeCloudSessionForResume,
@@ -1970,26 +1972,41 @@ export class ClaudeCodeSessionManager {
       if (project) this.setLocation(args.conversationId, project)
     }
     const location = this.locationOf(args.conversationId)
-    // Best-effort unified cloud memory/transcript sync before spawn (and materialize
-    // missing `.jsonl` from Cloud Hub when resuming a stopped/pruned Cloud Mac's session).
+    // Unified cloud memory/transcript sync before spawn:
+    // - If resuming a session whose `.jsonl` is missing locally (e.g. its Cloud Mac was pruned),
+    //   await the required recovery download before spawning `--resume`.
+    // - If the `.jsonl` already exists locally, run incremental delta check + memory pull inside
+    //   a bounded 2.5s window so a slow cloud service never stalls a local resume.
     if (!location) {
-      if (existingSessionId) {
+      const localTranscriptExists = existingSessionId
+        ? existsSync(join(claudeHome, 'projects', claudeProjectFolder(args.cwd), `${existingSessionId}.jsonl`))
+        : false
+      if (existingSessionId && !localTranscriptExists) {
         await materializeCloudSessionForResume({
           sessionId: existingSessionId,
           cwd: args.cwd,
           claudeHome,
         }).catch(() => {})
       }
-      // Wait for a bounded window so fresh Macs receive cloud memory before turn 1 reads MEMORY.md.
-      let memoryTimer: ReturnType<typeof setTimeout> | undefined
+      let cloudSyncTimer: ReturnType<typeof setTimeout> | undefined
+      const preSpawnSync = async (): Promise<void> => {
+        if (existingSessionId && localTranscriptExists) {
+          await materializeCloudSessionForResume({
+            sessionId: existingSessionId,
+            cwd: args.cwd,
+            claudeHome,
+          }).catch(() => {})
+        }
+        await syncCloudWorkspaceBeforeTurn({ cwd: args.cwd, claudeHome }).catch(() => {})
+      }
       await Promise.race([
-        syncCloudWorkspaceBeforeTurn({ cwd: args.cwd, claudeHome }).catch(() => {}),
+        preSpawnSync(),
         new Promise<void>((resolve) => {
-          memoryTimer = setTimeout(resolve, 2_500)
-          memoryTimer.unref?.()
+          cloudSyncTimer = setTimeout(resolve, 2_500)
+          cloudSyncTimer.unref?.()
         }),
       ]).finally(() => {
-        if (memoryTimer) clearTimeout(memoryTimer)
+        if (cloudSyncTimer) clearTimeout(cloudSyncTimer)
       })
     }
     let remote: ClaudeCodeRemoteSpawnConfig | null = null

@@ -3,7 +3,9 @@ import test from 'node:test'
 import { resolveRemoteClaudeAuth } from '../../src/main/lib/claude-code/remote-auth.ts'
 import { ClaudeCodeRemoteSessions } from '../../src/main/lib/claude-code/remote-sessions.ts'
 import { createClaudeCodeWorkspaceMcpServer, switchWorkspaceDescription } from '../../src/main/lib/claude-code/workspace-tools.ts'
+import { cloudAgentsBaseUrl, DEFAULT_CLOUD_AGENTS_URL } from '../../src/main/lib/cloud-agents/client.ts'
 import { parseCloudMacAlias, type EnsureCloudHostOptions, type RemoteHost } from '../../src/main/lib/remote-macs/host.ts'
+import { otherMacsInstruction } from '../../src/main/lib/remote-macs/workspace-tool.ts'
 
 const noKeychain = { readKeychain: async () => null }
 
@@ -251,7 +253,7 @@ test('hosts from the ssh config are listed apart from added Macs, with account a
     { name: 'studio-default', target: 'studio-default', user: 'runner', hostname: '192.0.2.10', fromSshConfig: true },
   ], null)
   assert.match(description, /Machines: "local" \(the Mac Radius runs on\), "mini" \(account devrunner, at workstation-mini\.local\)\./)
-  assert.match(description, /Also in the person's ssh config, not added yet \(the first move adds one; it needs ssh key login, nothing installed there\): "studio-default" \(account runner, at 192\.168\.1\.114\)\./)
+  assert.match(description, /Also in the person's ssh config, not added yet \(personal SSH hosts, not Radius Cloud Macs — the first move adds one; it needs ssh key login, nothing installed there\): "studio-default" \(account runner, at 192\.168\.1\.114\)\./)
   assert.doesNotMatch(switchWorkspaceDescription([{ name: 'mini', target: 'mini' }], null), /ssh config/)
 })
 
@@ -261,7 +263,7 @@ test('the Claude Code move tool is never deferred behind tool search', async () 
   assert.equal(registered.switch_workspace?._meta?.['anthropic/alwaysLoad'], true)
 })
 
-test('Cloud Mac aliases and on-demand tool descriptions advertise spinning up or waking a Cloud Mac', () => {
+test('Cloud Mac aliases, system instructions, packaged defaults, and tool descriptions frame Radius Cloud Macs clearly', () => {
   assert.deepEqual(parseCloudMacAlias('Cloud Mac'), { createNew: false })
   assert.deepEqual(parseCloudMacAlias('cloud-mac'), { createNew: false })
   assert.deepEqual(parseCloudMacAlias('cloud'), { createNew: false })
@@ -270,9 +272,23 @@ test('Cloud Mac aliases and on-demand tool descriptions advertise spinning up or
   assert.equal(parseCloudMacAlias('mini'), null)
   assert.equal(parseCloudMacAlias('Cloud Mac (ab12)'), null)
 
+  // Packaged builds enable Radius Cloud Macs by default unless explicitly disabled with =0.
+  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: true }), DEFAULT_CLOUD_AGENTS_URL)
+  assert.equal(cloudAgentsBaseUrl({ RADIUS_CLOUD_AGENTS_ENABLED: '0' }, { isPackaged: true }), null)
+  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: false }), null)
+  assert.equal(cloudAgentsBaseUrl({ RADIUS_CLOUD_AGENTS_ENABLED: '1' }, { isPackaged: false }), DEFAULT_CLOUD_AGENTS_URL)
+  assert.equal(cloudAgentsBaseUrl({ RADIUS_CLOUD_AGENTS_URL: 'https://cloud-agents-stg.example.com/' }, { isPackaged: false }), 'https://cloud-agents-stg.example.com')
+
+  // System prompt clearly distinguishes Radius Cloud Macs from personal SSH aliases and bans calling them "xnu".
+  const prompt = otherMacsInstruction('mcp__radius_workspace__switch_workspace')
+  assert.match(prompt, /Radius Cloud Macs \(Radius's managed, on-demand cloud macOS infrastructure\)/)
+  assert.match(prompt, /Never refer to Radius Cloud Macs as "xnu" or "xnulinux"/)
+  assert.match(prompt, /call that tool directly with "Cloud Mac"/)
+  assert.match(prompt, /tell them Radius Cloud Macs are not enabled in this session/)
+
   // No existing Cloud Macs yet: advertises "Cloud Mac" as created on demand.
   const emptyCloud = switchWorkspaceDescription([], null, { cloudMacsEnabled: true })
-  assert.match(emptyCloud, /"Cloud Mac" \(Cloud Mac, spins up a new Cloud Mac on demand\)/)
+  assert.match(emptyCloud, /"Cloud Mac" \(Radius Cloud Mac, spins up a new managed Cloud Mac on demand\)/)
 
   // Existing stopped Cloud Mac: notes it wakes on move and advertises "New Cloud Mac".
   const existingCloud = switchWorkspaceDescription(
@@ -280,8 +296,8 @@ test('Cloud Mac aliases and on-demand tool descriptions advertise spinning up or
     null,
     { cloudMacsEnabled: true },
   )
-  assert.match(existingCloud, /"Cloud Mac \(ab12\)" \(Cloud Mac, stopped, wakes on move\)/)
-  assert.match(existingCloud, /Pass "New Cloud Mac" to spin up a fresh Cloud Mac on demand\./)
+  assert.match(existingCloud, /"Cloud Mac \(ab12\)" \(Radius Cloud Mac, stopped, wakes on move\)/)
+  assert.match(existingCloud, /Pass "Cloud Mac" to reuse or wake an existing Radius Cloud Mac, or "New Cloud Mac" to spin up a fresh Radius Cloud Mac on demand\./)
 })
 
 test('switch_workspace spins up, wakes, or creates a fresh Cloud Mac on demand without local provider auth', async () => {

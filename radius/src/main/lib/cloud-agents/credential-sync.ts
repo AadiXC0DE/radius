@@ -91,6 +91,8 @@ export interface CredentialCloudSyncDeps {
    * single-use Codex refresh token to GCP so two places never rotate one grant.
    */
   transferCodexGrantOwnership?: boolean
+  /** True in packaged Radius builds so Cloud Mac credential sync is enabled by default. */
+  isPackaged?: boolean
 }
 
 export function createCredentialCloudSync(deps: CredentialCloudSyncDeps = {}) {
@@ -98,7 +100,7 @@ export function createCredentialCloudSync(deps: CredentialCloudSyncDeps = {}) {
 
   function resolveClient(): CloudAgentsClient | null {
     if (deps.getClient) return deps.getClient()
-    const baseUrl = cloudAgentsBaseUrl(deps.env ?? process.env)
+    const baseUrl = cloudAgentsBaseUrl(deps.env ?? process.env, { isPackaged: deps.isPackaged })
     if (!baseUrl) return null
     return createCloudAgentsClient({
       baseUrl,

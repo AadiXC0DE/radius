@@ -2205,7 +2205,7 @@ test('the move tool is offered even with zero existing hosts when Cloud Macs are
   await turn(0, 'spin up a cloud mac')
   const tool = workspace(0)?.instance._registeredTools.switch_workspace
   assert.ok(tool, 'switch_workspace is attached with 0 hosts when Cloud Macs are enabled')
-  assert.match(tool.description ?? '', /"Cloud Mac" \(Cloud Mac, spins up a new Cloud Mac on demand\)/)
+  assert.match(tool.description ?? '', /"Cloud Mac" \(Radius Cloud Mac, spins up a new managed Cloud Mac on demand\)/)
 
   // Turning Cloud Macs off removes the tool on the next turn when no other hosts exist.
   cloudEnabled = false

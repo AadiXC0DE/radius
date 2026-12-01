@@ -48,10 +48,15 @@ export class CloudAgentsClientError extends Error {
 
 export const DEFAULT_CLOUD_AGENTS_URL = 'https://cloud-agents.radiusbrowser.com'
 
-export function cloudAgentsBaseUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+export function cloudAgentsBaseUrl(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { isPackaged?: boolean } = {},
+): string | null {
+  if (env.RADIUS_CLOUD_AGENTS_ENABLED === '0') return null
   const raw = env.RADIUS_CLOUD_AGENTS_URL?.trim()
   if (raw) return raw.replace(/\/$/, '')
   if (env.RADIUS_CLOUD_AGENTS_ENABLED === '1') return DEFAULT_CLOUD_AGENTS_URL
+  if (options.isPackaged === true) return DEFAULT_CLOUD_AGENTS_URL
   return null
 }
 

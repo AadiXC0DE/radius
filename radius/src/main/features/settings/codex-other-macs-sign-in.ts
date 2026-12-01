@@ -1,4 +1,4 @@
-import { shell } from 'electron'
+import { app, shell } from 'electron'
 
 import { createCredentialCloudSync } from '@main/lib/cloud-agents/credential-sync'
 import { CodexOtherMacsSignIn } from '@main/lib/codex/other-macs-sign-in'
@@ -15,6 +15,7 @@ let signIn: CodexOtherMacsSignIn | null = null
 export function codexOtherMacsSignIn(): CodexOtherMacsSignIn {
   if (!signIn) {
     const cloudSync = createCredentialCloudSync({
+      isPackaged: app.isPackaged,
       getWorkOSAccessToken: getWorkOSAuthAccessToken,
       onStepUpAuthRequired: async (signal) => {
         const res = await signInToWorkOSAuth({}, { surface: 'settings', signal })
@@ -24,9 +25,22 @@ export function codexOtherMacsSignIn(): CodexOtherMacsSignIn {
     signIn = new CodexOtherMacsSignIn({
       openExternal: (url) => shell.openExternal(url),
       onSignedIn: async (signal) => {
-        await cloudSync.syncCodexViaDedicatedGrant({ openExternal: (url) => shell.openExternal(url), signal })
+        try {
+          await cloudSync.syncCodexViaDedicatedGrant({ openExternal: (url) => shell.openExternal(url), signal })
+        } catch (error) {
+          // Keep personal SSH Other Macs sign-in working even when WorkOS is signed out or cloud is unreachable.
+          const explicitCloud = process.env.RADIUS_CLOUD_AGENTS_ENABLED === '1' || Boolean(process.env.RADIUS_CLOUD_AGENTS_URL?.trim())
+          if (explicitCloud) throw error
+          console.warn('[codex-other-macs-sign-in] best-effort cloud credential sync skipped:', error instanceof Error ? error.message : String(error))
+        }
       },
-      onSignedOut: async () => { await cloudSync.syncCodexSignOut() },
+      onSignedOut: async () => {
+        try {
+          await cloudSync.syncCodexSignOut()
+        } catch (error) {
+          console.warn('[codex-other-macs-sign-in] best-effort cloud credential sign-out skipped:', error instanceof Error ? error.message : String(error))
+        }
+      },
     })
   }
   return signIn

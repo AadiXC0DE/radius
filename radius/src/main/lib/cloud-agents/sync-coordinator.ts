@@ -217,7 +217,7 @@ export class CloudSyncCoordinator {
     return { memory, uploadedTranscriptBytes: transcript.uploadedBytes }
   }
 
-  /** Downloads a pruned/stopped Cloud Mac's full `.jsonl` so `--resume` works natively anywhere. */
+  /** Downloads a Cloud Mac's `.jsonl` (or any newer appended bytes) so `--resume` is always current. */
   async materializeSessionForResume(args: {
     sessionId: string
     cwd: string
