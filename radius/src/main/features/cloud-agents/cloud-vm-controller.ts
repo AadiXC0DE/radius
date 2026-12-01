@@ -720,17 +720,18 @@ class CloudVmController {
     try {
       const transport = await this.getTransport(vmId)
       if (!transport.health) {
-        return { vmId, online: true, hasTokens: true, desktopReady: true }
+        return { vmId, online: true, hasTokens: true, shellReady: true, desktopReady: true }
       }
       const info = await transport.health()
       return {
         vmId: info.vmId,
         online: true,
         hasTokens: info.hasTokens,
+        shellReady: Boolean(info.shellReady ?? info.desktopReady),
         desktopReady: info.desktopReady,
       }
     } catch {
-      return { vmId, online: false, hasTokens: false, desktopReady: false }
+      return { vmId, online: false, hasTokens: false, shellReady: false, desktopReady: false }
     }
   }
 
@@ -866,7 +867,10 @@ class CloudVmController {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       const health = await this.getHealth(vmId)
-      if (health.online && health.desktopReady) return
+      // Unblock `switch_workspace` as soon as the guest shell (`sshd` or `xnu-broker`)
+      // accepts commands rather than waiting extra seconds for Dock & Finder (`desktopReady`),
+      // while `<CloudVmPip />` polls `desktopReady` independently in the background.
+      if (health.online && (health.shellReady || health.desktopReady)) return
       const remaining = deadline - Date.now()
       if (remaining <= 0) break
       await new Promise((resolve) => setTimeout(resolve, Math.min(pollIntervalMs, remaining)))

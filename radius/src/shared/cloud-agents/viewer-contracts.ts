@@ -44,6 +44,7 @@ export type CloudVmHealthResult = {
   vmId: string
   online: boolean
   hasTokens: boolean
+  shellReady?: boolean
   desktopReady: boolean
 }
 

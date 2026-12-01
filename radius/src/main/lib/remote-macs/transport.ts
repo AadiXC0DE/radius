@@ -36,6 +36,7 @@ export interface WebRtcSignalingSession {
 export interface CloudVmHealthInfo {
   vmId: string
   hasTokens: boolean
+  shellReady?: boolean
   desktopReady: boolean
 }
 
@@ -338,6 +339,7 @@ export function createCloudRelayHostTransport(options: CloudRelayTransportOption
       return {
         vmId: typeof r.vmId === 'string' ? r.vmId : options.vmId,
         hasTokens: Boolean(r.hasTokens),
+        shellReady: Boolean(r.shellReady ?? r.desktopReady),
         desktopReady: Boolean(r.desktopReady),
       }
     },
