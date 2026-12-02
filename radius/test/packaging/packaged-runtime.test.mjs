@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -38,6 +38,44 @@ test('packaged runtime verifier rejects an app missing bundled Gemini CLI', (con
   assert.equal(result.status, 1)
   assert.match(result.stderr, /bundled Gemini CLI entry point.*missing/)
 })
+
+for (const { arch, timeout } of [{ arch: 'arm64', timeout: 15_000 }, { arch: 'x64', timeout: 90_000 }]) {
+  test(`packaged Gemini smoke bounds single-process startup and preserves errors on ${arch}`, (context) => {
+    const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-gemini-'))
+    context.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
+    const appPath = createFixture(fixtureRoot, arch)
+    const executable = path.join(appPath, 'Contents', 'MacOS', 'Radius')
+    const entry = path.join(appPath, 'Contents', 'Resources', 'gemini-cli', 'bundle', 'gemini.js')
+    const mockSpawn = path.join(fixtureRoot, 'mock-gemini-spawn.mjs')
+    writeFileSync(mockSpawn, `
+      import assert from 'node:assert/strict'
+      import childProcess from 'node:child_process'
+      import { existsSync } from 'node:fs'
+      import { syncBuiltinESMExports } from 'node:module'
+      childProcess.spawnSync = (command, args, options) => {
+        assert.equal(command, ${JSON.stringify(executable)})
+        assert.deepEqual(args, ${JSON.stringify([entry, '--version'])})
+        assert.equal(options.timeout, ${timeout})
+        assert.equal(options.env.ELECTRON_RUN_AS_NODE, '1')
+        assert.equal(options.env.GEMINI_CLI_NO_RELAUNCH, 'true')
+        assert.ok(existsSync(options.env.GEMINI_CLI_HOME))
+        return {
+          error: Object.assign(new Error('fixture timeout'), { code: 'ETIMEDOUT' }),
+          stderr: 'fixture Gemini failure in ' + options.env.GEMINI_CLI_HOME,
+        }
+      }
+      syncBuiltinESMExports()
+    `)
+    const result = spawnSync(process.execPath, [
+      '--import', mockSpawn, scriptPath, appPath, '--arch', arch,
+    ], { encoding: 'utf8' })
+    assert.equal(result.status, 1)
+    assert.ok(result.stderr.includes(`bundled Gemini CLI could not execute on ${arch}: timed out after ${timeout / 1000}s`), result.stderr)
+    const smokeHome = result.stderr.match(/fixture Gemini failure in (.+)/)?.[1]
+    assert.ok(smokeHome)
+    assert.equal(existsSync(smokeHome), false)
+  })
+}
 
 for (const arch of ['arm64', 'x64']) {
   for (const { sizeMiB, accepted } of [

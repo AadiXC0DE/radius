@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   closeSync,
   existsSync,
@@ -688,7 +688,7 @@ function pinnedGeminiCliVersion() {
   return version
 }
 
-function verifyPackagedGeminiCli(resourcesPath, executablePath, skipExecute) {
+function verifyPackagedGeminiCli({ resourcesPath, executablePath, arch, skipExecute }) {
   const root = path.join(resourcesPath, 'gemini-cli')
   const entry = path.join(root, 'bundle', 'gemini.js')
   const manifestPath = path.join(root, 'package.json')
@@ -700,21 +700,37 @@ function verifyPackagedGeminiCli(resourcesPath, executablePath, skipExecute) {
     fail(`bundled Gemini CLI does not match pinned version ${expectedVersion}`)
   }
   if (skipExecute) return
+  // Loading the CLI's startup modules under Rosetta can exceed the native runner's deadline.
+  const timeout = arch === 'x64' ? 90_000 : 15_000
   const home = mkdtempSync(path.join(tmpdir(), 'radius-gemini-packaged-smoke-'))
+  let result
   try {
-    const output = execFileSync(executablePath, [entry, '--version'], {
+    result = spawnSync(executablePath, [entry, '--version'], {
       encoding: 'utf8',
-      timeout: 15_000,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', GEMINI_CLI_HOME: home },
+      timeout,
+      killSignal: 'SIGKILL',
+      // The version check needs no Gemini supervisor, which would start Electron a second time.
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+        GEMINI_CLI_HOME: home,
+        GEMINI_CLI_NO_RELAUNCH: 'true',
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim()
-    if (output !== expectedVersion) fail(`bundled Gemini CLI reported ${output}, expected ${expectedVersion}`)
-    console.log(`Verified packaged Gemini CLI: ${output}`)
-  } catch (error) {
-    fail(`bundled Gemini CLI could not execute: ${error.message}`)
+    })
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+  if (result.error || result.status !== 0) {
+    const reason = result.error?.code === 'ETIMEDOUT'
+      ? `timed out after ${timeout / 1000}s`
+      : result.error?.message ?? `exited with ${result.signal ?? `status ${result.status}`}`
+    const stderr = result.stderr?.trim()
+    fail(`bundled Gemini CLI could not execute on ${arch}: ${reason}${stderr ? `\nstderr:\n${stderr}` : ''}`)
+  }
+  const output = result.stdout.trim()
+  if (output !== expectedVersion) fail(`bundled Gemini CLI reported ${output}, expected ${expectedVersion}`)
+  console.log(`Verified packaged Gemini CLI: ${output}`)
 }
 
 function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipExecute }) {
@@ -736,7 +752,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   assertPackagingHygiene(resourcesPath, arch)
   assertPackagingSizeBudgets(appPath, resourcesPath, arch)
   assertPackagedRadiusAuthConfig(resourcesPath)
-  verifyPackagedGeminiCli(resourcesPath, executablePath, skipExecute)
+  verifyPackagedGeminiCli({ resourcesPath, executablePath, arch, skipExecute })
   runRadiusCliVersionSmoke({ ...radiusCli, skipExecute })
   runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
   console.log(`Verified packaged Radius native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
