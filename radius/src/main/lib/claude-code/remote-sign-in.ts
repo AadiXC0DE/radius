@@ -89,6 +89,8 @@ async function deleteKeychainPassword(service: string): Promise<void> {
 export class RemoteClaudeSignIn {
   /** The sign-in under way, from the browser to the end of the save; aborting it is what Cancel does. */
   private pending: AbortController | null = null
+  /** In-flight or queued background cloud backfills; aborted immediately by signOut so sign-out always wins. */
+  private readonly pendingBackfills = new Set<AbortController>()
   /** The browser part is over and the token is being written. */
   private saving = false
   private cached: { stored: StoredRemoteToken | null; readAt: number } | null = null
@@ -171,7 +173,7 @@ export class RemoteClaudeSignIn {
         if (controller.signal.aborted) return canceled
         let failure: RemoteSignInResult | null = null
         try {
-          await write(REMOTE_TOKEN_KEYCHAIN_SERVICE, serializeStoredRemoteToken({ token: minted.token, expiresAt: minted.expiresAt }))
+          await write(REMOTE_TOKEN_KEYCHAIN_SERVICE, serializeStoredRemoteToken({ token: minted.token, expiresAt: minted.expiresAt, savedAt: this.now() }))
           this.changed()
           // What was written must be what the next session reads.
           if ((await this.stored())?.token !== minted.token) {
@@ -238,9 +240,29 @@ export class RemoteClaudeSignIn {
     this.pending?.abort()
   }
 
-  /** Cancels a sign-in that is under way and runs after its keychain work, so signing out always wins. */
+  /**
+   * Runs a background cloud-credential sync serialized on the same queue as sign-in
+   * and sign-out. Calling `signOut()` aborts the provided signal immediately (even
+   * if still queued) and waits for this work to settle before deleting local and
+   * cloud credentials.
+   */
+  async runExclusiveCredentialSync<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+    const controller = new AbortController()
+    this.pendingBackfills.add(controller)
+    try {
+      return await this.exclusive(async () => {
+        if (controller.signal.aborted) return undefined
+        return await work(controller.signal)
+      })
+    } finally {
+      this.pendingBackfills.delete(controller)
+    }
+  }
+
+  /** Cancels a sign-in or cloud backfill that is under way and runs after its keychain work, so signing out always wins. */
   async signOut(): Promise<void> {
     this.cancel()
+    for (const backfill of this.pendingBackfills) backfill.abort()
     await this.exclusive(async () => {
       await (this.deps.deleteKeychain ?? deleteKeychainPassword)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
       this.changed()

@@ -46,6 +46,8 @@ export interface StoredRemoteToken {
   token: string
   /** Milliseconds since the epoch; absent for a token pasted in by hand. */
   expiresAt?: number
+  /** Milliseconds since the epoch when this Mac saved the token; used to prevent pre-sign-out backfills. */
+  savedAt?: number
 }
 
 /**
@@ -58,11 +60,13 @@ export function parseStoredRemoteToken(value: string | null): StoredRemoteToken 
   if (!text) return null
   if (!text.startsWith('{')) return { token: text }
   try {
-    const parsed = JSON.parse(text) as { token?: unknown; expiresAt?: unknown }
+    const parsed = JSON.parse(text) as { token?: unknown; expiresAt?: unknown; savedAt?: unknown }
     if (typeof parsed.token !== 'string' || !parsed.token) return null
-    return typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt)
-      ? { token: parsed.token, expiresAt: parsed.expiresAt }
-      : { token: parsed.token }
+    return {
+      token: parsed.token,
+      ...(typeof parsed.expiresAt === 'number' && Number.isFinite(parsed.expiresAt) ? { expiresAt: parsed.expiresAt } : {}),
+      ...(typeof parsed.savedAt === 'number' && Number.isFinite(parsed.savedAt) ? { savedAt: parsed.savedAt } : {}),
+    }
   } catch {
     return null
   }

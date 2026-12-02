@@ -107,6 +107,8 @@ export type CloudVmRecord = {
 }
 
 export type CloudAgentAuditEvent = {
+  /** Monotonic server-assigned audit sequence ID when available. */
+  id?: number
   at: number
   kind:
     | 'device.registered'
@@ -139,6 +141,12 @@ export type PutClaudeCredentialInput = {
   scope: 'user:inference'
   expiresAt: number
   accountEmail?: string
+  /** When true, inserts only if the account has no unexpired Claude credential yet (atomic backfill). */
+  ifMissing?: boolean
+  /** Highest audit event ID observed when checking `status()` before an `ifMissing` backfill. */
+  expectedAuditId?: number
+  /** Local sign-in timestamp (ms since epoch) of the Keychain token being backfilled; must be newer than any cloud sign-out. */
+  localSavedAt?: number
 }
 
 export type PutCodexCredentialInput = {
@@ -640,7 +648,7 @@ export function parseCloudAgentsControlRequest(value: unknown): CloudAgentsContr
       if (req.provider === 'claude') {
         assertOnlyKeys(
           req,
-          ['version', 'action', 'provider', 'credentialKind', 'accessToken', 'scope', 'expiresAt', 'accountEmail'],
+          ['version', 'action', 'provider', 'credentialKind', 'accessToken', 'scope', 'expiresAt', 'accountEmail', 'ifMissing', 'expectedAuditId', 'localSavedAt'],
           label,
         )
         if (req.credentialKind !== 'claude_setup_token') throw new Error('Invalid credentialKind')
@@ -650,6 +658,19 @@ export function parseCloudAgentsControlRequest(value: unknown): CloudAgentsContr
           throw new Error('Invalid expiresAt')
         }
         if (req.accountEmail !== undefined && !isEmailLike(req.accountEmail)) throw new Error('Invalid accountEmail')
+        if (req.ifMissing !== undefined && typeof req.ifMissing !== 'boolean') throw new Error('Invalid ifMissing')
+        if (
+          req.expectedAuditId !== undefined
+          && (typeof req.expectedAuditId !== 'number' || !Number.isSafeInteger(req.expectedAuditId) || req.expectedAuditId < 0)
+        ) {
+          throw new Error('Invalid expectedAuditId')
+        }
+        if (
+          req.localSavedAt !== undefined
+          && (typeof req.localSavedAt !== 'number' || !Number.isSafeInteger(req.localSavedAt) || req.localSavedAt < 0)
+        ) {
+          throw new Error('Invalid localSavedAt')
+        }
         return {
           version: 1,
           action: 'put-credential',
@@ -659,6 +680,9 @@ export function parseCloudAgentsControlRequest(value: unknown): CloudAgentsContr
           scope: 'user:inference',
           expiresAt: req.expiresAt,
           ...(typeof req.accountEmail === 'string' ? { accountEmail: req.accountEmail.toLowerCase() } : {}),
+          ...(req.ifMissing === true ? { ifMissing: true } : {}),
+          ...(typeof req.expectedAuditId === 'number' ? { expectedAuditId: req.expectedAuditId } : {}),
+          ...(typeof req.localSavedAt === 'number' ? { localSavedAt: req.localSavedAt } : {}),
         }
       }
       if (req.provider === 'codex') {

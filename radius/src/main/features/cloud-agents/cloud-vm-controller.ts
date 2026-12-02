@@ -7,8 +7,10 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { app, ipcMain, webContents as allWebContents } from 'electron'
 
+import { claudeOtherMacsSignIn } from '@main/features/settings/claude-other-macs-sign-in'
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createCloudAgentsClient, cloudAgentsBaseUrl, type CloudAgentsClient } from '@main/lib/cloud-agents/client'
+import { backfillRemoteClaudeCredentialIfMissing } from '@main/lib/cloud-agents/credential-sync'
 import { CloudSyncCoordinator } from '@main/lib/cloud-agents/sync-coordinator'
 import { setInitialCodexLocation } from '@main/lib/codex/codex-bridge-runner'
 import {
@@ -190,6 +192,7 @@ class CloudVmController {
   private readonly conversationMachines = new Map<string, ConversationMachineState>()
   private stdioBridge: { server: NetServer; socketPath: string; tokenPath: string; scriptPath: string; launcherPath: string; token: string } | null = null
   private pendingEnsureReusableCloudHost: Promise<RemoteHost> | null = null
+  private pendingClaudeCredentialSync: Promise<void> | null = null
   private syncCoordinator: CloudSyncCoordinator | null = null
   private peerMeshConnectPromise: Promise<void> | null = null
 
@@ -217,6 +220,7 @@ class CloudVmController {
     this.relayWsUrl = null
     this.lastAccountSub = null
     this.pendingEnsureReusableCloudHost = null
+    this.pendingClaudeCredentialSync = null
     this.peerMeshConnectPromise = null
     this.syncCoordinator?.close()
     this.syncCoordinator = null
@@ -887,6 +891,33 @@ class CloudVmController {
     }
   }
 
+  private async ensureClaudeCredentialSynced(): Promise<void> {
+    if (this.pendingClaudeCredentialSync) {
+      await this.pendingClaudeCredentialSync
+      return
+    }
+    const { client } = this.ensureClient()
+    const run = (async () => {
+      try {
+        await claudeOtherMacsSignIn().runExclusiveCredentialSync(async (signal) => {
+          await backfillRemoteClaudeCredentialIfMissing({ client, signal })
+        })
+      } catch (error) {
+        if (!(error instanceof Error && error.name === 'AbortError')) {
+          console.warn('[cloud-vm] Could not backfill local remote Claude token to Cloud Agents:', error)
+        }
+      }
+    })()
+    this.pendingClaudeCredentialSync = run
+    try {
+      await run
+    } finally {
+      if (this.pendingClaudeCredentialSync === run) {
+        this.pendingClaudeCredentialSync = null
+      }
+    }
+  }
+
   /**
    * Ensures a Cloud Mac exists, is awake, and has finished booting so remote
    * commands (`prepareHost`, `resolveFolderOnHost`, agent spawn) succeed immediately.
@@ -895,12 +926,13 @@ class CloudVmController {
     if (!this.isEnabled()) {
       throw new Error('Cloud Macs are not configured (set RADIUS_CLOUD_AGENTS_URL or RADIUS_CLOUD_AGENTS_ENABLED=1).')
     }
+    await this.ensureClaudeCredentialSynced()
     const isActive = (vm: CloudVmSummary): boolean =>
       vm.state !== 'pruned' && vm.state !== 'deleting' && vm.state !== 'creating_failed'
 
     if (options.vmId) {
       const fastHealth = await this.getHealth(options.vmId)
-      if (fastHealth.online && fastHealth.desktopReady) {
+      if (fastHealth.online && (fastHealth.shellReady || fastHealth.desktopReady)) {
         const cached = this.cachedVms.find((v) => v.id === options.vmId)
         if (cached) return this.toRemoteHost({ ...cached, state: 'running' })
         const refreshed = await this.listVms()
@@ -1009,6 +1041,7 @@ class CloudVmController {
       return this.updateConversationMachine(input.conversationId, null)
     }
     if (input.kind === 'cloud-mac' && input.vmId) {
+      await this.ensureClaudeCredentialSynced()
       const vm = this.cachedVms.find((v) => v.id === input.vmId)
       if (vm?.state === 'stopped') {
         await this.wakeVm(input.vmId)

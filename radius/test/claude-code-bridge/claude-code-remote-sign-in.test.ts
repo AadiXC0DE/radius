@@ -91,7 +91,7 @@ test('signing in stores the token with its end date and reports each state', asy
   release({ token: 'sk-year', expiresAt: 500_000 })
   assert.deepEqual(await running, { ok: true })
 
-  assert.deepEqual(JSON.parse(keychain.items.get(SERVICE) ?? ''), { token: 'sk-year', expiresAt: 500_000 })
+  assert.deepEqual(JSON.parse(keychain.items.get(SERVICE) ?? ''), { token: 'sk-year', expiresAt: 500_000, savedAt: 1_000 })
   assert.deepEqual(await signIn.status(), { state: 'signed-in', expiresAt: 500_000 })
   // The next session on another Mac reads exactly what was stored.
   assert.deepEqual(

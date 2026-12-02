@@ -504,4 +504,137 @@ describe('Radius Phase 2 & Phase 3 integration', () => {
     await assert.rejects(offerPromise, /Cloud Relay disconnected/)
     transport.close()
   })
+
+  it('backfills an existing local Radius Remote Claude Code keychain token atomically and lets signOut win any race', async () => {
+    const { backfillRemoteClaudeCredentialIfMissing } = await import('@main/lib/cloud-agents/credential-sync.ts')
+    const uploaded: Array<{ accessToken: string; expiresAt: number; ifMissing?: boolean; expectedAuditId?: number; localSavedAt?: number }> = []
+    const nowMs = 1_796_000_000_000
+
+    // 1. Backfills valid stored token with ifMissing: true, observed expectedAuditId, and savedAt
+    const outcome1 = await backfillRemoteClaudeCredentialIfMissing({
+      client: {
+        status: async () => ({
+          version: 1,
+          egressBaseUrl: '',
+          relayWsUrl: '',
+          devices: [],
+          machines: [],
+          credentials: [],
+          vms: [],
+          audit: [{ id: 42, at: nowMs - 5_000, kind: 'credential.deleted', actorType: 'user', actorId: null, provider: 'claude', sourceIp: null, workosSid: null }],
+        }),
+        putClaudeCredential: async (input) => {
+          uploaded.push({
+            accessToken: input.accessToken,
+            expiresAt: input.expiresAt,
+            ifMissing: input.ifMissing,
+            expectedAuditId: input.expectedAuditId,
+            localSavedAt: input.localSavedAt,
+          })
+          return { version: 1, egressBaseUrl: '', relayWsUrl: '', devices: [], machines: [], credentials: [], vms: [], audit: [] }
+        },
+      },
+      readKeychain: async () => JSON.stringify({ token: 'sk-ant-oat01-existing', expiresAt: nowMs + 86_400_000, savedAt: nowMs - 1_000 }),
+      now: () => nowMs,
+    })
+    assert.equal(outcome1, 'backfilled')
+    assert.deepEqual(uploaded, [{ accessToken: 'sk-ant-oat01-existing', expiresAt: nowMs + 86_400_000, ifMissing: true, expectedAuditId: 42, localSavedAt: nowMs - 1_000 }])
+
+    // 2. Always queries live status() and skips upload when Cloud Agents already holds an active claude credential
+    uploaded.length = 0
+    let keychainReads = 0
+    const outcome2 = await backfillRemoteClaudeCredentialIfMissing({
+      client: {
+        status: async () => ({
+          version: 1,
+          egressBaseUrl: '',
+          relayWsUrl: '',
+          devices: [],
+          machines: [],
+          credentials: [{
+            provider: 'claude',
+            credentialKind: 'claude_setup_token',
+            state: 'active',
+            scope: 'user:inference',
+            expiresAt: nowMs + 86_400_000,
+            accountEmail: null,
+            providerAccountId: null,
+            chatgptPlanType: null,
+            version: 1,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+            lastUsedAt: null,
+          }],
+          vms: [],
+          audit: [],
+        }),
+        putClaudeCredential: async () => { throw new Error('should not upload') },
+      },
+      readKeychain: async () => { keychainReads += 1; return null },
+      now: () => nowMs,
+    })
+    assert.equal(outcome2, 'already-present')
+    assert.equal(keychainReads, 0)
+
+    // 3. Rejects expired local keychain token without uploading
+    const outcome3 = await backfillRemoteClaudeCredentialIfMissing({
+      client: {
+        status: async () => ({ version: 1, egressBaseUrl: '', relayWsUrl: '', devices: [], machines: [], credentials: [], vms: [], audit: [] }),
+        putClaudeCredential: async () => { throw new Error('should not upload expired') },
+      },
+      readKeychain: async () => JSON.stringify({ token: 'sk-ant-oat01-expired', expiresAt: nowMs - 1 }),
+      now: () => nowMs,
+    })
+    assert.equal(outcome3, 'expired-local')
+
+    // 4. RemoteClaudeSignIn.signOut() aborts an in-flight backfill and deletes cloud credentials AFTER backfill settles
+    const events: string[] = []
+    let releaseUpload!: () => void
+    let uploadStarted!: () => void
+    const uploadStartedPromise = new Promise<void>((r) => { uploadStarted = r })
+    let localStored: string | null = JSON.stringify({ token: 'sk-ant-oat01-existing', expiresAt: nowMs + 86_400_000 })
+
+    const signIn = new RemoteClaudeSignIn({
+      requestToken: async () => { throw new Error('unused') },
+      readKeychain: async () => localStored,
+      writeKeychain: async (_s, v) => { localStored = v },
+      deleteKeychain: async () => { events.push('delete-keychain'); localStored = null },
+      onSignedOut: async () => { events.push('cloud-sign-out') },
+      now: () => nowMs,
+    })
+
+    const backfillPromise = signIn.runExclusiveCredentialSync(async (signal) => {
+      return await backfillRemoteClaudeCredentialIfMissing({
+        signal,
+        readKeychain: async () => localStored,
+        now: () => nowMs,
+        client: {
+          status: async () => ({ version: 1, egressBaseUrl: '', relayWsUrl: '', devices: [], machines: [], credentials: [], vms: [], audit: [] }),
+          putClaudeCredential: async (_input, opts) => {
+            events.push('backfill-upload-start')
+            uploadStarted()
+            await new Promise<void>((resolve) => {
+              releaseUpload = resolve
+              opts?.signal?.addEventListener('abort', () => {
+                events.push('backfill-upload-aborted')
+                resolve()
+              }, { once: true })
+            })
+            return { version: 1, egressBaseUrl: '', relayWsUrl: '', devices: [], machines: [], credentials: [], vms: [], audit: [] }
+          },
+        },
+      })
+    })
+
+    await uploadStartedPromise
+    const signOutPromise = signIn.signOut()
+    await Promise.all([backfillPromise, signOutPromise])
+    releaseUpload?.()
+    assert.deepEqual(events, [
+      'backfill-upload-start',
+      'backfill-upload-aborted',
+      'delete-keychain',
+      'cloud-sign-out',
+    ])
+  })
 })

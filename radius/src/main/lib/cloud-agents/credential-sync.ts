@@ -2,9 +2,59 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import {
+  REMOTE_TOKEN_KEYCHAIN_SERVICE,
+  parseStoredRemoteToken,
+  readKeychainItem,
+} from '@main/lib/claude-code/remote-auth.ts'
 import { runCodexAppServerAccountLogin } from '@main/lib/codex/account-login.ts'
 import { chatgptAccountOfToken } from '@main/lib/codex/remote-auth.ts'
 import { createCloudAgentsClient, cloudAgentsBaseUrl, type CloudAgentsClient } from './client.ts'
+
+const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000
+
+/**
+ * If the user already signed into Claude for Other Macs before Cloud Macs were
+ * enabled (so macOS Keychain holds `Radius Remote Claude Code`, but the Cloud
+ * Agents control plane has no active `claude` credential yet), upload that
+ * existing long-lived setup-token with `ifMissing: true` so Cloud Mac chats
+ * work without forcing a sign-out / sign-in cycle and without ever overwriting
+ * a newer sign-in uploaded from another Mac.
+ */
+export async function backfillRemoteClaudeCredentialIfMissing(options: {
+  client: Pick<CloudAgentsClient, 'status' | 'putClaudeCredential'>
+  readKeychain?: (service: string) => Promise<string | null>
+  now?: () => number
+  signal?: AbortSignal
+}): Promise<'already-present' | 'backfilled' | 'missing-local' | 'expired-local' | 'aborted'> {
+  if (options.signal?.aborted) return 'aborted'
+  const nowMs = (options.now ?? Date.now)()
+  const status = await options.client.status({ signal: options.signal })
+  if (options.signal?.aborted) return 'aborted'
+  if (status.credentials.some((c) => c.provider === 'claude' && c.state !== 'expired')) {
+    return 'already-present'
+  }
+
+  const observedAuditId = status.audit.reduce((max, event) => Math.max(max, event.id ?? 0), 0)
+
+  const raw = await (options.readKeychain ?? readKeychainItem)(REMOTE_TOKEN_KEYCHAIN_SERVICE)
+  if (options.signal?.aborted) return 'aborted'
+  const stored = parseStoredRemoteToken(raw)
+  if (!stored) return 'missing-local'
+  if (stored.expiresAt !== undefined && stored.expiresAt <= nowMs) return 'expired-local'
+
+  await options.client.putClaudeCredential(
+    {
+      accessToken: stored.token,
+      expiresAt: stored.expiresAt ?? nowMs + ONE_YEAR_MS,
+      ifMissing: true,
+      expectedAuditId: observedAuditId,
+      ...(stored.savedAt !== undefined ? { localSavedAt: stored.savedAt } : {}),
+    },
+    { signal: options.signal },
+  )
+  return 'backfilled'
+}
 
 /**
  * Syncs Claude (`setup-token`) and Codex OAuth credentials from the primary

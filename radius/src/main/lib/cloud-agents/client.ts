@@ -158,8 +158,8 @@ export function createCloudAgentsClient(options: CloudAgentsClientOptions) {
   }
 
   return {
-    async status(): Promise<CloudAgentsStatusResponse> {
-      return await postControl({ version: 1, action: 'status' }, null)
+    async status(callOptions: { signal?: AbortSignal } = {}): Promise<CloudAgentsStatusResponse> {
+      return await postControl({ version: 1, action: 'status' }, null, callOptions.signal)
     },
 
     async putClaudeCredential(
