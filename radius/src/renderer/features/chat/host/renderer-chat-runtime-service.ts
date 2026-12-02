@@ -252,6 +252,9 @@ export class RendererChatRuntimeService {
       patch,
     })
     this.state.dispatch({ kind: 'setRuntimeSelection', conversationId, patch })
+    if (patch.permissionMode && typeof window !== 'undefined') {
+      void window.browserShell?.chatSetPermissionMode?.(conversationId, patch.permissionMode).catch(() => {})
+    }
   }
 
   readonly beginConversationTurn = (

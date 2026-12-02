@@ -1150,16 +1150,15 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(pinnedSegments?.[0]?.className).not.toContain('-ml-3.5')
     expect(container.textContent?.includes('Steered conversation')).toBe(steeringSource !== 'question-answer')
     expect(pinnedSegments).toHaveLength(expectedPinnedContent.length)
-    // The completed Worked section owns the footer, independently of steering.
-    expect(disclosure?.classList.contains('border-b')).toBe(true)
+    // Worked disclosures stay borderless so worked activity and replies stay unified.
+    expect(disclosure?.classList.contains('border-b')).toBe(false)
 
     await act(async () => {
       disclosureButton?.click()
     })
 
     expect(disclosureButton?.getAttribute('aria-expanded')).toBe('true')
-    // The same footer remains when the completed work is expanded.
-    expect(disclosure?.classList.contains('border-b')).toBe(true)
+    expect(disclosure?.classList.contains('border-b')).toBe(false)
     expect(Array.from(disclosure?.querySelectorAll(
       '[data-streaming-style-part="worked-disclosure-pinned"]',
     ) ?? []).map((segment) => segment.textContent)).toEqual(expectedPinnedContent)
@@ -1220,7 +1219,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(container.querySelectorAll('[data-message-key="user-steer"]')).toHaveLength(1)
     expect(container.textContent?.match(/Steered conversation/g)).toHaveLength(1)
     const disclosure = container.querySelector('[data-streaming-style-part="worked-disclosure"]')
-    expect(disclosure?.classList.contains('border-b')).toBe(!isStreaming)
+    expect(disclosure?.classList.contains('border-b')).toBe(false)
     expect(pinned.at(-1)?.querySelector('.border-b')).toBeNull()
   })
 

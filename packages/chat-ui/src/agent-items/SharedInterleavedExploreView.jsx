@@ -234,10 +234,12 @@ function workspaceMoveDetail(item) {
     const text = (value) => (typeof value === 'string' ? value.trim() : '');
     const move = success.move && typeof success.move === 'object' ? success.move : {};
     const refusal = text(error.message) || errorText;
+    const stage = text(payload.result?.progress?.stage);
+    const targetLabel = !machine ? 'to another Mac' : machine === WORKSPACE_MOVE_LOCAL ? 'to this Mac' : `to ${machine}`;
     const base = {
         key: item.key,
         verb: 'called',
-        label: !machine ? 'to another Mac' : machine === WORKSPACE_MOVE_LOCAL ? 'to this Mac' : `to ${machine}`,
+        label: running && stage ? `${targetLabel} · ${stage}` : targetLabel,
         tool: item,
     };
     // Live again after its own answer: the move itself is happening now.

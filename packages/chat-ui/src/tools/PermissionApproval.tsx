@@ -59,11 +59,14 @@ export function PermissionApprovalCard({ item }: PermissionApprovalCardProps) {
     summary: details.files?.length ? '' : request.summary,
     reason: details.files?.length ? undefined : details.reason,
   })
+  const trimmedReason = details.reason?.trim() || undefined
+  const promoteReasonToHeader = Boolean(!mcp && trimmedReason && command)
+  const headerSummary = promoteReasonToHeader ? trimmedReason! : request.summary
   const toolDetails = mcp ? mcp.arguments : {
     ...(command ? { command } : {}),
     ...(details.cwd ? { cwd: details.cwd } : {}),
     ...(details.files?.length ? { files: details.files.join('\n') } : {}),
-    ...(details.reason ? { reason: details.reason } : {}),
+    ...(!promoteReasonToHeader && trimmedReason ? { reason: trimmedReason } : {}),
   }
   const action = (decision: AgentPermissionDecisionId) =>
     onPermissionReply && request.decisions.some((option) => option.id === decision)
@@ -79,11 +82,11 @@ export function PermissionApprovalCard({ item }: PermissionApprovalCardProps) {
     <PermissionApprovalPrompt
       key={request.permissionId}
       contextLabel={mcp?.serverName ?? providerDisplayName(request.provider)}
-      icon={mcp ? undefined : <BrandMark size={12} className="size-3" />}
-      summary={request.summary}
+      icon={mcp ? undefined : <BrandMark size={14} className="size-3.5" />}
+      summary={headerSummary}
       arguments={toolDetails}
       argumentsLabel={mcp ? 'MCP tool arguments' : 'Permission details'}
-      reason={details.reason}
+      reason={trimmedReason}
       provider={request.provider}
       onAllow={action('allow_once')}
       onDeny={action('deny')}

@@ -51,6 +51,8 @@ export interface EnsureCloudHostOptions {
   vmId?: string
   /** Optional friendly name when creating a new Cloud Mac. */
   name?: string
+  /** Optional live stage progress callback surfaced while creating/waking/booting. */
+  onProgress?: (stage: string) => void
 }
 
 export interface CloudHostBridge {

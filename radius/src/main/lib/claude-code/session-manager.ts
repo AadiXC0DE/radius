@@ -50,7 +50,7 @@ import {
   buildSelectedSkillPrompt,
   selectedSkillDirectories,
 } from '@main/lib/skills/selected-skill-context.ts'
-import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
+import { cancelPermissionsForRequest, resolvePendingPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
   cancelClaudeCodePlanResponsesForRequest,
   createClaudeCodeCanUseTool,
@@ -194,6 +194,9 @@ interface ClaudeCodeSession {
     fastMode: boolean
     effort: string | undefined
   }
+  /** Monotonic sequence + serialized queue for live mid-turn permission-mode switches. */
+  permissionModeEpoch: number
+  permissionModeQueue: Promise<void>
   /** Mutable per-turn browser context read by MCP tool executors at call time. */
   harnessContext: { current: RadiusAgentHostBrowserHarnessContext; planMode: boolean }
   /** Template request for agent-initiated turns (background-task follow-ups). */
@@ -1354,6 +1357,89 @@ export class ClaudeCodeSessionManager {
    * Nothing moves yet: the destination is checked, and the move happens when
    * the model's turn ends, so the process is never replaced under a tool call.
    */
+  /**
+   * Applies a composer permission-mode change live to an active Claude Code
+   * session (without waiting for the next turn) and auto-approves any currently
+   * blocked permission prompt permitted by the new mode.
+   *
+   * Calls are serialized per session with a monotonic epoch so rapid toggles
+   * never let an older call win or auto-approve after a newer downgrade, and a
+   * failed downgrade stops the session fail-closed instead of leaving broader
+   * permissions active.
+   */
+  async setLivePermissionMode(conversationId: string, permissionMode: BrowserShellPermissionMode): Promise<boolean> {
+    const session = this.sessions.get(conversationId)
+    if (!session || session.closed) return false
+    const epoch = ++session.permissionModeEpoch
+    const nextAutoApprove = permissionMode === 'auto-approve' || permissionMode === 'bypass'
+    if (session.lastStartRequest) {
+      session.lastStartRequest = {
+        ...session.lastStartRequest,
+        context: {
+          ...session.lastStartRequest.context,
+          runtime: {
+            ...session.lastStartRequest.context.runtime,
+            permissionMode,
+          },
+        },
+      }
+    }
+    if (session.currentTurn) {
+      session.currentTurn.permissionMode = permissionMode
+      session.currentTurn.autoApprove = nextAutoApprove
+    }
+
+    const rankOf = (mode: PermissionMode): number =>
+      mode === 'bypassPermissions' ? 2 : mode === 'acceptEdits' ? 1 : 0
+
+    let appliedOk = false
+    const work = session.permissionModeQueue.then(async () => {
+      if (session.closed || epoch !== session.permissionModeEpoch) return
+      const inPlanMode = session.applied.permissionMode === 'plan'
+      const nextSdkMode: PermissionMode = inPlanMode
+        ? 'plan'
+        : permissionMode === 'bypass'
+          ? 'bypassPermissions'
+          : permissionMode === 'auto-approve'
+            ? 'acceptEdits'
+            : 'default'
+
+      if (session.applied.permissionMode !== nextSdkMode) {
+        const isDowngrade = !inPlanMode && rankOf(nextSdkMode) < rankOf(session.applied.permissionMode)
+        try {
+          await session.client.setPermissionMode(nextSdkMode)
+          session.applied.permissionMode = nextSdkMode
+        } catch (error) {
+          warnHarnessRuntime('claude-code:live-permission-mode-failed', {
+            failureStage: 'set-permission-mode',
+            conversationId,
+            error,
+          })
+          // Fail closed on a failed downgrade so Claude never retains broader
+          // permissions than the mode displayed in Radius.
+          if (isDowngrade) {
+            await this.stopSession(conversationId, 'permission-downgrade-failed')
+          }
+          return
+        }
+      }
+
+      if (session.closed || epoch !== session.permissionModeEpoch) return
+      appliedOk = true
+      const activeTurn = session.currentTurn
+      if (activeTurn && !inPlanMode && nextAutoApprove) {
+        resolvePendingPermissionsForRequest(
+          activeTurn.requestId,
+          (entry) => entry.kind === 'permission' && entry.autoApprovable !== false,
+          'allow_once',
+        )
+      }
+    })
+    session.permissionModeQueue = work.catch(() => {})
+    await work
+    return appliedOk
+  }
+
   private async requestMove(
     session: ClaudeCodeSession | undefined,
     sessionEnv: NodeJS.ProcessEnv | undefined,
@@ -1365,6 +1451,15 @@ export class ClaudeCodeSessionManager {
     const alreadyThere = (to: SessionLocation | null): { ok: boolean; message: string } => (
       { ok: false, message: `This session is already on ${describeLocation(to, session.cwd)}.` }
     )
+    const emitStage = (stage: string): void => {
+      const turn = session.currentTurn
+      if (!turn || turn.finished) return
+      emitCanonicalEvents(turn.sink, [session.normalizer.workspaceMoveRow(
+        { state: 'moving', stage },
+        asked?.host ?? LOCAL_MACHINE_NAME,
+        { __adapter: 'claude-code', reason: 'workspace-move-stage', stage },
+      )], turn.modelId)
+    }
     let to: SessionLocation | null = null
     if (asked) {
       // The switch may have been turned off since this session got the tool. Coming home stays possible.
@@ -1374,7 +1469,7 @@ export class ClaudeCodeSessionManager {
       }
       // Asked for no folder while already on that Mac: there is nowhere to go.
       if (!asked.cwd && from?.host === asked.host) return alreadyThere(from)
-      const resolved = await this.remoteSessions().resolveDestination(asked, sessionEnv ?? process.env)
+      const resolved = await this.remoteSessions().resolveDestination(asked, sessionEnv ?? process.env, emitStage)
       if (!resolved.ok) return { ok: false, message: resolved.message }
       to = resolved.location
     }
@@ -1418,17 +1513,28 @@ export class ClaudeCodeSessionManager {
     }
     this.moves.set(conversationId, lock)
 
+    const emitMoveStage = (stage: string): void => {
+      if (!carried || carried.finished) return
+      emitCanonicalEvents(carried.sink, [session.normalizer.workspaceMoveRow(
+        { state: 'moving', stage },
+        to?.host ?? LOCAL_MACHINE_NAME,
+        { __adapter: 'claude-code', reason: 'workspace-move-stage', stage },
+      )], carried.modelId)
+    }
     let outcome: { note: string; notice: string; reason?: string } | undefined
     const moving = (async (): Promise<void> => {
       try {
+        emitMoveStage('Stopping local session')
         await this.stopSession(conversationId, 'workspace-move')
         const sessionId = this.store().getClaudeSessionId(conversationId)
+        if (sessionId) emitMoveStage('Copying session')
         const moved = sessionId
           ? await this.remoteSessions().moveSession({ sessionId, from, to, localCwd, claudeHome: session.claudeHome })
           : { attachmentNote: null }
         // Stopped while the copy ran (its chat was deleted, say): it stays where it was and nothing continues.
         if (this.cancelledMoves.has(conversationId)) return
         this.setLocation(conversationId, to)
+        emitMoveStage(to ? `Starting on ${to.host}` : 'Resuming on this Mac')
         outcome = {
           notice: `Moved the Claude Code session to ${destination}.`,
           note: [
@@ -2103,6 +2209,8 @@ export class ClaudeCodeSessionManager {
         fastMode,
         effort: typeof args.options.effort === 'string' ? args.options.effort : undefined,
       },
+      permissionModeEpoch: 0,
+      permissionModeQueue: Promise.resolve(),
       harnessContext,
       lastStartRequest: args.request,
       backgroundTasks: new Map(),

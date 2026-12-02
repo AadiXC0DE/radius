@@ -927,7 +927,7 @@ export function ChatInput({
   const hasInputOverlayContent = Boolean(
     reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature,
   )
-  const hasAboveComposerContent = Boolean(activityContent || questionContent || hasInputOverlayContent)
+  const hasAboveComposerContent = Boolean(activityContent || hasInputOverlayContent)
   const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments)
 
   const containerClasses = minimal
@@ -1021,10 +1021,18 @@ export function ChatInput({
         minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5',
       )}
     >
+      {questionContent ? (
+        <div
+          data-chat-composer-questions=""
+          className="pointer-events-none absolute inset-x-0 bottom-full z-40 px-2 pb-1"
+        >
+          {questionContent}
+        </div>
+      ) : null}
       {hasAboveComposerContent ? (
         <div
           data-chat-above-composer-stack=""
-          className="pointer-events-none relative z-40 -mx-2"
+          className="pointer-events-none relative z-30 -mx-2"
         >
           <div className="flex flex-col">
             {activityContent ? (
@@ -1032,7 +1040,6 @@ export function ChatInput({
                 {activityContent}
               </div>
             ) : null}
-            {questionContent ? <div data-chat-composer-questions="" className="px-2">{questionContent}</div> : null}
             {hasInputOverlayContent ? (
               <div className="px-2">
                 <div className="flex flex-col">

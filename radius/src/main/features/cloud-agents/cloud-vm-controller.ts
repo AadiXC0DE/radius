@@ -988,6 +988,7 @@ class CloudVmController {
       vm.state !== 'pruned' && vm.state !== 'deleting' && vm.state !== 'creating_failed'
 
     if (options.vmId) {
+      options.onProgress?.('Checking Cloud Mac')
       const fastHealth = await this.getHealth(options.vmId)
       if (fastHealth.online && (fastHealth.shellReady || fastHealth.desktopReady)) {
         const cached = this.cachedVms.find((v) => v.id === options.vmId)
@@ -1008,8 +1009,10 @@ class CloudVmController {
         throw new Error(`Cloud Mac ${options.vmId} is no longer available.`)
       }
       if (vm.state === 'stopped') {
+        options.onProgress?.('Waking Cloud Mac')
         await this.wakeVm(vm.id)
       }
+      options.onProgress?.('Booting macOS')
       await this.waitUntilReady(vm.id)
       this.cachedVms = this.cachedVms.map((v) => (v.id === vm.id ? { ...v, state: 'running' } : v))
       return this.toRemoteHost({ ...vm, state: 'running' })
@@ -1017,9 +1020,11 @@ class CloudVmController {
 
     if (!options.createNew) {
       if (this.pendingEnsureReusableCloudHost) {
+        options.onProgress?.('Booting Cloud Mac')
         return await this.pendingEnsureReusableCloudHost
       }
       const inFlight = (async (): Promise<RemoteHost> => {
+        options.onProgress?.('Checking Cloud Macs')
         const vms = await this.listVms()
         const rank = (state: string): number => (state === 'running' ? 0 : state === 'starting' ? 1 : state === 'stopped' ? 2 : 3)
         const reusable = vms
@@ -1027,12 +1032,15 @@ class CloudVmController {
           .sort((a, b) => rank(a.state) - rank(b.state))[0]
         if (reusable) {
           if (reusable.state === 'stopped') {
+            options.onProgress?.('Waking Cloud Mac')
             await this.wakeVm(reusable.id)
           }
+          options.onProgress?.('Booting macOS')
           await this.waitUntilReady(reusable.id)
           this.cachedVms = this.cachedVms.map((v) => (v.id === reusable.id ? { ...v, state: 'running' } : v))
           return this.toRemoteHost({ ...reusable, state: 'running' })
         }
+        options.onProgress?.('Creating Cloud Mac')
         const created = await this.createVm({
           name: options.name?.trim() || this.nextCloudMacName(),
           identityTier: 'agent_only',
@@ -1040,6 +1048,7 @@ class CloudVmController {
         if (!created) {
           throw new Error('Could not create a new Cloud Mac.')
         }
+        options.onProgress?.('Booting macOS')
         await this.waitUntilReady(created.id)
         this.cachedVms = this.cachedVms.map((v) => (v.id === created.id ? { ...v, state: 'running' } : v))
         return this.toRemoteHost({ ...created, state: 'running' })
@@ -1055,6 +1064,7 @@ class CloudVmController {
     }
 
     await this.listVms()
+    options.onProgress?.('Creating Cloud Mac')
     const created = await this.createVm({
       name: options.name?.trim() || this.nextCloudMacName(),
       identityTier: 'agent_only',
@@ -1062,6 +1072,7 @@ class CloudVmController {
     if (!created) {
       throw new Error('Could not create a new Cloud Mac.')
     }
+    options.onProgress?.('Booting macOS')
     await this.waitUntilReady(created.id)
     this.cachedVms = this.cachedVms.map((v) => (v.id === created.id ? { ...v, state: 'running' } : v))
     return this.toRemoteHost({ ...created, state: 'running' })

@@ -349,17 +349,19 @@ function workspaceMoveDetail(item: ToolItem): WorkDetail | null {
   if (!item.toolName || !WORKSPACE_MOVE_TOOLS.has(item.toolName)) return null
   const { args, success, error } = extractPayload(item)
   // Codex reports a refused call's answer as the error itself, not as an object holding it.
-  const payload = item.payload && typeof item.payload === 'object' ? item.payload as { result?: { error?: unknown } } : {}
+  const payload = item.payload && typeof item.payload === 'object' ? item.payload as { result?: { error?: unknown; progress?: { stage?: unknown } } } : {}
   const errorText = typeof payload.result?.error === 'string' ? payload.result.error.trim() : ''
   const machine = typeof args.machine === 'string' ? args.machine.trim() : ''
   const running = item.status === 'started' || item.status === 'streaming'
   const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
   const move = success.move && typeof success.move === 'object' ? success.move as Record<string, unknown> : {}
   const refusal = text(error.message) || errorText
+  const stage = text(payload.result?.progress?.stage)
+  const targetLabel = !machine ? 'to another Mac' : machine === WORKSPACE_MOVE_LOCAL ? 'to this Mac' : `to ${machine}`
   const base = {
     key: item.key,
     verb: 'called' as const,
-    label: !machine ? 'to another Mac' : machine === WORKSPACE_MOVE_LOCAL ? 'to this Mac' : `to ${machine}`,
+    label: running && stage ? `${targetLabel} · ${stage}` : targetLabel,
     tool: item,
   }
   // Live again after its own answer: the move itself is happening now.

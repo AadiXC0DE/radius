@@ -419,11 +419,13 @@ function commandItem(provider: 'codex' | 'claude-code' | 'opencode' = 'codex', i
   }
 }
 
-it.each(['codex', 'claude-code', 'opencode'] as const)('%s command approvals use the shared card and retain command context', async (provider) => {
+it.each(['codex', 'claude-code', 'opencode'] as const)('%s command approvals use the shared card and promote reason into the header', async (provider) => {
   const reply = vi.fn().mockResolvedValue({ ok: true })
   const { container, button } = renderMcp(reply, commandItem(provider))
+  const header = container.querySelector('[data-permission-approval-card] p')?.textContent
+  expect(header).toBe('Install project dependencies')
   const values = [...container.querySelectorAll('dd')].map((element) => element.textContent)
-  expect(values).toEqual(['npm install', '/workspace/project', 'Install project dependencies'])
+  expect(values).toEqual(['npm install', '/workspace/project'])
   expect(container.textContent).not.toContain('Submit')
   expect(container.textContent).not.toContain('Skip')
   expect(container.querySelector('[data-permission-approval-card]')?.className).toContain('rounded-[22px]')

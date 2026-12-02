@@ -1746,7 +1746,7 @@ const WorkedActivityDisclosure: React.FC<{
   isActive,
   defaultOpen,
   hasError,
-  hasFollowingContent,
+  hasFollowingContent: _hasFollowingContent,
   bodyClassName,
   segments,
 }) => {
@@ -1901,21 +1901,11 @@ const WorkedActivityDisclosure: React.FC<{
   // Completed turns expose a re-expandable disclosure toggle instead.
   const isInteractive = !isActive
   const bodyVisible = isActive || open
-  const shouldShowHeaderDivider = isActive
-  // A collapsed work body can leave compaction's own divider as the final
-  // visible row. Do not double it with the disclosure's footer rule. Expanded
-  // work after compaction still has its normal work-to-answer separator.
-  const lastVisibleSegment = [...segments].reverse().find(segment => bodyVisible || segment.kind === 'pinned')
-  const endsWithCompaction = lastVisibleSegment?.kind === 'pinned' && lastVisibleSegment.isCompaction
-  const shouldShowFooterDivider = !isActive && hasFollowingContent && !endsWithCompaction
 
   return (
     <div
       data-streaming-style-part="worked-disclosure"
-      className={clsx(
-        'pb-2',
-        shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80',
-      )}
+      className="pb-1"
     >
       {isInteractive ? (
         <button
@@ -1954,13 +1944,6 @@ const WorkedActivityDisclosure: React.FC<{
             {label}
           </span>
         </div>
-      )}
-
-      {shouldShowHeaderDivider && (
-        <div
-          data-streaming-style-part="worked-disclosure-divider"
-          className="mt-2 border-t border-neutral-200/80 dark:border-neutral-800/80"
-        />
       )}
 
       {/* One header, multiple body segments. Work segments collapse as a drawer

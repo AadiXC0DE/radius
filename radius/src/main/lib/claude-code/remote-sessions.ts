@@ -185,27 +185,30 @@ export class ClaudeCodeRemoteSessions {
     return host
   }
 
-  private async resolveHostForMove(name: string): Promise<RemoteHost> {
+  private async resolveHostForMove(name: string, onProgress?: (stage: string) => void): Promise<RemoteHost> {
     const ensureCloud = this.deps.ensureCloudHost ?? (isCloudMacsAvailable() ? ensureCloudHostForMove : null)
     const alias = parseCloudMacAlias(name)
     if (alias?.createNew) {
       if (!this.isCloudMacsEnabled() || !ensureCloud) {
         throw new Error('Cloud Macs are not enabled. Enable Cloud Macs in Radius Settings to spin one up on demand.')
       }
-      return await ensureCloud({ createNew: true })
+      return await ensureCloud({ createNew: true, onProgress })
     }
     const existing = this.findHost(name)
     if (existing) {
       const cloudVmId = existing.cloudVmId
       if (cloudVmId && this.isCloudMacsEnabled() && ensureCloud) {
-        return await ensureCloud({ vmId: cloudVmId })
+        return await ensureCloud({ vmId: cloudVmId, onProgress })
       }
+      onProgress?.(`Connecting to ${existing.name}`)
       return await (this.deps.addHost ?? addHostForMoves)(existing)
     }
     if (alias && this.isCloudMacsEnabled() && ensureCloud) {
-      return await ensureCloud({ createNew: false })
+      return await ensureCloud({ createNew: false, onProgress })
     }
-    return this.host(name)
+    const resolved = this.host(name)
+    onProgress?.(`Connecting to ${resolved.name}`)
+    return resolved
   }
 
   private async prepare(host: RemoteHost): Promise<{ prepared: PreparedHost; plan: PinnedRuntimePlan }> {
@@ -231,14 +234,20 @@ export class ClaudeCodeRemoteSessions {
    * (installing it when missing) and sign-in, so a move fails before anything
    * is stopped.
    */
-  async resolveDestination(to: MoveDestination, sessionEnv: NodeJS.ProcessEnv): Promise<ResolvedDestination> {
+  async resolveDestination(
+    to: MoveDestination,
+    sessionEnv: NodeJS.ProcessEnv,
+    onProgress?: (stage: string) => void,
+  ): Promise<ResolvedDestination> {
     const refused = (message: string): ResolvedDestination => ({ ok: false, message })
     try {
       // Said without reaching the other Mac: a relative path is wrong wherever it is.
       const problem = askedFolderProblem(to)
       if (problem) return refused(problem)
-      const host = await this.resolveHostForMove(to.host)
+      const host = await this.resolveHostForMove(to.host, onProgress)
+      onProgress?.('Preparing Claude runtime')
       const { prepared } = await this.prepare(host)
+      onProgress?.('Checking destination folder')
       const folder = await resolveFolderOnHost(host, to, prepared.home, { folderExists: this.deps.folderExists, foldersNear: this.deps.foldersNear })
       if (!folder.ok) return refused(folder.message)
       await this.auth(sessionEnv, host)

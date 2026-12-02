@@ -117,7 +117,7 @@ describe('one work disclosure across in-turn compaction', () => {
     expect(layout.blocks[0].height).toBe(40 + (form === 'system' ? 64 : 56))
   })
 
-  it.each(forms)('avoids a redundant footer after visible %s compaction while preserving expanded work separation', async (form) => {
+  it.each(forms)('omits worked disclosure border dividers for %s compaction so work and reply stay unified', async (form) => {
     await renderRun(runWithCompaction(form, false))
     const disclosure = container.querySelector('[data-streaming-style-part="worked-disclosure"]')!
     const toggle = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="worked-disclosure-button"]')!
@@ -125,17 +125,17 @@ describe('one work disclosure across in-turn compaction', () => {
     expect(disclosure.classList.contains('border-b')).toBe(false)
     await act(async () => toggle.click())
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure.classList.contains('border-b')).toBe(true)
+    expect(disclosure.classList.contains('border-b')).toBe(false)
     await act(async () => toggle.click())
     expect(disclosure.classList.contains('border-b')).toBe(false)
   })
 
-  it('preserves ordinary work footers and suppresses only a trailing compaction divider duplicate', async () => {
+  it('keeps ordinary work disclosures borderless while retaining compaction markers', async () => {
     const run = runWithCompaction('CodexCompaction', false)
     const [before, compact, , answer] = run.items
     run.items = [before, answer]
     await renderRun(run)
-    expect(container.querySelector('[data-streaming-style-part="worked-disclosure"]')?.classList.contains('border-b')).toBe(true)
+    expect(container.querySelector('[data-streaming-style-part="worked-disclosure"]')?.classList.contains('border-b')).toBe(false)
     run.items = [before, compact, answer]
     await renderRun(run)
     await act(async () => container.querySelector<HTMLButtonElement>('[data-streaming-style-part="worked-disclosure-button"]')!.click())

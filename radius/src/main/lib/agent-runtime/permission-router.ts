@@ -37,6 +37,11 @@ export interface RegisteredPermission {
   /** chat-start request id; lets us resolve only on matching replies. */
   requestId: string
   permissionId: string
+  /** Distinguishes tool permissions from AskUserQuestion prompts. */
+  kind?: 'permission' | 'question'
+  toolName?: string
+  /** False when the CLI flagged defaultToNo or matched an explicit ask rule. */
+  autoApprovable?: boolean
   /**
    * Decisions advertised to the renderer. The router accepts only
    * these ids when routing replies, defaulting unknown ids to `'deny'`
@@ -62,6 +67,9 @@ export function awaitPermissionDecision(args: {
   requestId: string
   permissionId: string
   decisions: AgentPermissionDecisionOption[]
+  kind?: 'permission' | 'question'
+  toolName?: string
+  autoApprovable?: boolean
   /** Optional provider-owned auto-resolution deadline. */
   timeoutMs?: number
 }): Promise<PermissionDecisionResult> {
@@ -69,6 +77,9 @@ export function awaitPermissionDecision(args: {
     const waiter: RegisteredPermission = {
       requestId: args.requestId,
       permissionId: args.permissionId,
+      kind: args.kind,
+      toolName: args.toolName,
+      autoApprovable: args.autoApprovable,
       decisions: args.decisions,
       resolve,
     }
@@ -102,6 +113,27 @@ export function resolvePermissionReply(payload: BrowserShellPermissionReplyPaylo
     answers: decision === 'deny' ? undefined : payload.answers,
   })
   return true
+}
+
+/**
+ * Auto-resolves pending permission prompts for a running request when the user
+ * upgrades the live permission mode (e.g. switching to Full access mid-turn).
+ */
+export function resolvePendingPermissionsForRequest(
+  requestId: string,
+  predicate: (entry: RegisteredPermission) => boolean,
+  decision: PermissionDecisionId,
+): number {
+  let count = 0
+  for (const [permissionId, waiter] of [...waiters.entries()]) {
+    if (waiter.requestId !== requestId) continue
+    if (!predicate(waiter)) continue
+    waiters.delete(permissionId)
+    if (waiter.timeout) clearTimeout(waiter.timeout)
+    waiter.resolve({ decision: normalizeDecision(decision, waiter.decisions) })
+    count += 1
+  }
+  return count
 }
 
 /**

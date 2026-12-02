@@ -379,6 +379,9 @@ async function requestRadiusPermission(args: {
     requestId: args.turn.requestId,
     permissionId,
     decisions,
+    kind: 'permission',
+    toolName: args.toolName,
+    autoApprovable: !args.options?.defaultToNo && !args.options?.matchedAskRule,
   })
 }
 

@@ -98,7 +98,7 @@ export function PermissionApprovalPrompt({
       tabIndex={0}
     >
       <div className="mb-2 flex min-w-0 items-center gap-2 text-xs leading-4 text-neutral-500 dark:text-[#a3a3a3]" title={reason}>
-        <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center rounded-full border border-current">{icon ?? <OpenAI className="size-3" />}</span>
+        <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">{icon ?? <OpenAI className="size-3.5" />}</span>
         <span className="min-w-0 [overflow-wrap:anywhere]">{contextLabel}</span>
       </div>
       <p className="leading-5 [overflow-wrap:anywhere]">{summary}</p>

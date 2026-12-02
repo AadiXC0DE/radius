@@ -2888,6 +2888,10 @@ declare global {
       chatPermissionReply: (
         payload: BrowserShellPermissionReplyPayload,
       ) => Promise<BrowserShellPermissionReplyResponse>
+      chatSetPermissionMode?: (
+        conversationId: string,
+        permissionMode: BrowserShellPermissionMode,
+      ) => Promise<boolean>
       chatQuestionResolve: (payload: BrowserShellQuestionResolvePayload) => Promise<BrowserShellPermissionReplyResponse>
       chatPlanReply: (payload: BrowserShellPlanReplyPayload) => Promise<BrowserShellPlanReplyResponse>
       onChatAuthFallback: (

@@ -928,6 +928,7 @@ import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
   CHAT_PERMISSION_REPLY_CHANNEL,
+  CHAT_SET_PERMISSION_MODE_CHANNEL,
   CHAT_PLAN_REPLY_CHANNEL,
   CHAT_QUESTION_RESOLVE_CHANNEL,
   CHAT_PICK_FILES_CHANNEL,
@@ -969,6 +970,7 @@ import {
   type BrowserShellChatTurnControlAttachRequest,
   type BrowserShellChatTurnControlDetachRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
+  type BrowserShellPermissionMode,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellPermissionReplyResponse,
   type BrowserShellPlanReplyPayload,
@@ -8376,6 +8378,17 @@ app.whenReady().then(async () => {
       const { replyToSubagentPermission } = await import('./lib/chat/subagent-store.ts')
       const child = replyToSubagentPermission(payload)
       return child ? child.ok ? { ok: true } : { ok: false, error: child.error ?? 'Child permission was not accepted.' } : replyToChatPermission(payload)
+    },
+  )
+  ipcMain.handle(
+    CHAT_SET_PERMISSION_MODE_CHANNEL,
+    async (_event, payload: { conversationId?: string; permissionMode?: BrowserShellPermissionMode }): Promise<boolean> => {
+      const conversationId = typeof payload?.conversationId === 'string' ? payload.conversationId.trim() : ''
+      const mode = payload?.permissionMode
+      if (!conversationId || (mode !== 'default' && mode !== 'ask' && mode !== 'auto-approve' && mode !== 'bypass')) {
+        return false
+      }
+      return await claudeCodeSessionManager.setLivePermissionMode(conversationId, mode)
     },
   )
   ipcMain.handle(CHAT_QUESTION_RESOLVE_CHANNEL, (_event, payload: BrowserShellQuestionResolvePayload) => {

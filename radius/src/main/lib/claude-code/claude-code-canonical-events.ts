@@ -1206,7 +1206,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
    * did not go. The call's own answer only says the move was scheduled.
    */
   workspaceMoveRow(
-    update: { state: 'moving' } | { state: 'moved' | 'failed'; text: string },
+    update: { state: 'moving'; stage?: string } | { state: 'moved' | 'failed'; text: string },
     machine: string,
     raw: unknown,
   ): RuntimeAgentCanonicalEventInput {
@@ -1214,7 +1214,12 @@ export class ClaudeCodeCanonicalEventNormalizer {
     this.workspaceMoveCall ??= { toolId: `claude-workspace-move-${Date.now()}`, args: { machine } }
     const { toolId, args } = this.workspaceMoveCall
     const common = { toolName: WORKSPACE_MOVE_TOOL_NAME, toolId, label: CLAUDE_CODE_SWITCH_WORKSPACE_TOOL, args, raw }
-    if (update.state === 'moving') return this.buildToolUpdate(common)
+    if (update.state === 'moving') {
+      return this.buildToolUpdate({
+        ...common,
+        ...(update.stage ? { result: { progress: { stage: update.stage } } } : {}),
+      })
+    }
     this.workspaceMoveCall = undefined
     return this.buildToolUpdate({
       ...common,
@@ -1547,9 +1552,13 @@ export class ClaudeCodeCanonicalEventNormalizer {
     this.reasoningOpen = false
     // A successful result ends the turn; the runner owns turn completion. Only a
     // hard error needs to surface as a turn.error so the UI shows the message.
+    // Suppress Claude Code CLI's internal `[ede_diagnostic]` empty-turn frames
+    // emitted during mid-turn steering (they are not actionable user errors).
     if (evt.is_error) {
       const message = evt.result?.trim() || evt.errors?.filter((error) => error.trim()).join('\n')
-      if (message) return [this.turnErrorFromMessage(message, raw)]
+      if (message && !/^\[ede_diagnostic\]/i.test(message)) {
+        return [this.turnErrorFromMessage(message, raw)]
+      }
     }
     return []
   }

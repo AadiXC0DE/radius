@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { Maximize2, Minimize2, Monitor, MousePointerClick, RotateCw, Search, X } from 'lucide-react'
 
-import type { CloudVmSummary } from '@shared/cloud-agents/viewer-contracts'
 import { RADIUS_INTERACTION_DURATION_MS } from '@shared/ui-motion'
 import {
   PIP_DEFAULT_WIDTH_PX,
@@ -107,8 +106,6 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   const [hidden, setHidden] = React.useState(false)
   const [connectAttempt, setConnectAttempt] = React.useState(0)
   const [readyVmKey, setReadyVmKey] = React.useState<string | null>(null)
-  const [availableVm, setAvailableVm] = React.useState<CloudVmSummary | null>(null)
-  const [attachingVm, setAttachingVm] = React.useState(false)
   const [connState, setConnState] = React.useState<CloudVmConnectionState>('connecting')
   const [connError, setConnError] = React.useState<string | null>(null)
   const [stats, setStats] = React.useState<CloudVmStreamStats>({
@@ -118,29 +115,6 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
     height: 800,
     dataChannelOpen: false,
   })
-
-  // Discover an available Cloud Mac for packaged users when no session is attached yet.
-  React.useEffect(() => {
-    if (session || !conversationId) {
-      setAvailableVm(null)
-      return undefined
-    }
-    const api = window.browserShell?.cloudVms
-    if (!api) return undefined
-    let cancelled = false
-    void api.list()
-      .then((vms) => {
-        if (cancelled) return
-        const candidate = vms.find((v) => v.state === 'running')
-          ?? vms.find((v) => v.state === 'starting' || v.state === 'stopped')
-          ?? null
-        setAvailableVm(candidate)
-      })
-      .catch(() => {
-        if (!cancelled) setAvailableVm(null)
-      })
-    return () => { cancelled = true }
-  }, [session, conversationId])
 
   const hasSession = session !== null
   React.useLayoutEffect(() => {
@@ -381,43 +355,8 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
     })
   }, [])
 
-  const handleAttachAvailableVm = React.useCallback(async () => {
-    if (!conversationId || !availableVm || attachingVm) return
-    const api = window.browserShell?.cloudVms
-    if (!api) return
-    setAttachingVm(true)
-    try {
-      if (availableVm.state === 'stopped') {
-        await api.wake(availableVm.id)
-      }
-      await api.attachConversation({
-        conversationId,
-        vmId: availableVm.id,
-        vmName: availableVm.name,
-      })
-    } catch {
-      // Leave pill interactive so user can retry.
-    } finally {
-      setAttachingVm(false)
-    }
-  }, [availableVm, attachingVm, conversationId])
-
   if (!session) {
-    if (!availableVm || !conversationId) return null
-    return (
-      <div className="pointer-events-none absolute inset-0" data-cloud-vm-launcher-layer="">
-        <button
-          type="button"
-          data-cloud-vm-attach=""
-          disabled={attachingVm}
-          onClick={() => { void handleAttachAvailableVm() }}
-          className={`pointer-events-auto absolute bottom-3 right-3 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-transform duration-[var(--interaction-duration,80ms)] hover:scale-[1.02] disabled:opacity-60 ${GLASS_ISLAND}`}
-        >
-          <Monitor className="h-3.5 w-3.5 text-white/80" strokeWidth={2} aria-hidden />
-          <span>{attachingVm ? `Connecting ${availableVm.name}…` : availableVm.name}</span>
-        </button>
-      </div>
-    )
+    return null
   }
 
   if (hidden) {

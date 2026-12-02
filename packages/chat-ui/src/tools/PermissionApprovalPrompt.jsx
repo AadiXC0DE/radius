@@ -76,7 +76,7 @@ export function PermissionApprovalPrompt({ contextLabel, summary, arguments: too
     });
     return (<div ref={cardRef} className="pointer-events-auto my-2 min-w-0 overflow-hidden rounded-[22px] border border-black/10 bg-white p-4 text-sm font-normal text-neutral-800 shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-white/10 dark:bg-[#2d2d2d] dark:text-neutral-200" data-permission-approval-card="" data-provider={provider} aria-busy={pending || undefined} role="group" aria-label={`Tool approval: ${summary}`} tabIndex={0}>
       <div className="mb-2 flex min-w-0 items-center gap-2 text-xs leading-4 text-neutral-500 dark:text-[#a3a3a3]" title={reason}>
-        <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center rounded-full border border-current">{icon ?? <OpenAI className="size-3"/>}</span>
+        <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">{icon ?? <OpenAI className="size-3.5"/>}</span>
         <span className="min-w-0 [overflow-wrap:anywhere]">{contextLabel}</span>
       </div>
       <p className="leading-5 [overflow-wrap:anywhere]">{summary}</p>

@@ -53,11 +53,14 @@ export function PermissionApprovalCard({ item }) {
         summary: details.files?.length ? '' : request.summary,
         reason: details.files?.length ? undefined : details.reason,
     });
+    const trimmedReason = details.reason?.trim() || undefined;
+    const promoteReasonToHeader = Boolean(!mcp && trimmedReason && command);
+    const headerSummary = promoteReasonToHeader ? trimmedReason : request.summary;
     const toolDetails = mcp ? mcp.arguments : {
         ...(command ? { command } : {}),
         ...(details.cwd ? { cwd: details.cwd } : {}),
         ...(details.files?.length ? { files: details.files.join('\n') } : {}),
-        ...(details.reason ? { reason: details.reason } : {}),
+        ...(!promoteReasonToHeader && trimmedReason ? { reason: trimmedReason } : {}),
     };
     const action = (decision) => onPermissionReply && request.decisions.some((option) => option.id === decision)
         ? (guidance) => onPermissionReply({
@@ -68,5 +71,5 @@ export function PermissionApprovalCard({ item }) {
     const remember = request.decisions.find((decision) => decision.id === 'allow_always');
     const rememberAction = action('allow_always');
     const BrandMark = brandMarkFor(resolveHarnessBrand(request.provider, item.toolName, brandForProvider));
-    return (<PermissionApprovalPrompt key={request.permissionId} contextLabel={mcp?.serverName ?? providerDisplayName(request.provider)} icon={mcp ? undefined : <BrandMark size={12} className="size-3"/>} summary={request.summary} arguments={toolDetails} argumentsLabel={mcp ? 'MCP tool arguments' : 'Permission details'} reason={details.reason} provider={request.provider} onAllow={action('allow_once')} onDeny={action('deny')} denyGuidanceLabel={!mcp && request.provider === 'claude-code' ? 'Tell Claude what to do differently' : undefined} remember={remember && rememberAction ? { label: remember.label, description: remember.description, onAllow: rememberAction } : undefined}/>);
+    return (<PermissionApprovalPrompt key={request.permissionId} contextLabel={mcp?.serverName ?? providerDisplayName(request.provider)} icon={mcp ? undefined : <BrandMark size={14} className="size-3.5"/>} summary={headerSummary} arguments={toolDetails} argumentsLabel={mcp ? 'MCP tool arguments' : 'Permission details'} reason={trimmedReason} provider={request.provider} onAllow={action('allow_once')} onDeny={action('deny')} denyGuidanceLabel={!mcp && request.provider === 'claude-code' ? 'Tell Claude what to do differently' : undefined} remember={remember && rememberAction ? { label: remember.label, description: remember.description, onAllow: rememberAction } : undefined}/>);
 }

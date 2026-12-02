@@ -669,7 +669,7 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
         : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
     const hasInputOverlayContent = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature);
-    const hasAboveComposerContent = Boolean(activityContent || questionContent || hasInputOverlayContent);
+    const hasAboveComposerContent = Boolean(activityContent || hasInputOverlayContent);
     const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments);
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
@@ -695,12 +695,14 @@ export function ChatInput({ value, onChange, activityContent, questionContent, p
       {contextUsageFeature ? (<ContextUsageIndicatorMini contextState={contextUsageFeature.contextState} className="shrink-0"/>) : null}
     </>);
     return (<div data-chat-input-drop-zone="" onDragEnter={attachmentFeature?.onDragEnter} onDragOver={attachmentFeature?.onDragOver} onDragLeave={attachmentFeature?.onDragLeave} onDrop={attachmentFeature?.onDrop} className={cn('pointer-events-none relative overflow-visible px-2 transition-all duration-[var(--interaction-duration,80ms)] ease-in-out', minimal && !value && !isDragOver ? 'pb-0' : 'pb-0.5')}>
-      {hasAboveComposerContent ? (<div data-chat-above-composer-stack="" className="pointer-events-none relative z-40 -mx-2">
+      {questionContent ? (<div data-chat-composer-questions="" className="pointer-events-none absolute inset-x-0 bottom-full z-40 px-2 pb-1">
+          {questionContent}
+        </div>) : null}
+      {hasAboveComposerContent ? (<div data-chat-above-composer-stack="" className="pointer-events-none relative z-30 -mx-2">
           <div className="flex flex-col">
             {activityContent ? (<div data-chat-composer-activity="">
                 {activityContent}
               </div>) : null}
-            {questionContent ? <div data-chat-composer-questions="" className="px-2">{questionContent}</div> : null}
             {hasInputOverlayContent ? (<div className="px-2">
                 <div className="flex flex-col">
                   {reviewFeature?.visible ? (<ReviewActionsPanel onUndoAll={reviewFeature.onUndoAll} onKeepAll={reviewFeature.onKeepAll} onStop={reviewFeature.onStop} files={reviewFeature.files} fileCount={reviewFeature.fileCount} isProcessing={reviewFeature.isProcessing} isStreaming={reviewFeature.isStreaming}/>) : null}
