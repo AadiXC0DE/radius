@@ -993,3 +993,281 @@ export function parseCloudPeerMessageSendRequest(value: unknown): CloudPeerMessa
     body: req.body,
   }
 }
+
+// ============================================================================
+// Cloud Environments (Repo-scoped, KMS-sealed env vars & egress proxy policies)
+// ============================================================================
+
+export const CLOUD_ENV_PLACEMENTS = ['on_machine', 'on_proxy', 'omit'] as const
+export type CloudEnvironmentPlacement = (typeof CLOUD_ENV_PLACEMENTS)[number]
+
+export const CLOUD_ENV_DECISION_SOURCES = ['user', 'rule', 'jev', 'fallback'] as const
+export type CloudEnvironmentDecisionSource = (typeof CLOUD_ENV_DECISION_SOURCES)[number]
+
+export const CLOUD_ENV_RISK_LEVELS = ['low', 'medium', 'high'] as const
+export type CloudEnvironmentRisk = (typeof CLOUD_ENV_RISK_LEVELS)[number]
+
+export const CLOUD_ENV_VAR_SHAPES = [
+  'empty',
+  'boolean_or_number',
+  'public_url',
+  'webhook_url',
+  'db_uri',
+  'pem_or_cert',
+  'high_entropy_token',
+  'plain_string',
+] as const
+export type CloudEnvironmentVarShape = (typeof CLOUD_ENV_VAR_SHAPES)[number]
+
+export type CloudEnvironmentSummary = {
+  id: string
+  projectKey: string
+  name: string
+  version: number
+  counts: {
+    total: number
+    onMachine: number
+    onProxy: number
+    omit: number
+  }
+  createdAt: number
+  updatedAt: number
+}
+
+export type CloudEnvironmentVarMetadata = {
+  targetFile: string
+  varName: string
+  placement: CloudEnvironmentPlacement
+  decisionSource: CloudEnvironmentDecisionSource
+  allowedHosts: string[]
+  shape: CloudEnvironmentVarShape
+  risk: CloudEnvironmentRisk
+  recommendOmit: boolean
+  proxyPlaceholder: string | null
+  hasValue: boolean
+  valueDigest: string | null
+  updatedAt: number
+}
+
+export type CloudEnvironmentManifest = {
+  version: 1
+  environment: CloudEnvironmentSummary
+  vars: CloudEnvironmentVarMetadata[]
+}
+
+export type CloudEnvironmentVarUpsertInput = {
+  targetFile: string
+  varName: string
+  placement: CloudEnvironmentPlacement
+  decisionSource: CloudEnvironmentDecisionSource
+  allowedHosts: string[]
+  shape: CloudEnvironmentVarShape
+  risk: CloudEnvironmentRisk
+  recommendOmit: boolean
+  /** Plaintext secret value; forbidden when placement === 'omit', optional on policy-only updates. */
+  value?: string
+}
+
+export type CloudEnvironmentVarKey = {
+  targetFile: string
+  varName: string
+}
+
+export type CloudEnvironmentUpsertRequest = {
+  version: 1
+  projectKey: string
+  name: string
+  vars: CloudEnvironmentVarUpsertInput[]
+  deleteVars?: CloudEnvironmentVarKey[]
+}
+
+export type CloudEnvironmentDeleteRequest = {
+  version: 1
+  environmentId: string
+}
+
+export type CloudEnvironmentBindVmRequest = {
+  version: 1
+  vmId: string
+  environmentId: string | null
+}
+
+export type CloudEnvironmentMaterializedFile = {
+  targetFile: string
+  vars: Record<string, string>
+}
+
+export type CloudEnvironmentMaterializedBundle = {
+  version: 1
+  environmentId: string
+  projectKey: string
+  name: string
+  environmentVersion: number
+  files: CloudEnvironmentMaterializedFile[]
+}
+
+const ENV_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const ENV_TARGET_FILE_RE = /^(?:[A-Za-z0-9._-]+\/)*\.env(?:\.[A-Za-z0-9._-]+)?$/
+const PUBLIC_HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/
+const PUBLIC_TLD_RE = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/
+const FORBIDDEN_HOST_SUFFIXES = ['.local', '.localhost', '.internal', '.lan', '.home', '.corp', '.arpa']
+
+export const isCloudEnvironmentName = (value: unknown): value is string =>
+  typeof value === 'string' && ENV_NAME_RE.test(value)
+
+export const isCloudEnvironmentId = (value: unknown): value is string =>
+  typeof value === 'string' && UUID_RE.test(value)
+
+export const isCloudEnvVarName = (value: unknown): value is string =>
+  typeof value === 'string' && ENV_VAR_NAME_RE.test(value)
+
+export const isSafeEnvTargetFile = (value: unknown): value is string =>
+  typeof value === 'string'
+  && value.length >= 4
+  && value.length <= 160
+  && !value.includes('..')
+  && !value.startsWith('/')
+  && !value.split('/').some((seg) => seg === '.' || seg === '..' || seg.length === 0)
+  && ENV_TARGET_FILE_RE.test(value)
+
+export function normalizeAllowedHost(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const host = value.trim().toLowerCase()
+  if (!host || host.length > 253) return null
+  if (!PUBLIC_HOSTNAME_RE.test(host) || IPV4_RE.test(host)) return null
+  const tld = host.slice(host.lastIndexOf('.') + 1)
+  if (!PUBLIC_TLD_RE.test(tld)) return null
+  if (FORBIDDEN_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) return null
+  return host
+}
+
+function parseAllowedHosts(value: unknown): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > 16) throw new Error('Invalid allowedHosts')
+  const unique = new Set<string>()
+  for (const raw of value) {
+    const host = normalizeAllowedHost(raw)
+    if (!host) throw new Error('Invalid allowedHosts entry')
+    unique.add(host)
+  }
+  return [...unique]
+}
+
+export function parseCloudEnvironmentUpsertRequest(value: unknown): CloudEnvironmentUpsertRequest {
+  const label = 'cloud environment upsert request'
+  const req = asRecord(value, label)
+  assertOnlyKeys(req, ['version', 'projectKey', 'name', 'vars', 'deleteVars'], label)
+  if (req.version !== CLOUD_AGENTS_API_VERSION) throw new Error(`Invalid ${label}`)
+  if (!isCloudProjectKey(req.projectKey)) throw new Error('Invalid projectKey')
+  const name = req.name === undefined ? 'default' : req.name
+  if (!isCloudEnvironmentName(name)) throw new Error('Invalid environment name')
+  if (!Array.isArray(req.vars) || req.vars.length > 200) throw new Error('Invalid vars')
+
+  const seenKeys = new Set<string>()
+  const vars: CloudEnvironmentVarUpsertInput[] = req.vars.map((entry) => {
+    const item = asRecord(entry, 'environment var')
+    assertOnlyKeys(
+      item,
+      ['targetFile', 'varName', 'placement', 'decisionSource', 'allowedHosts', 'shape', 'risk', 'recommendOmit', 'value'],
+      'environment var',
+    )
+    const targetFile = item.targetFile === undefined ? '.env.local' : item.targetFile
+    if (!isSafeEnvTargetFile(targetFile)) throw new Error('Invalid targetFile')
+    if (!isCloudEnvVarName(item.varName)) throw new Error('Invalid varName')
+    const composite = `${targetFile}\u0000${item.varName}`
+    if (seenKeys.has(composite)) throw new Error('Duplicate variable entry')
+    seenKeys.add(composite)
+
+    if (typeof item.placement !== 'string' || !(CLOUD_ENV_PLACEMENTS as readonly string[]).includes(item.placement)) {
+      throw new Error('Invalid placement')
+    }
+    if (
+      typeof item.decisionSource !== 'string'
+      || !(CLOUD_ENV_DECISION_SOURCES as readonly string[]).includes(item.decisionSource)
+    ) {
+      throw new Error('Invalid decisionSource')
+    }
+    if (typeof item.shape !== 'string' || !(CLOUD_ENV_VAR_SHAPES as readonly string[]).includes(item.shape)) {
+      throw new Error('Invalid shape')
+    }
+    if (typeof item.risk !== 'string' || !(CLOUD_ENV_RISK_LEVELS as readonly string[]).includes(item.risk)) {
+      throw new Error('Invalid risk')
+    }
+    if (item.recommendOmit !== undefined && typeof item.recommendOmit !== 'boolean') {
+      throw new Error('Invalid recommendOmit')
+    }
+
+    const placement = item.placement as CloudEnvironmentPlacement
+    const allowedHosts = placement === 'on_proxy' ? parseAllowedHosts(item.allowedHosts) : []
+
+    if (item.value !== undefined) {
+      if (placement === 'omit') {
+        throw new Error('Omitted variables must not include a secret value')
+      }
+      if (typeof item.value !== 'string' || utf8ByteLength(item.value) > 64 * 1024) {
+        throw new Error('Invalid variable value')
+      }
+    }
+
+    return {
+      targetFile,
+      varName: item.varName,
+      placement,
+      decisionSource: item.decisionSource as CloudEnvironmentDecisionSource,
+      allowedHosts,
+      shape: item.shape as CloudEnvironmentVarShape,
+      risk: item.risk as CloudEnvironmentRisk,
+      recommendOmit: item.recommendOmit === true,
+      ...(item.value !== undefined ? { value: item.value } : {}),
+    }
+  })
+
+  let deleteVars: CloudEnvironmentVarKey[] | undefined
+  if (req.deleteVars !== undefined) {
+    if (!Array.isArray(req.deleteVars) || req.deleteVars.length > 200) throw new Error('Invalid deleteVars')
+    deleteVars = req.deleteVars.map((entry) => {
+      const item = asRecord(entry, 'deleteVar')
+      assertOnlyKeys(item, ['targetFile', 'varName'], 'deleteVar')
+      const targetFile = item.targetFile === undefined ? '.env.local' : item.targetFile
+      if (!isSafeEnvTargetFile(targetFile)) throw new Error('Invalid deleteVar targetFile')
+      if (!isCloudEnvVarName(item.varName)) throw new Error('Invalid deleteVar varName')
+      return { targetFile, varName: item.varName }
+    })
+  }
+
+  return {
+    version: 1,
+    projectKey: req.projectKey,
+    name,
+    vars,
+    ...(deleteVars ? { deleteVars } : {}),
+  }
+}
+
+export function parseCloudEnvironmentDeleteRequest(value: unknown): CloudEnvironmentDeleteRequest {
+  const label = 'cloud environment delete request'
+  const req = asRecord(value, label)
+  assertOnlyKeys(req, ['version', 'environmentId'], label)
+  if (req.version !== CLOUD_AGENTS_API_VERSION) throw new Error(`Invalid ${label}`)
+  if (!isCloudEnvironmentId(req.environmentId)) throw new Error('Invalid environmentId')
+  return { version: 1, environmentId: req.environmentId }
+}
+
+export function parseCloudEnvironmentBindVmRequest(value: unknown): CloudEnvironmentBindVmRequest {
+  const label = 'cloud environment bind vm request'
+  const req = asRecord(value, label)
+  assertOnlyKeys(req, ['version', 'vmId', 'environmentId'], label)
+  if (req.version !== CLOUD_AGENTS_API_VERSION) throw new Error(`Invalid ${label}`)
+  if (!isCloudVmId(req.vmId)) throw new Error('Invalid vmId')
+  if (req.environmentId !== null && !isCloudEnvironmentId(req.environmentId)) {
+    throw new Error('Invalid environmentId')
+  }
+  return {
+    version: 1,
+    vmId: req.vmId,
+    environmentId: req.environmentId,
+  }
+}
