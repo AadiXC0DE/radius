@@ -3569,14 +3569,22 @@ function ChatInternalPage({
   React.useEffect(() => {
     const seed = snapshot?.composer?.pendingSeed
     const key = seed && resolvedChatId ? `${resolvedChatId}:${seed.prompt}:${seed.htmlContent ?? ''}` : null
-    if (!seed || !key || dispatchedSeedRef.current === key) return
+    if (!seed || !key || dispatchedSeedRef.current === key || isStreaming) return
     dispatchedSeedRef.current = key
     void submitText(seed.prompt, {
       htmlContent: seed.htmlContent,
       mentionContexts: seed.mentionContexts,
       imageAttachments: seed.imageAttachments,
+    }).then((sent) => {
+      if (!sent && dispatchedSeedRef.current === key) {
+        dispatchedSeedRef.current = null
+      }
+    }).catch(() => {
+      if (dispatchedSeedRef.current === key) {
+        dispatchedSeedRef.current = null
+      }
     })
-  }, [resolvedChatId, snapshot?.composer?.pendingSeed, submitText])
+  }, [isStreaming, resolvedChatId, snapshot?.composer?.pendingSeed, submitText])
 
   const restoreQueuedMessageAfterFailedDrain = React.useCallback((message: QueuedComposerMessage) => {
     if (drainingQueuedMessageRef.current === message.id) {
