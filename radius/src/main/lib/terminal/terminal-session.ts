@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron'
+import { app, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
@@ -20,6 +20,7 @@ import {
   getProjectSettingsEnvironment,
   getProjectSettingsSnapshot,
 } from '@main/features/project-settings/project-settings-service'
+import { terminalPathWithGemini } from '@main/lib/gemini-cli/runtime.ts'
 import { resolveSourceProjectPathForWorkspace } from '@main/features/worktrees/worktree-service'
 import {
   CWD_INTEGRATION_ENV,
@@ -161,15 +162,26 @@ export class BrowserShellTerminalSession {
     const cwdIntegrationBootstrapCommand = createCwdIntegrationBootstrapCommand(shell.command)
     const sourceProjectPath = resolveSourceProjectPathForWorkspace(this.snapshot.projectPath)
     const projectSettings = getProjectSettingsSnapshot(sourceProjectPath).effective
+    const environment = {
+      ...process.env,
+      ...getProjectSettingsEnvironment(sourceProjectPath),
+      ...this.environment,
+    }
+    try {
+      const pathKey = process.platform === 'win32'
+        ? Object.keys(environment).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
+        : 'PATH'
+      environment[pathKey] = terminalPathWithGemini(app.getPath('userData'), environment[pathKey])
+    } catch {
+      // The user's shell can still start if the bundled launcher is unavailable.
+    }
     const pty = spawnPty(shell.command, shell.args, {
       name: 'xterm-256color',
       cols: this.snapshot.cols,
       rows: this.snapshot.rows,
       cwd: this.snapshot.cwd,
       env: {
-        ...process.env,
-        ...getProjectSettingsEnvironment(sourceProjectPath),
-        ...this.environment,
+        ...environment,
         COLORTERM: process.env.COLORTERM || 'truecolor',
         FORCE_COLOR: process.env.FORCE_COLOR || '1',
         PWD: this.snapshot.cwd,

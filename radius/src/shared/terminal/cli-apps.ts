@@ -24,6 +24,11 @@ export const TERMINAL_CLI_APPS = [
     // (e.g. "✳ Fix logout issue on app updates").
     titlePrefixes: ['✳'],
   },
+  {
+    id: 'gemini-cli',
+    commandNames: ['gemini'],
+    titlePrefixes: ['Gemini CLI'],
+  },
 ] as const satisfies readonly TerminalCliAppDescriptor[]
 
 export type TerminalCliAppId = (typeof TERMINAL_CLI_APPS)[number]['id']

@@ -1,4 +1,5 @@
 import { runtimeProviderIconName, piInferenceProviderIconName } from './runtime-model-icon'
+import * as glyphs from '@inspector/brand-icons/glyphs'
 import type { BrandIconName } from '@inspector/brand-icons/glyphs'
 import { createElement, useSyncExternalStore, type ReactNode } from 'react'
 import type {
@@ -72,8 +73,16 @@ export type RuntimeProviderEntry = {
   models: ChatInputModelOption[]
 }
 
+const { BRAND_ICON_GLYPHS } = (Reflect.get(glyphs, 'default') ?? glyphs) as typeof glyphs
+
 const brandIcon = (name: BrandIconName | undefined): ReactNode => {
   if (!name) return undefined
+  if (name === 'gemini') return createElement('svg', {
+    className: 'size-3.5',
+    viewBox: '0 0 24 24',
+    fill: 'currentColor',
+    'aria-hidden': true,
+  }, createElement('path', { d: BRAND_ICON_GLYPHS.gemini.paths[0] }))
   return createElement({ openai: OpenAI, claude: Claude, cursor: Cursor, zai: ZLM }[name], { className: 'size-3.5' })
 }
 

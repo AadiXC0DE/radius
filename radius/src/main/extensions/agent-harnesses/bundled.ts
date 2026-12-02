@@ -25,6 +25,15 @@ import {
   agentHarnessSettingsConfigSourceLabel as cursorAgentHarnessSettingsConfigSourceLabel,
   agentHarnessSettingsConfigToml as cursorAgentHarnessSettingsConfigToml,
 } from './cursor/config.generated.ts'
+import { geminiCliAgentHarnessExtensionModule } from './gemini-cli/index.ts'
+import {
+  agentHarnessManifestSourceLabel as geminiCliAgentHarnessManifestSourceLabel,
+  agentHarnessManifestYaml as geminiCliAgentHarnessManifestYaml,
+} from './gemini-cli/manifest.generated.ts'
+import {
+  agentHarnessSettingsConfigSourceLabel as geminiCliAgentHarnessSettingsConfigSourceLabel,
+  agentHarnessSettingsConfigToml as geminiCliAgentHarnessSettingsConfigToml,
+} from './gemini-cli/config.generated.ts'
 
 import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
 import { createCursorAgentModelCatalog } from '@shared/cursor/cursor-agent-model-catalog'
@@ -44,6 +53,11 @@ export const BUNDLED_AGENT_HARNESS_EXTENSIONS: readonly BundledAgentHarnessExten
     sourceLabel: claudeCodeAgentHarnessManifestSourceLabel,
   },
   {
+    manifestYaml: geminiCliAgentHarnessManifestYaml,
+    module: geminiCliAgentHarnessExtensionModule,
+    sourceLabel: geminiCliAgentHarnessManifestSourceLabel,
+  },
+  {
     manifestYaml: cursorAgentHarnessManifestYaml,
     module: cursorAgentHarnessExtensionModule,
     sourceLabel: cursorAgentHarnessManifestSourceLabel,
@@ -59,6 +73,10 @@ export const BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS: readonly AgentHarnessSettin
   {
     toml: claudeCodeAgentHarnessSettingsConfigToml,
     sourceLabel: claudeCodeAgentHarnessSettingsConfigSourceLabel,
+  },
+  {
+    toml: geminiCliAgentHarnessSettingsConfigToml,
+    sourceLabel: geminiCliAgentHarnessSettingsConfigSourceLabel,
   },
   {
     toml: cursorAgentHarnessSettingsConfigToml,

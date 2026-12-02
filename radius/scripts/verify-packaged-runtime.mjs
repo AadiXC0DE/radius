@@ -679,6 +679,44 @@ function runRadiusCliVersionSmoke({ expectedVersion, launcher, skipExecute }) {
   }
 }
 
+function pinnedGeminiCliVersion() {
+  const manifest = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'))
+  const version = manifest.devDependencies?.['@google/gemini-cli']
+  if (!/^\d+\.\d+\.\d+$/u.test(version ?? '')) {
+    fail('Radius package.json must pin an exact @google/gemini-cli version')
+  }
+  return version
+}
+
+function verifyPackagedGeminiCli(resourcesPath, executablePath, skipExecute) {
+  const root = path.join(resourcesPath, 'gemini-cli')
+  const entry = path.join(root, 'bundle', 'gemini.js')
+  const manifestPath = path.join(root, 'package.json')
+  assertFile(entry, 'bundled Gemini CLI entry point', 100)
+  assertFile(manifestPath, 'bundled Gemini CLI package.json')
+  const { name, version } = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const expectedVersion = pinnedGeminiCliVersion()
+  if (name !== '@google/gemini-cli' || version !== expectedVersion) {
+    fail(`bundled Gemini CLI does not match pinned version ${expectedVersion}`)
+  }
+  if (skipExecute) return
+  const home = mkdtempSync(path.join(tmpdir(), 'radius-gemini-packaged-smoke-'))
+  try {
+    const output = execFileSync(executablePath, [entry, '--version'], {
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', GEMINI_CLI_HOME: home },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+    if (output !== expectedVersion) fail(`bundled Gemini CLI reported ${output}, expected ${expectedVersion}`)
+    console.log(`Verified packaged Gemini CLI: ${output}`)
+  } catch (error) {
+    fail(`bundled Gemini CLI could not execute: ${error.message}`)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
 function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipExecute }) {
   if (!appPathOrDirectory) {
     fail('usage: node scripts/verify-packaged-runtime.mjs <path-to-Radius.app-or-output-dir> [--arch arm64|x64] [--skip-execute]')
@@ -698,6 +736,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   assertPackagingHygiene(resourcesPath, arch)
   assertPackagingSizeBudgets(appPath, resourcesPath, arch)
   assertPackagedRadiusAuthConfig(resourcesPath)
+  verifyPackagedGeminiCli(resourcesPath, executablePath, skipExecute)
   runRadiusCliVersionSmoke({ ...radiusCli, skipExecute })
   runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
   console.log(`Verified packaged Radius native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
@@ -846,6 +885,14 @@ function makeFixture(root, arch, extraAsarFiles = []) {
     version: pinnedRadiusCliVersion(),
     source: 'fixture',
   })}\n`)
+
+  const geminiRoot = path.join(resourcesPath, 'gemini-cli')
+  mkdirSync(path.join(geminiRoot, 'bundle'), { recursive: true })
+  writeFileSync(path.join(geminiRoot, 'bundle', 'gemini.js'), '// Gemini fixture\n'.repeat(10))
+  writeFileSync(path.join(geminiRoot, 'package.json'), JSON.stringify({
+    name: '@google/gemini-cli',
+    version: pinnedGeminiCliVersion(),
+  }))
 
   console.log(appPath)
 }

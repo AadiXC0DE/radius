@@ -1,3 +1,4 @@
+import * as glyphs from '@inspector/brand-icons/glyphs'
 import { isChatPageUrl, parseSubagentPageUrl } from '../../../../shared/chat/chat-url.ts'
 import {
   parseFileViewerPageUrl,
@@ -6,6 +7,8 @@ import {
 import { mayHaveUrlScheme, parseRadiusCoreSurfaceUrl } from '../../../../shared/radius-core-surfaces/urls.ts'
 import type { TerminalCliAppId } from '../../../../shared/terminal/cli-apps.ts'
 import { fileIconDataUri, themedFileIconDataUri } from '../../../../shared/icons/file-icon.ts'
+
+const { BRAND_ICON_GLYPHS } = (Reflect.get(glyphs, 'default') ?? glyphs) as typeof glyphs
 
 const RADIUS_INTERNAL_PAGE_FAVICON_LIGHT_COLOR = '#22201A'
 const RADIUS_INTERNAL_PAGE_FAVICON_DARK_COLOR = '#FFFFFF'
@@ -124,6 +127,7 @@ export const CLAUDE_CODE_TAB_FAVICON_DATA_URI = encodeSvgDataUri(CLAUDE_CODE_FAV
 // Adding a provider means one descriptor there plus one entry here.
 const TERMINAL_CLI_APP_FAVICON_DATA_URIS: Record<TerminalCliAppId, string> = {
   'claude-code': CLAUDE_CODE_TAB_FAVICON_DATA_URI,
+  'gemini-cli': encodeSvgDataUri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#5487F5" d="${BRAND_ICON_GLYPHS.gemini.paths[0]}"/></svg>`),
 }
 
 export function getTerminalCliAppFaviconDataUri(

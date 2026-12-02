@@ -70,6 +70,8 @@ files:
   # .wasm.js twins embed the same binaries for browsers and are never required.
   - '!**/node_modules/tesseract.js-core/*.wasm.js'
 extraResources:
+  - from: resources/gemini-cli
+    to: gemini-cli
   - from: resources/rampart
     to: rampart
     filter:

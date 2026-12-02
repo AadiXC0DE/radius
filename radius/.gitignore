@@ -24,6 +24,7 @@ resources/codex/*/vendor/
 resources/claude-code/*/claude
 resources/claude-code/*/claude.exe
 resources/radius-cli/
+resources/gemini-cli/
 
 # === Local npm auth ===
 .npmrc

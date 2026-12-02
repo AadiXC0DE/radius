@@ -27,6 +27,18 @@ test('packaged runtime verifier accepts an app with native dependencies and an o
   assert.match(output, /Verified packaged Radius native runtime/)
 })
 
+test('packaged runtime verifier rejects an app missing bundled Gemini CLI', (context) => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-gemini-'))
+  context.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
+  const appPath = createFixture(fixtureRoot, 'arm64')
+  rmSync(path.join(appPath, 'Contents', 'Resources', 'gemini-cli'), { recursive: true })
+  const result = spawnSync(process.execPath, [
+    scriptPath, appPath, '--arch', 'arm64', '--skip-execute',
+  ], { encoding: 'utf8' })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /bundled Gemini CLI entry point.*missing/)
+})
+
 for (const arch of ['arm64', 'x64']) {
   for (const { sizeMiB, accepted } of [
     { sizeMiB: 115.9, accepted: true },

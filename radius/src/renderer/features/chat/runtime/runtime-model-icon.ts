@@ -10,6 +10,7 @@ export function runtimeProviderIconName(provider: string): BrandIconName | undef
   if (provider === CODEX_BRIDGE_PROVIDER_ID) return 'openai'
   if (provider === CLAUDE_CODE_PROVIDER_ID) return 'claude'
   if (provider === CURSOR_AGENT_PROVIDER_ID) return 'cursor'
+  if (provider === 'gemini-cli') return 'gemini'
   return undefined
 }
 

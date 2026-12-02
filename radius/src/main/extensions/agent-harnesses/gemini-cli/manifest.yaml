@@ -1,0 +1,55 @@
+schemaVersion: 1
+id: gemini-cli
+kind: agent-harness
+version: 0.1.0
+entry: ./index.ts
+runtime:
+  provider: gemini-cli
+  rawAdapter: gemini-cli
+  label: Gemini CLI
+  harness: Gemini CLI
+  transcript:
+    interleavedTools: all
+capabilities:
+  - chat.turn.start
+  - chat.turn.abort
+  - permissions.radius-ui
+  - browser.dynamic-tools
+runtimeCatalog:
+  label: Gemini CLI
+  shortLabel: Gemini
+  brand: gemini
+  defaultModel: native
+  chatModes: [agent, plan]
+  capabilities:
+    images: true
+    attachments: true
+    pdfs: true
+    mcp: true
+  commands:
+    - name: help
+      description: Show commands available in Gemini chat
+    - name: about
+      description: Show Gemini CLI version and environment
+    - name: memory
+      description: Inspect or update Gemini memory
+      argumentHint: "[subcommand]"
+    - name: extensions
+      description: Manage Gemini CLI extensions
+      argumentHint: "[subcommand]"
+    - name: restore
+      description: Restore a Gemini checkpoint
+      argumentHint: "[checkpoint]"
+  models:
+    - id: native
+      label: Default
+      description: Use the model selected in Gemini CLI
+      nativeConfigurationDefaults: true
+    - id: auto
+      label: Auto
+    - id: pro
+      label: Pro
+    - id: flash
+      label: Flash
+    - id: flash-lite
+      label: Flash-Lite

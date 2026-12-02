@@ -1,0 +1,28 @@
+schemaVersion = 1
+id = "gemini-cli"
+label = "Gemini CLI"
+shortLabel = "Gemini"
+logo = "gemini"
+description = "Bundled Google Gemini CLI harness"
+runtimeProvider = "gemini-cli"
+runtimeLabel = "Gemini CLI"
+permissionsConfigurable = true
+overview = "Run gemini in a Radius terminal to connect your account and use the full interactive CLI. Radius chat uses the same Gemini configuration."
+defaultSetupLane = "gemini-native"
+advancedSetupLabel = "Gemini CLI settings"
+advancedSetupDocsUrl = "https://geminicli.com/docs/get-started/configuration/"
+advancedSetupFile = "settings.json"
+advancedSetupActionId = "gemini.openSettings"
+advancedSetupActionLabel = "Open settings.json"
+models = ["Default", "Auto", "Pro", "Flash", "Flash-Lite"]
+settings = ["Google sign-in", "Gemini API key", "Vertex AI", "Native Gemini CLI settings"]
+capabilities = ["File edits", "Shell commands", "MCP", "Skills and extensions", "Native session history", "Interactive terminal"]
+
+[[setupLanes]]
+id = "gemini-native"
+credentialSource = "ambient"
+label = "CLI"
+logo = "gemini"
+description = "Run gemini in a Radius terminal and use /auth to configure authentication."
+credentialType = "ambient"
+default = true
