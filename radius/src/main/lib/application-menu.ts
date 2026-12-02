@@ -65,6 +65,36 @@ const RECENT_CHAT_MENU_LIMIT = 5
 const HISTORY_MENU_LABEL_LENGTH = 70
 const UPDATE_MENU_ITEM_ID = 'radius-update'
 
+let lastInstalledMenuDeps: ApplicationMenuDeps | null = null
+let menuAcceleratorsSuspended = false
+
+/**
+ * Suspends macOS/Electron application menu accelerators while the user is
+ * actively controlling a Cloud Mac VM so AppKit does not steal Cmd+C/V/X/A/Z/W/Q/H/M
+ * before the VM viewer receives the keystrokes. Restores the exact application
+ * menu as soon as keyboard capture ends.
+ */
+export function setApplicationMenuAcceleratorsSuspended(suspended: boolean): void {
+  if (menuAcceleratorsSuspended === suspended) return
+  menuAcceleratorsSuspended = suspended
+  if (suspended) {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        {
+          label: app.getName() || app.name,
+          submenu: [
+            { label: 'Cloud Mac keyboard capture active (Shift+Esc to exit)', enabled: false },
+          ],
+        },
+      ]),
+    )
+    return
+  }
+  if (lastInstalledMenuDeps) {
+    installApplicationMenu(lastInstalledMenuDeps)
+  }
+}
+
 export function syncApplicationUpdateMenu(state: BrowserShellUpdateState): void {
   const item = Menu.getApplicationMenu()?.getMenuItemById(UPDATE_MENU_ITEM_ID)
   if (!item) return
@@ -221,6 +251,8 @@ function installDockMenu(deps: ApplicationMenuDeps): void {
 }
 
 export function installApplicationMenu(deps: ApplicationMenuDeps): void {
+  lastInstalledMenuDeps = deps
+  if (menuAcceleratorsSuspended) return
   // One coherent configuration read for the entire menu, not one full shortcut
   // projection (and filesystem validation) per submenu.
   const shortcutSnapshot = getEffectiveShortcutEntries()

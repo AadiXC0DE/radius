@@ -2703,6 +2703,7 @@ declare global {
         getSession: (conversationId: string) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession | null>
         attachConversation: (input: { conversationId: string; vmId: string; vmName: string }) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession>
         detachConversation: (conversationId: string) => Promise<boolean>
+        setKeyboardCapture?: (active: boolean) => Promise<boolean>
         onSessionChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession) => void) => () => void
         onMachineChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').ConversationMachineState) => void) => () => void
         onWebRtcIce: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcIceEvent) => void) => () => void

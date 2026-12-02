@@ -825,6 +825,7 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
           ? await cloudVms.attachConversation({ conversationId, vmId: toStringValue(req.vmId) ?? '', vmName: toStringValue(req.vmName) ?? 'Cloud Mac' })
           : null
       case 'detachConversation': return conversationId ? await cloudVms.detachConversation(conversationId) : false
+      case 'setKeyboardCapture': return await (cloudVms.setKeyboardCapture?.(req.active === true) ?? false)
       default: return null
     }
   }

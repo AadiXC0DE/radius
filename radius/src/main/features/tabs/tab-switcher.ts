@@ -358,6 +358,19 @@ async function resolveFaviconToDataUri(url: string): Promise<string | null> {
   return Promise.resolve(null)
 }
 
+let cloudVmKeyboardCaptureSuspended = false
+let refreshCtrlTabRegistrationForCloudVm: (() => void) | null = null
+
+export function setTabSwitcherCloudVmKeyboardCapture(active: boolean): void {
+  if (cloudVmKeyboardCaptureSuspended === active) return
+  cloudVmKeyboardCaptureSuspended = active
+  if (active && isCtrlSwitcherSessionActive) {
+    const owner = getCtrlSwitcherOwnerWindow()
+    if (owner) finishCtrlSwitcherSessionFromMain({ kind: 'cancel' }, owner)
+  }
+  refreshCtrlTabRegistrationForCloudVm?.()
+}
+
 function registerGlobalCtrlTabShortcut(): void {
   const handle = (shiftKey: boolean) => {
     const target = getActiveNativeBrowserSurfaceOwnerWindow() ?? findHostBrowserShellWindow()
@@ -403,9 +416,11 @@ function registerGlobalCtrlTabShortcut(): void {
     const focusedIsBrowserShell = Boolean(browserShellWindowForWindow(focused))
     const nativeSurfaceScopeActive = isNativeBrowserSurfaceKeyboardScopeActive()
     const shouldRegister =
-      focusedIsBrowserShell ||
-      nativeSurfaceScopeActive ||
-      (isCtrlSwitcherSessionActive && app.isActive())
+      !cloudVmKeyboardCaptureSuspended && (
+        focusedIsBrowserShell ||
+        nativeSurfaceScopeActive ||
+        (isCtrlSwitcherSessionActive && app.isActive())
+      )
     if (shouldRegister) {
       if (!globalShortcut.isRegistered('Control+Tab')) {
         globalShortcut.register('Control+Tab', () => handle(false))
@@ -426,7 +441,9 @@ function registerGlobalCtrlTabShortcut(): void {
     }
     updateRegistration()
   })
+  refreshCtrlTabRegistrationForCloudVm = updateRegistration
   app.on('will-quit', () => {
+    refreshCtrlTabRegistrationForCloudVm = null
     clearCtrlSwitcherNativeReleasePoll()
     globalShortcut.unregister('Control+Tab')
     globalShortcut.unregister('Control+Shift+Tab')

@@ -5,9 +5,12 @@ import { createServer, type Server as NetServer } from 'node:net'
 import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { app, ipcMain, webContents as allWebContents } from 'electron'
+import { app, BrowserWindow, ipcMain, webContents as allWebContents, type WebContents } from 'electron'
 
 import { claudeOtherMacsSignIn } from '@main/features/settings/claude-other-macs-sign-in'
+import { setTabSwitcherCloudVmKeyboardCapture } from '@main/features/tabs/tab-switcher'
+import { setApplicationMenuAcceleratorsSuspended } from '@main/lib/application-menu'
+import { setCloudVmKeyboardCapture } from '@main/lib/browser-shortcuts'
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { createCloudAgentsClient, cloudAgentsBaseUrl, type CloudAgentsClient } from '@main/lib/cloud-agents/client'
 import { backfillRemoteClaudeCredentialIfMissing } from '@main/lib/cloud-agents/credential-sync'
@@ -47,6 +50,7 @@ import {
   CLOUD_VM_MACHINE_CHANGED_EVENT,
   CLOUD_VM_SESSION_CHANGED_EVENT,
   CLOUD_VM_SET_INITIAL_MACHINE_CHANNEL,
+  CLOUD_VM_SET_KEYBOARD_CAPTURE_CHANNEL,
   CLOUD_VM_STOP_CHANNEL,
   CLOUD_VM_WAKE_CHANNEL,
   CLOUD_VM_WEBRTC_CLOSE_CHANNEL,
@@ -193,6 +197,7 @@ class CloudVmController {
   private stdioBridge: { server: NetServer; socketPath: string; tokenPath: string; scriptPath: string; launcherPath: string; token: string } | null = null
   private pendingEnsureReusableCloudHost: Promise<RemoteHost> | null = null
   private pendingClaudeCredentialSync: Promise<void> | null = null
+  private readonly keyboardCapturedWebContents = new Map<number, () => void>()
   private syncCoordinator: CloudSyncCoordinator | null = null
   private peerMeshConnectPromise: Promise<void> | null = null
 
@@ -834,6 +839,58 @@ class CloudVmController {
     return session
   }
 
+  private syncKeyboardCaptureState(): void {
+    const active = this.keyboardCapturedWebContents.size > 0
+    setCloudVmKeyboardCapture(active)
+    setTabSwitcherCloudVmKeyboardCapture(active)
+    setApplicationMenuAcceleratorsSuspended(active)
+  }
+
+  setKeyboardCapture(sender: WebContents, active: boolean): boolean {
+    const senderId = sender.id
+    if (!active || sender.isDestroyed()) {
+      const cleanup = this.keyboardCapturedWebContents.get(senderId)
+      if (cleanup) {
+        this.keyboardCapturedWebContents.delete(senderId)
+        cleanup()
+      }
+      this.syncKeyboardCaptureState()
+      return false
+    }
+    if (this.keyboardCapturedWebContents.has(senderId)) {
+      this.syncKeyboardCaptureState()
+      return true
+    }
+    const ownerWindow = BrowserWindow.fromWebContents(sender)
+    if (ownerWindow && !ownerWindow.isFocused()) {
+      return false
+    }
+    const release = () => {
+      const cleanup = this.keyboardCapturedWebContents.get(senderId)
+      if (!cleanup) return
+      this.keyboardCapturedWebContents.delete(senderId)
+      cleanup()
+      this.syncKeyboardCaptureState()
+    }
+    const onDestroyed = () => release()
+    const onNavigate = () => release()
+    const onWindowBlur = () => release()
+    sender.once('destroyed', onDestroyed)
+    sender.on('did-start-navigation', onNavigate)
+    ownerWindow?.on('blur', onWindowBlur)
+    this.keyboardCapturedWebContents.set(senderId, () => {
+      if (!sender.isDestroyed()) {
+        sender.removeListener('destroyed', onDestroyed)
+        sender.removeListener('did-start-navigation', onNavigate)
+      }
+      if (ownerWindow && !ownerWindow.isDestroyed()) {
+        ownerWindow.removeListener('blur', onWindowBlur)
+      }
+    })
+    this.syncKeyboardCaptureState()
+    return true
+  }
+
   getConversationMachine(conversationId: string): ConversationMachineState {
     const existing = this.conversationMachines.get(conversationId)
     if (existing) return existing
@@ -1272,4 +1329,7 @@ export function registerCloudVmHandlers(): void {
     cloudVmController.detachConversation(conversationId)
     return true
   })
+  ipcMain.handle(CLOUD_VM_SET_KEYBOARD_CAPTURE_CHANNEL, (event, active: boolean) =>
+    cloudVmController.setKeyboardCapture(event.sender, Boolean(active)),
+  )
 }

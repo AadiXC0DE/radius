@@ -353,6 +353,15 @@ export async function signInToWorkOSAuth(
   request: BrowserShellWorkOSAuthSignInRequest = {},
   options: WorkOSAuthSignInOptions = {},
 ): Promise<BrowserShellWorkOSAuthActionResult> {
+  // Radius running inside a Cloud Mac is already linked to the user via its
+  // KMS-signed Scoped VM Token; never open an interactive WorkOS sign-in prompt.
+  const vmClaims = resolveActiveScopedVmClaims()
+  if (vmClaims && vmClaims.scopes.includes('vm:onboarding_bypass')) {
+    return {
+      success: true,
+      session: createScopedVmAuthSession(vmClaims),
+    }
+  }
   const provider = request.provider ?? 'authkit'
   const context: WorkOSAuthDebugContext = {
     attemptId: request.debugRequestId?.trim() || `oauth-${randomUUID()}`,

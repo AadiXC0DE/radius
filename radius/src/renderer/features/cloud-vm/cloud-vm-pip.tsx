@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Maximize2, Minimize2, Monitor, MousePointerClick, RotateCw, X } from 'lucide-react'
+import { Maximize2, Minimize2, Monitor, MousePointerClick, RotateCw, Search, X } from 'lucide-react'
 
 import type { CloudVmSummary } from '@shared/cloud-agents/viewer-contracts'
 import { RADIUS_INTERACTION_DURATION_MS } from '@shared/ui-motion'
@@ -27,6 +27,7 @@ import {
   encodePointerButton,
   encodePointerMove,
   encodeReleaseAll,
+  encodeSpotlightShortcut,
   encodeWheelScroll,
   modifierMask,
   normalizedVideoPoint,
@@ -89,6 +90,7 @@ function writePlacement(placement: Placement): void {
 export function CloudVmPip({ conversationId }: { conversationId: string | null | undefined }) {
   const session = useCloudVmSession(conversationId)
   const layerRef = React.useRef<HTMLDivElement | null>(null)
+  const viewerRef = React.useRef<HTMLDivElement | null>(null)
   const videoRef = React.useRef<HTMLVideoElement | null>(null)
   const rtcRef = React.useRef<CloudVmWebRtcHandle | null>(null)
   const samplesRef = React.useRef<PipSample[]>([])
@@ -101,6 +103,7 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   const [liveWidth, setLiveWidth] = React.useState<number | null>(null)
   const [mode, setMode] = React.useState<'pip' | 'takeover'>('pip')
   const [controlling, setControlling] = React.useState(false)
+  const [hudRevealed, setHudRevealed] = React.useState(false)
   const [hidden, setHidden] = React.useState(false)
   const [connectAttempt, setConnectAttempt] = React.useState(0)
   const [readyVmKey, setReadyVmKey] = React.useState<string | null>(null)
@@ -215,23 +218,141 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
     }
   }, [activeVmId, connectAttempt, desktopReady])
 
-  // Always release held modifiers when window loses focus or user returns control.
+  const sendSpotlightToVm = React.useCallback(() => {
+    for (const msg of encodeSpotlightShortcut()) {
+      rtcRef.current?.sendInput(msg)
+    }
+    setHudRevealed(false)
+    videoRef.current?.focus()
+  }, [])
+
+  // Capture ALL keyboard input and suspend Radius global/menu shortcuts while
+  // actively controlling the Cloud Mac in Takeover mode so shortcuts and typing
+  // route to the VM instead of the chat composer or local Radius shell.
+  const isCapturingKeyboard = mode === 'takeover' && controlling && !hidden && session !== null
   React.useEffect(() => {
-    if (!controlling) {
+    const cloudVms = window.browserShell?.cloudVms
+    if (!isCapturingKeyboard) {
       heldPointerRef.current = null
       rtcRef.current?.sendInput(encodeReleaseAll())
+      void cloudVms?.setKeyboardCapture?.(false).catch(() => {})
       return undefined
     }
-    const release = () => rtcRef.current?.sendInput(encodeReleaseAll())
+
+    const focusVmSurface = () => {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active !== videoRef.current) {
+        active.blur()
+      }
+      videoRef.current?.focus({ preventScroll: true })
+    }
+    focusVmSurface()
+    void cloudVms?.setKeyboardCapture?.(true).catch(() => {})
+
+    const isOutsideViewer = (target: EventTarget | null): boolean =>
+      Boolean(target instanceof Node && viewerRef.current && !viewerRef.current.contains(target))
+
+    const releaseForExternalFocus = () => {
+      setControlling(false)
+      setHudRevealed(false)
+      rtcRef.current?.sendInput(encodeReleaseAll())
+      void cloudVms?.setKeyboardCapture?.(false).catch(() => {})
+    }
+
+    const onFocusIn = (event: FocusEvent) => {
+      if (isOutsideViewer(event.target)) {
+        releaseForExternalFocus()
+      }
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      // If focus has moved outside the VM viewer (e.g. user clicked the chat composer),
+      // immediately release control and let the keystroke reach its real target.
+      if (isOutsideViewer(event.target) || isOutsideViewer(document.activeElement)) {
+        releaseForExternalFocus()
+        return
+      }
+      if (event.key === 'Escape' && event.shiftKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        event.stopImmediatePropagation()
+        setControlling(false)
+        setHudRevealed(false)
+        return
+      }
+      // Host macOS WindowServer steals physical Cmd+Space for local Spotlight before
+      // Electron sees it; Option+Space opens Spotlight inside the Cloud Mac instead.
+      if (event.code === 'Space' && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        event.stopImmediatePropagation()
+        if (!event.repeat) sendSpotlightToVm()
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+      rtcRef.current?.sendInput(encodeKeyEvent(event.code, true, modifierMask(event)))
+    }
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (isOutsideViewer(event.target) || isOutsideViewer(document.activeElement)) {
+        releaseForExternalFocus()
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+      if (event.code === 'Space' && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        return
+      }
+      rtcRef.current?.sendInput(encodeKeyEvent(event.code, false, modifierMask(event)))
+    }
+
+    const onKeyPress = (event: KeyboardEvent) => {
+      if (isOutsideViewer(event.target) || isOutsideViewer(document.activeElement)) {
+        releaseForExternalFocus()
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+    }
+
+    const release = () => {
+      rtcRef.current?.sendInput(encodeReleaseAll())
+      void cloudVms?.setKeyboardCapture?.(false).catch(() => {})
+    }
+    const reacquire = () => {
+      if (document.hidden) return
+      focusVmSurface()
+      void cloudVms?.setKeyboardCapture?.(true).catch(() => {})
+    }
+    const onVisibility = () => {
+      if (document.hidden) release()
+      else reacquire()
+    }
+
+    window.addEventListener('focusin', onFocusIn, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('keypress', onKeyPress, true)
     window.addEventListener('blur', release)
-    const onVisibility = () => { if (document.hidden) release() }
+    window.addEventListener('focus', reacquire)
+    window.addEventListener('pagehide', release)
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
+      window.removeEventListener('focusin', onFocusIn, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('keypress', onKeyPress, true)
       window.removeEventListener('blur', release)
+      window.removeEventListener('focus', reacquire)
+      window.removeEventListener('pagehide', release)
       document.removeEventListener('visibilitychange', onVisibility)
       release()
     }
-  }, [controlling])
+  }, [isCapturingKeyboard, sendSpotlightToVm])
 
   const commitPlacement = React.useCallback((next: Placement) => {
     setPlacement(next)
@@ -241,18 +362,21 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   const enterTakeover = React.useCallback(() => {
     setMode('takeover')
     setControlling(true)
-    requestAnimationFrame(() => videoRef.current?.focus())
+    setHudRevealed(false)
+    requestAnimationFrame(() => videoRef.current?.focus({ preventScroll: true }))
   }, [])
 
   const returnToPip = React.useCallback(() => {
     setControlling(false)
+    setHudRevealed(false)
     setMode('pip')
   }, [])
 
   const toggleControl = React.useCallback(() => {
     setControlling((prev) => {
       const next = !prev
-      if (next) requestAnimationFrame(() => videoRef.current?.focus())
+      setHudRevealed(false)
+      if (next) requestAnimationFrame(() => videoRef.current?.focus({ preventScroll: true }))
       return next
     })
   }, [])
@@ -387,13 +511,17 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
 
   const onVideoPointerDown = (event: React.PointerEvent<HTMLVideoElement>) => {
     if (mode !== 'takeover') return
+    setHudRevealed(false)
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== event.currentTarget) {
+      document.activeElement.blur()
+    }
     if (!controlling) {
       setControlling(true)
-      event.currentTarget.focus()
+      event.currentTarget.focus({ preventScroll: true })
       return
     }
     event.preventDefault()
-    event.currentTarget.focus()
+    event.currentTarget.focus({ preventScroll: true })
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
     } catch {
@@ -439,23 +567,6 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
     rtcRef.current?.sendInput(encodeWheelScroll(event.deltaX, event.deltaY, modifierMask(event)))
   }
 
-  const onVideoKeyDown = (event: React.KeyboardEvent<HTMLVideoElement>) => {
-    if (mode !== 'takeover' || !controlling) return
-    if (event.key === 'Escape' && event.shiftKey) {
-      event.preventDefault()
-      setControlling(false)
-      return
-    }
-    event.preventDefault()
-    rtcRef.current?.sendInput(encodeKeyEvent(event.code, true, modifierMask(event)))
-  }
-
-  const onVideoKeyUp = (event: React.KeyboardEvent<HTMLVideoElement>) => {
-    if (mode !== 'takeover' || !controlling) return
-    event.preventDefault()
-    rtcRef.current?.sendInput(encodeKeyEvent(event.code, false, modifierMask(event)))
-  }
-
   const isTakeover = mode === 'takeover'
   const connectionMessage = !desktopReady
     ? 'Starting macOS…'
@@ -485,6 +596,7 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
       ) : null}
 
       <div
+        ref={viewerRef}
         role="group"
         aria-label={`Cloud Mac live stream: ${session.vmName}`}
         data-cloud-vm-pip=""
@@ -537,8 +649,6 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
           onLostPointerCapture={onVideoPointerCancel}
           onContextMenu={(e) => { if (isTakeover && controlling) e.preventDefault() }}
           onWheel={onVideoWheel}
-          onKeyDown={onVideoKeyDown}
-          onKeyUp={onVideoKeyUp}
         />
 
         {/* Subtle connecting/offline placeholder */}
@@ -561,16 +671,90 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
           </div>
         ) : null}
 
-        {/* Top-right quick controls (PiP mode hover, always subtle in Takeover) */}
+        {/* Top-edge hover reveal HUD when actively controlling in Takeover mode:
+            all overlaid controls fade completely out once clicked into the VM so
+            they never obscure the macOS Dock or screen, and only slide/fade in
+            when hovering the top edge. */}
+        {isTakeover && controlling ? (
+          <>
+            <div
+              aria-hidden
+              data-pip-control=""
+              className="pointer-events-auto absolute inset-x-0 top-0 z-20 h-3"
+              onPointerEnter={() => setHudRevealed(true)}
+            />
+            <div
+              data-pip-control=""
+              data-hud-revealed={hudRevealed ? 'true' : 'false'}
+              onPointerEnter={() => setHudRevealed(true)}
+              onPointerLeave={() => setHudRevealed(false)}
+              className={`absolute inset-x-0 top-0 z-30 flex justify-center p-2.5 transition-opacity duration-[var(--interaction-duration,80ms)] ${
+                hudRevealed ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+              }`}
+            >
+              <div
+                role="status"
+                className={`flex max-w-full items-center gap-1.5 rounded-full py-1 pl-3 pr-1.5 text-xs ${GLASS_ISLAND}`}
+              >
+                <span className="truncate font-medium text-white/90">{visorLabel}</span>
+                <button
+                  type="button"
+                  onClick={sendSpotlightToVm}
+                  title="Open Spotlight inside Cloud Mac (⌥Space)"
+                  aria-label="Open Spotlight inside Cloud Mac (Option+Space)"
+                  className="flex h-6 items-center gap-1 rounded-full bg-white/10 px-2 text-[11px] font-medium text-white/90 transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-white/20"
+                >
+                  <Search className="h-3 w-3" strokeWidth={2.2} aria-hidden />
+                  <span>⌥Space</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={controlling}
+                  onClick={toggleControl}
+                  title="Return control (⇧Esc)"
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-white/25"
+                >
+                  <MousePointerClick className="h-3 w-3" strokeWidth={2.2} aria-hidden />
+                  <span>Return control</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={returnToPip}
+                  aria-label="Minimize Cloud Mac to PiP"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-white/85 transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-white/20 hover:text-white"
+                >
+                  <Minimize2 className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setControlling(false); setHudRevealed(false); setMode('pip'); setHidden(true) }}
+                  aria-label="Hide Cloud Mac preview"
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-white/85 transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-white/20 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden />
+                </button>
+              </div>
+            </div>
+          </>
+        ) : null}
+
+        {/* Top-right quick controls (PiP hover or Takeover watching mode — fade away when controlling) */}
         <div
           data-pip-control=""
+          aria-hidden={isTakeover && controlling}
           className={`absolute right-0 top-0 flex gap-1.5 p-2 transition-opacity duration-[var(--interaction-duration,80ms)] ${
-            isTakeover ? 'opacity-90 hover:opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+            isTakeover && controlling
+              ? 'pointer-events-none opacity-0'
+              : isTakeover
+                ? 'opacity-90 hover:opacity-100'
+                : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
           }`}
         >
           {isTakeover ? (
             <button
               type="button"
+              tabIndex={controlling ? -1 : undefined}
+              disabled={controlling}
               onClick={returnToPip}
               aria-label="Minimize Cloud Mac to PiP"
               className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-black/75 ${GLASS_ICON}`}
@@ -591,7 +775,9 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
           )}
           <button
             type="button"
-            onClick={() => { setControlling(false); setMode('pip'); setHidden(true) }}
+            tabIndex={isTakeover && controlling ? -1 : undefined}
+            disabled={isTakeover && controlling}
+            onClick={() => { setControlling(false); setHudRevealed(false); setMode('pip'); setHidden(true) }}
             aria-label="Hide Cloud Mac preview"
             className={`flex items-center justify-center rounded-full transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-black/75 ${GLASS_ICON} ${isTakeover ? 'h-7 w-7' : 'h-6 w-6'}`}
           >
@@ -599,14 +785,17 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
           </button>
         </div>
 
-        {/* Codex-style floating bottom Visor Island (`Take over` / `Return control`) */}
+        {/* Codex-style floating bottom Visor Island (`Take over`) — fades out when controlling so it never obscures the Dock */}
         <div
           data-pip-control=""
-          className={`pointer-events-none absolute inset-x-0 bottom-0 flex justify-center ${isTakeover ? 'p-3.5' : 'p-2'}`}
+          aria-hidden={isTakeover && controlling}
+          className={`pointer-events-none absolute inset-x-0 bottom-0 flex justify-center transition-opacity duration-[var(--interaction-duration,80ms)] ${
+            isTakeover ? 'p-3.5' : 'p-2'
+          } ${isTakeover && controlling ? 'opacity-0' : 'opacity-100'}`}
         >
           <div
-            role="status"
-            className={`pointer-events-auto flex max-w-full items-center gap-2 rounded-full ${
+            role={isTakeover && controlling ? undefined : 'status'}
+            className={`${isTakeover && controlling ? 'pointer-events-none' : 'pointer-events-auto'} flex max-w-full items-center gap-2 rounded-full ${
               isTakeover ? 'py-1.5 pl-3.5 pr-1.5 text-xs' : 'py-1 pl-3 pr-1 text-[11px]'
             } ${GLASS_ISLAND}`}
           >
@@ -614,16 +803,14 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
             {isTakeover ? (
               <button
                 type="button"
+                tabIndex={controlling ? -1 : undefined}
+                disabled={controlling}
                 aria-pressed={controlling}
                 onClick={toggleControl}
-                className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors duration-[var(--interaction-duration,80ms)] ${
-                  controlling
-                    ? 'bg-white/15 text-white hover:bg-white/25'
-                    : 'bg-white text-neutral-950 hover:bg-white/90'
-                }`}
+                className="flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-950 transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-white/90"
               >
                 <MousePointerClick className="h-3 w-3" strokeWidth={2.2} aria-hidden />
-                <span>{controlling ? 'Return control' : 'Take over'}</span>
+                <span>Take over</span>
               </button>
             ) : (
               <button

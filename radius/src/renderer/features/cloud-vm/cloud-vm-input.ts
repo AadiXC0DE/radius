@@ -88,3 +88,19 @@ export function encodeKeyEvent(code: string, down: boolean, mods: number): Cloud
 export function encodeReleaseAll(): CloudVmInputMessage {
   return { t: 'release' }
 }
+
+/**
+ * Synthesizes Cmd+Space inside the hosted macOS guest (releasing Option first
+ * in case the trigger was Option+Space, so macOS opens Spotlight rather than
+ * Finder's Option+Cmd+Space search window).
+ */
+export function encodeSpotlightShortcut(): CloudVmInputMessage[] {
+  return [
+    encodeKeyEvent('AltLeft', false, 0),
+    encodeKeyEvent('AltRight', false, 0),
+    encodeKeyEvent('MetaLeft', true, 8),
+    encodeKeyEvent('Space', true, 8),
+    encodeKeyEvent('Space', false, 8),
+    encodeKeyEvent('MetaLeft', false, 0),
+  ]
+}

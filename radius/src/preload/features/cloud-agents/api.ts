@@ -15,6 +15,7 @@ import {
   CLOUD_VM_MACHINE_CHANGED_EVENT,
   CLOUD_VM_SESSION_CHANGED_EVENT,
   CLOUD_VM_SET_INITIAL_MACHINE_CHANNEL,
+  CLOUD_VM_SET_KEYBOARD_CAPTURE_CHANNEL,
   CLOUD_VM_STOP_CHANNEL,
   CLOUD_VM_WAKE_CHANNEL,
   CLOUD_VM_WEBRTC_CLOSE_CHANNEL,
@@ -65,6 +66,8 @@ export const cloudVmApi = {
     ipcRenderer.invoke(CLOUD_VM_ATTACH_CONVERSATION_CHANNEL, input) as Promise<CloudVmViewerSession>,
   detachConversation: (conversationId: string) =>
     ipcRenderer.invoke(CLOUD_VM_DETACH_CONVERSATION_CHANNEL, conversationId) as Promise<boolean>,
+  setKeyboardCapture: (active: boolean) =>
+    ipcRenderer.invoke(CLOUD_VM_SET_KEYBOARD_CAPTURE_CHANNEL, active) as Promise<boolean>,
   onSessionChanged: (callback: (event: CloudVmViewerSession) => void) => {
     const handler = (_event: IpcRendererEvent, payload: CloudVmViewerSession) => callback(payload)
     ipcRenderer.on(CLOUD_VM_SESSION_CHANGED_EVENT, handler)

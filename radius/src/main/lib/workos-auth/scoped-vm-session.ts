@@ -29,6 +29,47 @@ export interface ScopedVmVerificationOptions {
 const DEFAULT_ISSUER = 'https://cloud-agents.radiusbrowser.com'
 const FORBIDDEN_ACTIONS = new Set<string>(CLOUD_VM_FORBIDDEN_CONTROL_ACTIONS)
 
+/**
+ * Pinned GCP Cloud KMS HSM ES256 public keys for Radius Cloud Macs.
+ * Public keys allow Radius launched directly from the Cloud Mac's Dock or
+ * Spotlight (without `RADIUS_CLOUD_VM_JWKS_JSON` in env) to cryptographically
+ * verify `/tmp/radius-vm/session-tokens.json` offline with zero forgery risk.
+ */
+const PINNED_CLOUD_VM_VERIFIERS: ReadonlyArray<{ issuer: string; jwksJson: string }> = [
+  {
+    issuer: 'https://cloud-agents.radiusbrowser.com',
+    jwksJson: JSON.stringify({
+      keys: [
+        {
+          kty: 'EC',
+          crv: 'P-256',
+          x: 'QeBl-6GFTHzk4fBztfqssgu7fWQeFZu0xFnq7VI-mxQ',
+          y: 'jTX3CGFmYiPC2X68_Q2cScg0lvdIDifCRoTTNAviXm4',
+          kid: 'UEOY6G90FXW82Lbf7V18MBbQV3tX6XfnsmnIMbFH-G4',
+          alg: 'ES256',
+          use: 'sig',
+        },
+      ],
+    }),
+  },
+  {
+    issuer: 'https://cloud-agents-stg.example.com',
+    jwksJson: JSON.stringify({
+      keys: [
+        {
+          kty: 'EC',
+          crv: 'P-256',
+          x: '4CroCmwbkFJiq-DB9D-66u2YB4c4oekbvgea3Xd7gyc',
+          y: 'E4Q4hwjtYeIjKz0sV7o3G9jROi5awN_nlwW-35Ng9Os',
+          kid: 'alCQVJdAcGs--B5DqadZgH5gTKddFcVP8ObFnb2VKMo',
+          alg: 'ES256',
+          use: 'sig',
+        },
+      ],
+    }),
+  },
+]
+
 function parseJwks(raw: string): Map<string, KeyObject> {
   const parsed = JSON.parse(raw) as { keys?: Array<Record<string, unknown>> }
   const map = new Map<string, KeyObject>()
@@ -83,26 +124,39 @@ export function verifyScopedVmToken(
 }
 
 /**
- * Reads and verifies the current Scoped VM Token from tmpfs (`/run/radius-vm/session-tokens.json`)
- * or `RADIUS_CLOUD_VM_TOKEN`. Returns null when not running inside a provisioned cloud VM
- * or when the token is missing/expired/invalid.
+ * Reads and verifies the current Scoped VM Token from guest tmpfs
+ * (`/tmp/radius-vm/session-tokens.json` or `/run/radius-vm/session-tokens.json`)
+ * or `RADIUS_CLOUD_VM_TOKEN`. Returns null when not running inside a provisioned
+ * cloud VM or when the token is missing/expired/invalid.
  */
 export function resolveActiveScopedVmClaims(options: ScopedVmVerificationOptions = {}): ScopedVmTokenClaims | null {
   const env = options.env ?? process.env
   const now = options.now ?? Date.now
-  const jwksJson = env.RADIUS_CLOUD_VM_JWKS_JSON?.trim()
-  if (!jwksJson) return null
 
   const fromFile = readEgressSessionTokens(env, now)?.scopedVmToken
   const rawToken = fromFile || env.RADIUS_CLOUD_VM_TOKEN?.trim()
   if (!rawToken) return null
 
-  const expectedIssuer = env.RADIUS_CLOUD_VM_ISSUER?.trim() || DEFAULT_ISSUER
-  try {
-    return verifyScopedVmToken(rawToken, jwksJson, expectedIssuer, now())
-  } catch {
-    return null
+  const explicitJwksJson = env.RADIUS_CLOUD_VM_JWKS_JSON?.trim()
+  if (explicitJwksJson) {
+    const expectedIssuer = env.RADIUS_CLOUD_VM_ISSUER?.trim() || DEFAULT_ISSUER
+    try {
+      return verifyScopedVmToken(rawToken, explicitJwksJson, expectedIssuer, now())
+    } catch {
+      return null
+    }
   }
+
+  const explicitIssuer = env.RADIUS_CLOUD_VM_ISSUER?.trim()
+  for (const verifier of PINNED_CLOUD_VM_VERIFIERS) {
+    if (explicitIssuer && verifier.issuer !== explicitIssuer) continue
+    try {
+      return verifyScopedVmToken(rawToken, verifier.jwksJson, verifier.issuer, now())
+    } catch {
+      // Try next pinned verifier.
+    }
+  }
+  return null
 }
 
 export function hasScopedVmScope(claims: ScopedVmTokenClaims, scope: CloudVmScope): boolean {

@@ -82,6 +82,7 @@ export interface ExtensionCommandShortcutProvider {
   execute: (shortcut: ExtensionCommandShortcut) => void
 }
 let installed = false
+let cloudVmKeyboardCaptureActive = false
 let mainHandlersRef: BrowserShortcutMainHandlers = {}
 let extensionCommandShortcutProvider: ExtensionCommandShortcutProvider | null = null
 let unsubscribeKeybindingsChanged: (() => void) | null = null
@@ -126,6 +127,17 @@ function getBrowserShortcutKeyboardScopeWindow(): BrowserWindow | null {
     (isNativeBrowserSurfaceKeyboardScopeActive()
       ? getActiveNativeBrowserSurfaceOwnerWindow()
       : null)
+}
+
+/**
+ * Temporarily suspends all global browser shortcuts while the user is actively
+ * typing inside a Cloud Mac VM takeover surface so Cmd+T/W/L/K/R/etc. route to
+ * the remote macOS VM instead of the local Radius shell.
+ */
+export function setCloudVmKeyboardCapture(active: boolean): void {
+  if (cloudVmKeyboardCaptureActive === active) return
+  cloudVmKeyboardCaptureActive = active
+  if (installed) updateRegistration()
 }
 
 function dispatchShortcut(
@@ -315,7 +327,7 @@ function updateRegistration(): void {
   // Gate registration on browser-shell focus so we don't capture
   // (e.g.) Cmd+T inside another app's window when ours is in the
   // background.
-  const focusedIsBrowserShell = isFocusedBrowserShellWindow()
+  const focusedIsBrowserShell = !cloudVmKeyboardCaptureActive && isFocusedBrowserShellWindow()
   const actualFocusedBrowserShellWindow = getFocusedBrowserShellWindow()
   const nativeSurfaceOwner = getActiveNativeBrowserSurfaceOwnerWindow()
   const nativeSurfaceScopeActive = isNativeBrowserSurfaceKeyboardScopeActive()

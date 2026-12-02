@@ -86,6 +86,7 @@ export const CLOUD_VM_ATTACH_CONVERSATION_CHANNEL = 'browser-shell:cloud-vm:atta
 export const CLOUD_VM_DETACH_CONVERSATION_CHANNEL = 'browser-shell:cloud-vm:detach-conversation'
 export const CLOUD_VM_GET_MACHINE_CHANNEL = 'browser-shell:cloud-vm:get-machine'
 export const CLOUD_VM_SET_INITIAL_MACHINE_CHANNEL = 'browser-shell:cloud-vm:set-initial-machine'
+export const CLOUD_VM_SET_KEYBOARD_CAPTURE_CHANNEL = 'browser-shell:cloud-vm:set-keyboard-capture'
 
 export const CLOUD_VM_SESSION_CHANGED_EVENT = 'browser-shell:cloud-vm:session-changed'
 export const CLOUD_VM_MACHINE_CHANGED_EVENT = 'browser-shell:cloud-vm:machine-changed'

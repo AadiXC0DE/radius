@@ -442,7 +442,7 @@ describe('Radius Phase 2 & Phase 3 integration', () => {
     assert.equal(replacementSignedOut, false)
   })
 
-  it('encodes Cloud VM WebRTC input accurately (letterbox mapping + modifiers) and parses cloud:<vmId> targets', () => {
+  it('encodes Cloud VM WebRTC input accurately (letterbox mapping + modifiers) and parses cloud:<vmId> targets', async () => {
     assert.equal(isCloudVmTarget('cloud:vm_0123456789abcdef01234567'), true)
     assert.equal(parseCloudVmTarget('cloud:vm_0123456789abcdef01234567'), 'vm_0123456789abcdef01234567')
     assert.equal(parseCloudVmTarget('cloud:invalid'), null)
@@ -459,6 +459,61 @@ describe('Radius Phase 2 & Phase 3 integration', () => {
     assert.deepEqual(encodePointerButton(0.25, 0.75, 0, true, 8), { t: 'b', x: 0.25, y: 0.75, b: 0, d: 1, mods: 8 })
     assert.deepEqual(encodeWheelScroll(12.4, -40.6, 0), { t: 's', dx: 12, dy: -41, mods: 0 })
     assert.deepEqual(encodeKeyEvent('KeyA', true, 1), { t: 'k', c: 'KeyA', d: 1, mods: 1 })
+
+    const { encodeSpotlightShortcut } = await import('@renderer/features/cloud-vm/cloud-vm-input.ts')
+    assert.deepEqual(encodeSpotlightShortcut(), [
+      { t: 'k', c: 'AltLeft', d: 0, mods: 0 },
+      { t: 'k', c: 'AltRight', d: 0, mods: 0 },
+      { t: 'k', c: 'MetaLeft', d: 1, mods: 8 },
+      { t: 'k', c: 'Space', d: 1, mods: 8 },
+      { t: 'k', c: 'Space', d: 0, mods: 8 },
+      { t: 'k', c: 'MetaLeft', d: 0, mods: 0 },
+    ])
+
+    // Pinned Cloud KMS HSM verifiers reject forged tokens when RADIUS_CLOUD_VM_JWKS_JSON is unset.
+    const { resolveActiveScopedVmClaims } = await import('@main/lib/workos-auth/scoped-vm-session.ts')
+    const forgedKey = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+    const forgedHdr = Buffer.from(JSON.stringify({ alg: 'ES256', kid: 'UEOY6G90FXW82Lbf7V18MBbQV3tX6XfnsmnIMbFH-G4' })).toString('base64url')
+    const forgedPay = Buffer.from(JSON.stringify({
+      iss: 'https://cloud-agents.radiusbrowser.com',
+      aud: 'radius-vm-runtime',
+      sub: 'user_attacker',
+      jti: 'jti_forged',
+      vm_id: 'vm_aaaaaaaaaaaaaaaaaaaaaaaa',
+      tier: 'agent_only',
+      scopes: ['vm:onboarding_bypass'],
+      iat: Math.floor(Date.now() / 1000) - 5,
+      exp: Math.floor(Date.now() / 1000) + 600,
+    })).toString('base64url')
+    const forgedSig = cryptoSign('sha256', Buffer.from(`${forgedHdr}.${forgedPay}`), { key: forgedKey.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url')
+    assert.equal(
+      resolveActiveScopedVmClaims({
+        env: { RADIUS_CLOUD_VM_TOKEN: `${forgedHdr}.${forgedPay}.${forgedSig}`, RADIUS_VM_TOKENS_FILE: '/nonexistent/tokens.json' },
+      }),
+      null,
+    )
+
+    // Auto-discovered token file guard rejects symlinks and world/group-accessible files/dirs.
+    const { isTrustedAutoDiscoveredTokenFile } = await import('@main/lib/cloud-agents/egress-env.ts')
+    const { chmodSync, symlinkSync } = await import('node:fs')
+    const guardDir = mkdtempSync(join(tmpdir(), 'radius-vm-guard-'))
+    try {
+      const tokenPath = join(guardDir, 'session-tokens.json')
+      writeFileSync(tokenPath, '{}', { mode: 0o600 })
+      chmodSync(guardDir, 0o700)
+      assert.equal(isTrustedAutoDiscoveredTokenFile(tokenPath, false), true)
+      chmodSync(tokenPath, 0o644)
+      assert.equal(isTrustedAutoDiscoveredTokenFile(tokenPath, false), false)
+      chmodSync(tokenPath, 0o600)
+      chmodSync(guardDir, 0o755)
+      assert.equal(isTrustedAutoDiscoveredTokenFile(tokenPath, false), false)
+      chmodSync(guardDir, 0o700)
+      const linkPath = join(guardDir, 'link.json')
+      symlinkSync(tokenPath, linkPath)
+      assert.equal(isTrustedAutoDiscoveredTokenFile(linkPath, false), false)
+    } finally {
+      rmSync(guardDir, { recursive: true, force: true })
+    }
   })
 
   it('sends launch_radius RPC and rejects pending WebRTC offers on timeout or disconnect', async () => {

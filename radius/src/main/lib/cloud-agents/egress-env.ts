@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { dirname } from 'node:path'
 
 /**
  * Environment wiring for running Claude Code and Codex against the external
@@ -21,6 +22,37 @@ export interface EgressSessionTokens {
 }
 
 export const DEFAULT_VM_TOKENS_FILE = '/run/radius-vm/session-tokens.json'
+export const DEFAULT_MACOS_GUEST_VM_TOKENS_FILE = '/tmp/radius-vm/session-tokens.json'
+
+const TRUSTED_AUTO_DISCOVERED_EGRESS_ORIGINS = new Set([
+  'https://egress.radiusbrowser.com',
+  'https://egress-stg.example.com',
+])
+
+/**
+ * Verifies that an automatically discovered token bundle (not explicitly named
+ * via `RADIUS_VM_TOKENS_FILE`) is a regular file inside a regular directory
+ * owned by the current user (or root for `/run/radius-vm`) with zero group or
+ * world permission bits, preventing another local account on a shared Mac from
+ * planting a file under `/tmp` to redirect Codex or Claude requests.
+ */
+export function isTrustedAutoDiscoveredTokenFile(tokenFile: string, allowRootOwner = false): boolean {
+  try {
+    const dirStat = lstatSync(dirname(tokenFile))
+    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return false
+    const fileStat = lstatSync(tokenFile)
+    if (!fileStat.isFile() || fileStat.isSymbolicLink()) return false
+    if (typeof process.getuid === 'function') {
+      const uid = process.getuid()
+      const allowedOwner = (ownerUid: number) => ownerUid === uid || (allowRootOwner && ownerUid === 0)
+      if (!allowedOwner(dirStat.uid) || !allowedOwner(fileStat.uid)) return false
+      if ((dirStat.mode & 0o077) !== 0 || (fileStat.mode & 0o077) !== 0) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
 
 /**
  * Reads the short-lived rotated token bundle delivered by `radius-vm-agent`
@@ -30,30 +62,45 @@ export function readEgressSessionTokens(
   env: NodeJS.ProcessEnv = process.env,
   now: () => number = Date.now,
 ): EgressSessionTokens | null {
-  const tokenFile = env.RADIUS_VM_TOKENS_FILE?.trim() || DEFAULT_VM_TOKENS_FILE
-  try {
-    const raw = readFileSync(tokenFile, 'utf8')
-    const parsed = JSON.parse(raw) as Partial<EgressSessionTokens>
-    if (
-      typeof parsed.egressBaseUrl === 'string'
-      && parsed.egressBaseUrl.startsWith('https://')
-      && typeof parsed.proxyToken === 'string'
-      && parsed.proxyToken.length > 0
-      && typeof parsed.proxyTokenExpiresAt === 'number'
-      && parsed.proxyTokenExpiresAt > now() + 15_000
-    ) {
-      return {
-        egressBaseUrl: parsed.egressBaseUrl.replace(/\/$/, ''),
-        proxyToken: parsed.proxyToken,
-        proxyTokenExpiresAt: parsed.proxyTokenExpiresAt,
-        ...(typeof parsed.scopedVmToken === 'string' ? { scopedVmToken: parsed.scopedVmToken } : {}),
-        ...(typeof parsed.scopedVmTokenExpiresAt === 'number'
-          ? { scopedVmTokenExpiresAt: parsed.scopedVmTokenExpiresAt }
-          : {}),
-      }
+  const explicitFile = env.RADIUS_VM_TOKENS_FILE?.trim()
+  const candidates: Array<{ path: string; autoDiscovered: boolean; allowRootOwner: boolean }> = explicitFile
+    ? [{ path: explicitFile, autoDiscovered: false, allowRootOwner: true }]
+    : [
+        { path: DEFAULT_MACOS_GUEST_VM_TOKENS_FILE, autoDiscovered: true, allowRootOwner: false },
+        { path: DEFAULT_VM_TOKENS_FILE, autoDiscovered: true, allowRootOwner: true },
+      ]
+  for (const candidate of candidates) {
+    if (candidate.autoDiscovered && !isTrustedAutoDiscoveredTokenFile(candidate.path, candidate.allowRootOwner)) {
+      continue
     }
-  } catch {
-    // Not in a cloud VM or tmpfs bundle not present yet.
+    try {
+      const raw = readFileSync(candidate.path, 'utf8')
+      const parsed = JSON.parse(raw) as Partial<EgressSessionTokens>
+      if (
+        typeof parsed.egressBaseUrl === 'string'
+        && parsed.egressBaseUrl.startsWith('https://')
+        && typeof parsed.proxyToken === 'string'
+        && parsed.proxyToken.length > 0
+        && typeof parsed.proxyTokenExpiresAt === 'number'
+        && parsed.proxyTokenExpiresAt > now() + 15_000
+      ) {
+        const normalizedBaseUrl = parsed.egressBaseUrl.replace(/\/$/, '')
+        if (candidate.autoDiscovered && !TRUSTED_AUTO_DISCOVERED_EGRESS_ORIGINS.has(normalizedBaseUrl)) {
+          continue
+        }
+        return {
+          egressBaseUrl: normalizedBaseUrl,
+          proxyToken: parsed.proxyToken,
+          proxyTokenExpiresAt: parsed.proxyTokenExpiresAt,
+          ...(typeof parsed.scopedVmToken === 'string' ? { scopedVmToken: parsed.scopedVmToken } : {}),
+          ...(typeof parsed.scopedVmTokenExpiresAt === 'number'
+            ? { scopedVmTokenExpiresAt: parsed.scopedVmTokenExpiresAt }
+            : {}),
+        }
+      }
+    } catch {
+      // Not in a cloud VM or tmpfs bundle not present at this path yet.
+    }
   }
 
   const baseUrl = env.RADIUS_EGRESS_BASE_URL?.trim()?.replace(/\/$/, '')

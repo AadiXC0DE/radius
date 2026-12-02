@@ -1072,6 +1072,8 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
         requestOne(client, 'agent.cloudVmAction', { op: 'attachConversation', ...input }),
       detachConversation: (conversationId: string) =>
         requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'detachConversation', conversationId }),
+      setKeyboardCapture: (active: boolean) =>
+        requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'setKeyboardCapture', active }),
       onSessionChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession) => void) =>
         client.subscribe('agent.cloudVm', ['session'], (payload) =>
           callback(payload as import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession)),
