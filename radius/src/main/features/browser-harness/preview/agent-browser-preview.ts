@@ -10,7 +10,10 @@ import {
   BROWSER_HARNESS_PREVIEW_MAX_SIDE_PX,
   BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT,
 } from '@shared/browser-harness/preview-contracts'
-import { getNativeBrowserShellCursorPresentation } from '@main/features/native-shell/native-browser-shell'
+import {
+  getNativeBrowserShellCursorPresentation,
+  subscribeNativeBrowserShellPresentation,
+} from '@main/features/native-shell/native-browser-shell'
 
 import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
 import { browserSessions } from '../session/index.ts'
@@ -28,16 +31,34 @@ function isTabOnScreen(webContentsId: number): boolean {
 }
 
 const visibilityWatcher = new PreviewVisibilityWatcher({
+  visibilityOwner: (webContentsId) => getNativeBrowserShellCursorPresentation(webContentsId)?.sender ?? null,
   isVisible: (webContentsId) => {
     const wc = allWebContents.fromId(webContentsId)
     if (!wc || wc.isDestroyed()) return null
     return isTabOnScreen(webContentsId)
+  },
+  subscribeVisible: (webContentsId, onVisible) => {
+    const presentation = getNativeBrowserShellCursorPresentation(webContentsId)
+    // An existing off-screen owner still has a sender (only viewport is
+    // null). No presentation means the shell has not attached yet; retry it.
+    if (!presentation) return null
+    return subscribeNativeBrowserShellPresentation(presentation.sender, () => {
+      // A matching native viewport is positive evidence, including the
+      // unfocused member of a split. A null viewport can also mean that state
+      // and geometry revisions are briefly out of sync: do not turn every
+      // intermediate presentation notification into an off-screen event.
+      if (isTabOnScreen(webContentsId)) onVisible()
+    })
   },
   send: (lease, event) => {
     getBrowserHarnessTurn(lease)?.webContents.send(BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT, event)
   },
 })
 const JPEG_QUALITY = 70
+
+export function ownsAgentBrowserPreviewTargets(request: import('@shared/browser-harness/preview-contracts').BrowserHarnessPreviewResumeRequest): boolean {
+  return visibilityWatcher.ownsTargets(request)
+}
 
 async function captureSessionPage(context: RadiusAgentHostBrowserHarnessContext): Promise<PreviewCapture | null> {
   const page = browserSessions.peek(context)?.activePage

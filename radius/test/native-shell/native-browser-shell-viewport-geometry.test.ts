@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NativeBrowserShellViewportGeometryController } from '../../src/shared/native-shell/viewport-geometry-controller'
 
-import { resolveNativeBrowserShellViewportRect } from '../../src/main/features/native-shell/native-browser-shell-viewport-geometry.ts'
+import { resolveNativeBrowserShellViewportRect, resolveNativeBrowserShellPreviewVisibility } from '../../src/main/features/native-shell/native-browser-shell-viewport-geometry.ts'
 import { sanitizeNativeBrowserShellState } from '../../src/shared/native-shell/sanitize.ts'
 import {
   NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
@@ -75,6 +75,16 @@ function splitFixture() {
   }
   return { geometry, state }
 }
+
+test('preview resume distinguishes authoritative offscreen from unknown or mismatched geometry', () => {
+  const { state, geometry } = splitFixture()
+  assert.equal(resolveNativeBrowserShellPreviewVisibility(state, geometry, 2), true)
+  assert.equal(resolveNativeBrowserShellPreviewVisibility(state, geometry, 9), false)
+  assert.equal(resolveNativeBrowserShellPreviewVisibility(state, null, 9), null)
+  assert.equal(resolveNativeBrowserShellPreviewVisibility(state, { ...geometry, nativeLayoutRevision: 0 }, 9), null)
+  assert.equal(resolveNativeBrowserShellPreviewVisibility(state, { ...geometry, viewportVisibilityAuthoritative: false }, 9), null)
+  assert.equal(resolveNativeBrowserShellPreviewVisibility(state, { ...geometry, splitViewports: [] }, 2), null)
+})
 
 function manyPanes(ids: number[], revision = 7) {
   const base = splitFixture()

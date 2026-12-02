@@ -163,6 +163,10 @@ export const PREVIEW_VISIBILITY_POLL_MS = 250
 
 export type PreviewVisibilityWatcherDeps = {
   isVisible: (webContentsId: number) => boolean | null
+  /** Positive native presentation updates hide a tile without waiting for a poll. */
+  subscribeVisible?: (webContentsId: number, onVisible: () => void) => (() => void) | null
+  /** Stable identity of the shell sender; a moved target must rebind. */
+  visibilityOwner?: (webContentsId: number) => unknown
   send: (lease: RadiusAgentHostBrowserHarnessControlLease, event: BrowserHarnessPreviewVisibility) => void
   setInterval?: (callback: () => void, ms: number) => unknown
   clearInterval?: (handle: unknown) => void
@@ -173,12 +177,13 @@ type WatchedTurn = {
   conversationId: string
   /** webContentsId → visibility last reported to the renderer. */
   targets: Map<number, boolean>
+  subscriptions: Map<number, { owner: unknown; unsubscribe: () => void }>
 }
 
 /**
  * Tiles hide while their tab is on screen. Screenshots only report that when
- * the agent acts, so while a turn runs this polls each previewed tab and
- * reports when the user switches to it or away from it.
+ * the agent acts. Native presentation updates hide a tile as soon as its tab
+ * comes on screen; polling handles departures and targets without a shell.
  */
 export class PreviewVisibilityWatcher {
   private readonly turns = new Map<string, WatchedTurn>()
@@ -200,21 +205,28 @@ export class PreviewVisibilityWatcher {
     const key = leaseKey(lease)
     let turn = this.turns.get(key)
     if (!turn) {
-      turn = { lease, conversationId: frame.conversationId, targets: new Map() }
+      turn = { lease, conversationId: frame.conversationId, targets: new Map(), subscriptions: new Map() }
       this.turns.set(key, turn)
     }
-    turn.targets.set(frame.targetWebContentsId, frame.targetVisible)
+    const targetId = frame.targetWebContentsId
+    turn.targets.set(targetId, frame.targetVisible)
+    this.subscribe(turn, targetId)
     if (this.timer === null) this.timer = this.setIntervalFn(() => this.poll(), PREVIEW_VISIBILITY_POLL_MS)
   }
 
   end(lease: RadiusAgentHostBrowserHarnessControlLease | undefined): void {
     if (!lease?.requestId || !lease.turnId) return
-    this.turns.delete(leaseKey(lease))
+    const key = leaseKey(lease)
+    const turn = this.turns.get(key)
+    this.turns.delete(key)
+    if (turn) for (const subscription of turn.subscriptions.values()) subscription.unsubscribe()
     this.stopIfIdle()
   }
 
   reset(): void {
+    const turns = [...this.turns.values()]
     this.turns.clear()
+    for (const turn of turns) for (const subscription of turn.subscriptions.values()) subscription.unsubscribe()
     this.stopIfIdle()
   }
 
@@ -222,28 +234,76 @@ export class PreviewVisibilityWatcher {
     for (const turn of this.turns.values()) {
       for (const [webContentsId, reported] of turn.targets) {
         let visible: boolean | null
-        try { visible = this.deps.isVisible(webContentsId) } catch { visible = null }
-        // null: the tab is gone; its tile stays until the turn's stack goes.
-        if (visible === null) { turn.targets.delete(webContentsId); continue }
-        if (visible === reported) continue
-        turn.targets.set(webContentsId, visible)
-        try {
-          this.deps.send(turn.lease, {
-            conversationId: turn.conversationId,
-            requestId: turn.lease.requestId,
-            turnId: turn.lease.turnId,
-            targetWebContentsId: webContentsId,
-            targetVisible: visible,
-          })
-        } catch {
-          // The chat renderer may already be gone.
+        // A failed read is not evidence that the target was destroyed.
+        try { visible = this.deps.isVisible(webContentsId) } catch { continue }
+        // null explicitly means destroyed. Retire the cached tile too, so a
+        // resumed chat never keeps querying a target no longer authorized here.
+        if (visible === null) {
+          turn.targets.delete(webContentsId)
+          turn.subscriptions.get(webContentsId)?.unsubscribe()
+          turn.subscriptions.delete(webContentsId)
+          try {
+            this.deps.send(turn.lease, {
+              conversationId: turn.conversationId,
+              requestId: turn.lease.requestId,
+              turnId: turn.lease.turnId,
+              targetWebContentsId: webContentsId,
+              targetVisible: true,
+              targetClosed: true,
+            })
+          } catch { /* The owning chat may already be gone. */ }
+          continue
         }
+        this.subscribe(turn, webContentsId)
+        if (visible === reported) continue
+        this.report(turn, webContentsId, visible)
       }
     }
   }
 
   get watchedTurnCount(): number {
     return this.turns.size
+  }
+
+  ownsTargets(request: { conversationId: string; requestId: string; turnId: string; targets: number[] }): boolean {
+    return [...this.turns.values()].some(turn => turn.conversationId === request.conversationId
+      && turn.lease.requestId === request.requestId && turn.lease.turnId === request.turnId
+      && request.targets.every(id => turn.targets.has(id)))
+  }
+
+  private subscribe(turn: WatchedTurn, targetId: number): void {
+    if (!this.deps.subscribeVisible) return
+    const owner = this.deps.visibilityOwner?.(targetId)
+    const existing = turn.subscriptions.get(targetId)
+    if (existing && existing.owner === owner) return
+    existing?.unsubscribe()
+    turn.subscriptions.delete(targetId)
+    const unsubscribe = this.deps.subscribeVisible(targetId, () => {
+      if (this.turns.get(leaseKey(turn.lease)) !== turn || !turn.targets.has(targetId)) return
+      if (this.deps.visibilityOwner?.(targetId) !== owner) {
+        this.subscribe(turn, targetId)
+        return
+      }
+      this.report(turn, targetId, true)
+    })
+    // No owner yet is not a subscription. Later frames and polls retry it.
+    if (unsubscribe) turn.subscriptions.set(targetId, { owner, unsubscribe })
+  }
+
+  private report(turn: WatchedTurn, webContentsId: number, visible: boolean): void {
+    if (turn.targets.get(webContentsId) === visible) return
+    turn.targets.set(webContentsId, visible)
+    try {
+      this.deps.send(turn.lease, {
+        conversationId: turn.conversationId,
+        requestId: turn.lease.requestId,
+        turnId: turn.lease.turnId,
+        targetWebContentsId: webContentsId,
+        targetVisible: visible,
+      })
+    } catch {
+      // The chat renderer may already be gone.
+    }
   }
 
   private stopIfIdle(): void {

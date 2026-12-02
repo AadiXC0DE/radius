@@ -1032,6 +1032,8 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
     resolveChatApplicationIcon: existingBrowserShell.resolveChatApplicationIcon ?? agent.resolveApplicationIcon,
     // Preview frames land in the host renderer, which forwards this chat's.
     browserHarnessPreview: existingBrowserShell.browserHarnessPreview ?? {
+      resumeVisibility: (request: import('@shared/browser-harness/preview-contracts').BrowserHarnessPreviewResumeRequest) =>
+        requestOne<import('@shared/browser-harness/preview-contracts').BrowserHarnessPreviewResumeResponse | null>(client, 'agent.resumeBrowserPreview', request),
       onFrame: (callback: (frame: BrowserHarnessPreviewFrame) => void) =>
         client.subscribe('agent.browserPreview', ['frame'], (payload) => callback(payload as BrowserHarnessPreviewFrame)),
       onEnd: (callback: (event: BrowserHarnessPreviewEnd) => void) =>

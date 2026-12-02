@@ -202,6 +202,7 @@ export const RADIUS_CORE_REQUEST_PATHS = [
   'agent.resolveQuestion',
   'agent.resolveApplicationIcon',
   'agent.focusBrowserPreviewTarget',
+  'agent.resumeBrowserPreview',
   'agent.cloudVmAction',
   'projectGit.status',
   'projectGit.branchDiff',

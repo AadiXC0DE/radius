@@ -8,6 +8,21 @@ function copyRect(rect: NativeBrowserShellRect): NativeBrowserShellRect {
   return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
+/** Distinguish a coherent off-screen target from a temporarily unknown layout. */
+export function resolveNativeBrowserShellPreviewVisibility(
+  state: NativeBrowserShellState,
+  geometry: NativeBrowserShellGeometry | null,
+  targetWebContentsId: number,
+): boolean | null {
+  if (!geometry || geometry.shellId !== state.shellId
+    || geometry.nativeLayoutRevision !== state.nativeLayoutRevision
+    || !geometry.viewportVisibilityAuthoritative
+    || (state.singlePaneLayout.enabled && geometry.layoutRevision !== state.singlePaneLayout.layoutRevision)) return null
+  if (!geometry.visibleViewportTargetWebContentsIds.includes(targetWebContentsId)) return false
+  // Positive membership without matching viewport geometry is still unknown.
+  return resolveNativeBrowserShellViewportRect(state, geometry, targetWebContentsId, { includeUnfocused: true }) ? true : null
+}
+
 function flattenLeaves(
   node: NativeBrowserShellState['splitLayout']['slots'][number]['root'],
 ): Array<{ cellId: string; tabId: number }> {

@@ -1,4 +1,6 @@
 import * as React from 'react'
+import { flushSync } from 'react-dom'
+import { PreviewResumeGate } from './preview-resume-gate'
 
 import type {
   BrowserHarnessPreviewEnd,
@@ -29,7 +31,7 @@ export type AgentBrowserPreviewEntry = {
 
 type Listener = () => void
 
-function turnKey(frame: BrowserHarnessPreviewFrame): string {
+function turnKey(frame: Pick<BrowserHarnessPreviewFrame, 'requestId' | 'turnId'>): string {
   return `${frame.requestId}:${frame.turnId}`
 }
 
@@ -37,6 +39,8 @@ export class AgentBrowserPreviewStore {
   private readonly entries = new Map<string, AgentBrowserPreviewEntry>()
   /** conversationId → the turn the user closed the preview for. */
   private readonly dismissedTurns = new Map<string, string>()
+  /** Prevent a queued screenshot from resurrecting a target retired by main. */
+  private readonly closedTargets = new Map<string, { turn: string; targets: Set<number> }>()
   private readonly lingerTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly listeners = new Set<Listener>()
   private version = 0
@@ -45,6 +49,9 @@ export class AgentBrowserPreviewStore {
 
   pushFrame(frame: BrowserHarnessPreviewFrame): void {
     if (!frame?.conversationId || typeof frame.dataUrl !== 'string' || !frame.dataUrl.startsWith('data:image/')) return
+    const closed = this.closedTargets.get(frame.conversationId)
+    if (closed?.turn === turnKey(frame) && closed.targets.has(frame.targetWebContentsId)) return
+    if (closed && closed.turn !== turnKey(frame)) this.closedTargets.delete(frame.conversationId)
     const current = this.entries.get(frame.conversationId)
     // A new turn starts a fresh stack: only tabs it drives belong in it.
     const sameTurn = current !== undefined && turnKey(current.frame) === turnKey(frame)
@@ -66,6 +73,9 @@ export class AgentBrowserPreviewStore {
   }
 
   endTurn(event: BrowserHarnessPreviewEnd): void {
+    for (const [conversationId, closed] of this.closedTargets) {
+      if (closed.turn === turnKey(event)) this.closedTargets.delete(conversationId)
+    }
     for (const [conversationId, entry] of this.entries) {
       if (entry.frame.turnId !== event.turnId || entry.frame.requestId !== event.requestId) continue
       if (entry.ended) continue
@@ -84,12 +94,28 @@ export class AgentBrowserPreviewStore {
     }
   }
 
-  /** The user switched to or away from a previewed tab between screenshots. */
+  /** Main reports presentation changes or retires a destroyed target. */
   setTargetVisible(event: BrowserHarnessPreviewVisibility): void {
     const entry = event?.conversationId ? this.entries.get(event.conversationId) : undefined
     if (!entry || entry.frame.requestId !== event.requestId || entry.frame.turnId !== event.turnId) return
     const tile = entry.tiles.find((candidate) => candidate.targetWebContentsId === event.targetWebContentsId)
-    if (!tile || tile.targetVisible === event.targetVisible) return
+    if (!tile) return
+    if (event.targetClosed) {
+      const closed = this.closedTargets.get(event.conversationId) ?? { turn: turnKey(event), targets: new Set<number>() }
+      closed.targets.add(event.targetWebContentsId)
+      this.closedTargets.set(event.conversationId, closed)
+      const tiles = entry.tiles.filter(candidate => candidate !== tile)
+      if (tiles.length) {
+        const frame = tiles.reduce((latest, candidate) => candidate.sequence > latest.sequence ? candidate : latest)
+        this.entries.set(event.conversationId, { ...entry, tiles, frame })
+      } else {
+        this.clearLinger(event.conversationId)
+        this.entries.delete(event.conversationId)
+      }
+      this.emit()
+      return
+    }
+    if (tile.targetVisible === event.targetVisible) return
     const updated = { ...tile, targetVisible: event.targetVisible }
     this.entries.set(event.conversationId, {
       ...entry,
@@ -127,12 +153,14 @@ export class AgentBrowserPreviewStore {
   }
 
   getVersion = (): number => this.version
+  notifyPresentationChanged = (): void => { this.emit() }
 
   reset(): void {
     for (const timer of this.lingerTimers.values()) clearTimeout(timer)
     this.lingerTimers.clear()
     this.entries.clear()
     this.dismissedTurns.clear()
+    this.closedTargets.clear()
     this.emit()
   }
 
@@ -151,6 +179,8 @@ export class AgentBrowserPreviewStore {
 export const agentBrowserPreviewStore = new AgentBrowserPreviewStore()
 
 let installed = false
+let resumeGate: PreviewResumeGate | null = null
+let resumeConversation: string | null = null
 
 /** Subscribe the window's preview stream once; safe to call from every chat surface. */
 export function installAgentBrowserPreviewBridge(store = agentBrowserPreviewStore): void {
@@ -158,19 +188,65 @@ export function installAgentBrowserPreviewBridge(store = agentBrowserPreviewStor
   const api = typeof window === 'undefined' ? undefined : window.browserShell?.browserHarnessPreview
   if (!api) return
   installed = true
-  api.onFrame((frame) => store.pushFrame(frame))
-  api.onEnd((event) => store.endTurn(event))
-  api.onVisibility?.((event) => store.setTargetVisible(event))
+  // Only the full-page shim exposes resumeVisibility. Sidechat is unchanged.
+  if (api.resumeVisibility && typeof document !== 'undefined') {
+    const query = api.resumeVisibility
+    const style = document.createElement('style')
+    style.textContent = 'html[data-agent-preview-suspended] [data-agent-browser-pip-layer]{visibility:hidden!important}'
+    document.head.append(style)
+    resumeGate = new PreviewResumeGate({
+      read: () => {
+        const conversationId = resumeConversation
+        const entry = store.get(conversationId)
+        return entry && conversationId && !entry.ended ? { conversationId, requestId: entry.frame.requestId, turnId: entry.frame.turnId,
+          targets: entry.tiles.map(tile => tile.targetWebContentsId).sort((a, b) => a - b) } : null
+      },
+      query,
+      apply: (identity, response) => {
+        for (const target of response.targets) if (target.targetVisible !== null) store.setTargetVisible({ ...identity, ...target, targetVisible: target.targetVisible })
+      },
+      changed: blocked => {
+        if (blocked) {
+          document.documentElement.setAttribute('data-agent-preview-suspended', '')
+          store.notifyPresentationChanged()
+        } else {
+          // Commit the fresh tile projection before lifting the DOM shield.
+          flushSync(() => store.notifyPresentationChanged())
+          document.documentElement.removeAttribute('data-agent-preview-suspended')
+        }
+      },
+    })
+    const visibility = () => resumeGate?.setVisible(document.visibilityState !== 'hidden')
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pagehide', () => resumeGate?.setVisible(false))
+    window.addEventListener('pageshow', visibility)
+    visibility()
+  }
+  api.onFrame((frame) => {
+    store.pushFrame(frame)
+    // Normal live screenshot updates need no document-resume barrier.
+    resumeGate?.identityChanged()
+  })
+  api.onEnd((event) => { store.endTurn(event); if (resumeGate?.blocked) resumeGate.refresh() })
+  api.onVisibility?.((event) => { store.setTargetVisible(event); if (resumeGate?.blocked) resumeGate.refresh() })
 }
 
 export function useAgentBrowserPreview(conversationId: string | null | undefined): {
   entry: AgentBrowserPreviewEntry | null
   dismissed: boolean
+  suspended: boolean
 } {
-  React.useEffect(() => { installAgentBrowserPreviewBridge() }, [])
+  React.useLayoutEffect(() => {
+    installAgentBrowserPreviewBridge()
+    if (!resumeGate) return undefined
+    resumeConversation = conversationId ?? null
+    resumeGate.refresh()
+    return () => { resumeConversation = null; resumeGate?.refresh() }
+  }, [conversationId])
   React.useSyncExternalStore(agentBrowserPreviewStore.subscribe, agentBrowserPreviewStore.getVersion)
   return {
     entry: agentBrowserPreviewStore.get(conversationId),
     dismissed: agentBrowserPreviewStore.isDismissed(conversationId),
+    suspended: Boolean(resumeGate?.blocked),
   }
 }

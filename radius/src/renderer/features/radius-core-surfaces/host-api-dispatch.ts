@@ -108,6 +108,7 @@ const chatConversationScopedPaths = new Set<string>([
   'agent.replyToPlan',
   'agent.resolveQuestion',
   'agent.focusBrowserPreviewTarget',
+  'agent.resumeBrowserPreview',
   'agent.cloudVmAction',
 ])
 
@@ -788,6 +789,21 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
     const conversationId = toStringValue(request.conversationId)
     if (webContentsId === null || !agentBrowserPreviewStore.showsTarget(conversationId, webContentsId)) return false
     return await rendererAgentTabsBridgeService.focusTabByWebContentsId(webContentsId)
+  }
+  if (path === 'agent.resumeBrowserPreview') {
+    const request = toRecord(scopedArgs[0])
+    const conversationId = toStringValue(request.conversationId)
+    const entry = agentBrowserPreviewStore.get(conversationId)
+    const targets = request.targets
+    if (scope?.surfaceName !== 'chat' || !Number.isSafeInteger(scope.webContentsId)
+      || !entry || entry.ended || entry.frame.requestId !== request.requestId || entry.frame.turnId !== request.turnId
+      || !Array.isArray(targets) || targets.length === 0 || targets.length > 6
+      || targets.some(id => !Number.isSafeInteger(id) || !agentBrowserPreviewStore.showsTarget(conversationId, id))) return null
+    return await browserShell.browserHarnessPreview?.queryVisibility?.({
+      epoch: request.epoch as number, conversationId,
+      requestId: entry.frame.requestId, turnId: entry.frame.turnId,
+      targets, chatWebContentsId: scope.webContentsId as number,
+    }) ?? null
   }
   if (path === 'agent.cloudVmAction') {
     const cloudVms = browserShell.cloudVms

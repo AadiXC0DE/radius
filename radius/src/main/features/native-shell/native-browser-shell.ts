@@ -64,7 +64,7 @@ import type {
   NativeTearOutTargetPresentationEvent,
   TearOutTargetBarLayoutRequest,
 } from '@shared/tabs/tab-tearout'
-import { resolveNativeBrowserShellViewportRect } from './native-browser-shell-viewport-geometry'
+import { resolveNativeBrowserShellViewportRect, resolveNativeBrowserShellPreviewVisibility } from './native-browser-shell-viewport-geometry'
 import { resolvePageWindowDragRect } from '../window/page-window-drag-policy'
 import {
   NativeBrowserShellViewportFocusController,
@@ -193,6 +193,30 @@ export function getNativeBrowserShellCursorPresentation(targetWebContentsId: num
     }
   }
   return null
+}
+
+/** A resumed chat must itself be authoritatively presented before answering. */
+export function getNativeBrowserShellPreviewResumeSnapshot(sender: WebContents, chatId: number, targetIds: number[]) {
+  const chat = getNativeBrowserShellCursorPresentation(chatId)
+  if (!chat?.viewport || chat.sender !== sender) return null
+  const revisions: string[] = []
+  const targets = targetIds.map(targetWebContentsId => {
+    const owner = [...owners.values()].find(candidate => !candidate.sourceWindow.isDestroyed()
+      && !candidate.sender.isDestroyed()
+      && candidate.sourceWindow.getBrowserTabs().some(tab => tab.webContents?.id === targetWebContentsId))
+    if (!owner) return { targetWebContentsId, targetVisible: null }
+    const geometry = owner.latestGeometry
+    const known = resolveNativeBrowserShellPreviewVisibility(owner.state, geometry, targetWebContentsId)
+    if (known === null || !geometry) return { targetWebContentsId, targetVisible: null }
+    revisions.push(`${owner.sender.id}:${owner.state.revision}:${geometry.nativeLayoutRevision}:${geometry.sequence}`)
+    const presented = activeProfileSpaceWindow(owner.sourceWindow) === owner.sourceWindow
+      && profileSpaceHost(owner.sourceWindow).isVisible() && !profileSpaceHost(owner.sourceWindow).isMinimized()
+    return { targetWebContentsId, targetVisible: presented && known }
+  })
+  const chatOwner = ownerForSender(sender)
+  if (!chatOwner?.latestGeometry) return null
+  revisions.unshift(`${sender.id}:${chatOwner.state.revision}:${chatOwner.latestGeometry.sequence}`)
+  return { revision: revisions.join('/'), targets }
 }
 
 /**

@@ -319,12 +319,55 @@ test('visibility watcher reports when a previewed tab comes on or leaves the scr
   tick!()
   assert.deepEqual(sent.map((event) => [event.targetWebContentsId, event.targetVisible]), [[11, true]])
   onScreen.set(11, false)
-  onScreen.set(12, null) // tab closed: stop watching it, report nothing
+  onScreen.set(12, null) // tab closed: stop watching and retire its cached tile
   tick!()
-  assert.deepEqual(sent.map((event) => [event.targetWebContentsId, event.targetVisible]), [[11, true], [11, false]])
+  assert.deepEqual(sent.map((event) => [event.targetWebContentsId, event.targetVisible]), [[11, true], [11, false], [12, true]])
+  assert.equal(sent.at(-1)?.targetClosed, true)
+  tick!()
+  assert.equal(sent.length, 3, 'retirement is sent only once')
   watcher.end(lease)
   assert.equal(watcher.watchedTurnCount, 0)
   assert.equal(cleared, true, 'polling stops once no turn is watched')
+})
+
+test('trusted closed-target updates preserve other tiles and fence late frames and other turns', () => {
+  const store = new AgentBrowserPreviewStore()
+  const first = frame({ targetWebContentsId: 11, sequence: 1 })
+  const second = frame({ targetWebContentsId: 12, sequence: 2 })
+  store.pushFrame(first); store.pushFrame(second)
+  const closed: BrowserHarnessPreviewVisibility = { ...second, targetVisible: true, targetClosed: true }
+  store.setTargetVisible({ ...closed, turnId: 'foreign' })
+  store.setTargetVisible({ ...closed, requestId: 'foreign' })
+  store.setTargetVisible({ ...closed, conversationId: 'foreign' })
+  assert.equal(store.get(first.conversationId)?.tiles.length, 2)
+  store.setTargetVisible(closed)
+  assert.deepEqual(store.get(first.conversationId)?.tiles.map(tile => tile.targetWebContentsId), [11])
+  assert.equal(store.get(first.conversationId)?.frame.targetWebContentsId, 11)
+  store.pushFrame({ ...second, sequence: 99 })
+  assert.equal(store.showsTarget(first.conversationId, 12), false, 'queued frame cannot restore retired tile')
+  store.setTargetVisible({ ...closed, targetWebContentsId: 11 })
+  assert.equal(store.get(first.conversationId), null)
+  store.pushFrame({ ...first, sequence: 100 })
+  assert.equal(store.get(first.conversationId), null, 'all-closed stacks retain their turn fence')
+  store.endTurn({ ...first })
+  store.pushFrame({ ...second, turnId: 'next', requestId: 'next', sequence: 1 })
+  assert.equal(store.showsTarget(first.conversationId, 12), true, 'a new turn has independent target scope')
+  store.reset()
+})
+
+test('a visibility read failure does not retire or deauthorize a live target', () => {
+  let fail = true
+  const sent: BrowserHarnessPreviewVisibility[] = []
+  const watcher = new PreviewVisibilityWatcher({ isVisible: () => { if (fail) throw Error('temporary'); return true },
+    send: (_lease, event) => sent.push(event), setInterval: () => 1, clearInterval: () => {} })
+  watcher.noteFrame(lease, frame({ targetWebContentsId: 11, targetVisible: false }))
+  watcher.poll()
+  assert.equal(watcher.ownsTargets({ ...frame(), targets: [11] }), true)
+  assert.equal(sent.length, 0)
+  fail = false; watcher.poll()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0]?.targetVisible, true); assert.equal(sent[0]?.targetClosed, undefined)
+  watcher.end(lease)
 })
 
 test('store applies visibility updates to the matching tile of the current turn only', () => {

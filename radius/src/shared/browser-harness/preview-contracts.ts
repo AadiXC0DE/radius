@@ -7,6 +7,22 @@
 export const BROWSER_HARNESS_PREVIEW_FRAME_EVENT = 'browser-shell:browser-harness-preview:frame'
 export const BROWSER_HARNESS_PREVIEW_END_EVENT = 'browser-shell:browser-harness-preview:end'
 export const BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT = 'browser-shell:browser-harness-preview:visibility'
+export const BROWSER_HARNESS_PREVIEW_RESUME_CHANNEL = 'browser-shell:browser-harness-preview:resume'
+
+export type BrowserHarnessPreviewResumeRequest = {
+  epoch: number
+  conversationId: string
+  requestId: string
+  turnId: string
+  targets: number[]
+}
+
+export type BrowserHarnessPreviewResumeResponse = {
+  epoch: number
+  /** Null is unknown, never permission to show a cached preview. */
+  revision: string | null
+  targets: Array<{ targetWebContentsId: number; targetVisible: boolean | null }>
+}
 
 export type BrowserHarnessPreviewFrame = {
   conversationId: string
@@ -42,6 +58,8 @@ export type BrowserHarnessPreviewVisibility = {
   turnId: string
   targetWebContentsId: number
   targetVisible: boolean
+  /** Trusted main-process retirement; remove the tile, not just its visibility. */
+  targetClosed?: true
 }
 
 export const BROWSER_HARNESS_PREVIEW_MAX_SIDE_PX = 960

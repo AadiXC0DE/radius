@@ -376,6 +376,7 @@ export const CORONA_DOMAIN_REGISTRY = {
       resolveQuestion: 'agent.resolveQuestion',
       resolveApplicationIcon: 'agent.resolveApplicationIcon',
       focusBrowserPreviewTarget: 'agent.focusBrowserPreviewTarget',
+      resumeBrowserPreview: 'agent.resumeBrowserPreview',
       cloudVmAction: 'agent.cloudVmAction',
     },
     subscriptions: {

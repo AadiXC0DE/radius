@@ -2664,6 +2664,10 @@ declare global {
 
       /** Downscaled frames of the tab a chat's agent is driving (see preview-contracts). */
       browserHarnessPreview?: {
+        /** Host-only query; the page bridge stamps its own WebContents id. */
+        queryVisibility?: (request: import('@shared/browser-harness/preview-contracts').BrowserHarnessPreviewResumeRequest & { chatWebContentsId: number }) => Promise<import('@shared/browser-harness/preview-contracts').BrowserHarnessPreviewResumeResponse | null>
+        /** Present only on full-page chat, never the sidechat host. */
+        resumeVisibility?: (request: import('@shared/browser-harness/preview-contracts').BrowserHarnessPreviewResumeRequest) => Promise<import('@shared/browser-harness/preview-contracts').BrowserHarnessPreviewResumeResponse | null>
         onFrame: (
           callback: (event: BrowserHarnessPreviewFrame) => void,
         ) => () => void

@@ -16,6 +16,9 @@ import {
   BROWSER_HARNESS_PREVIEW_END_EVENT,
   BROWSER_HARNESS_PREVIEW_FRAME_EVENT,
   BROWSER_HARNESS_PREVIEW_VISIBILITY_EVENT,
+  BROWSER_HARNESS_PREVIEW_RESUME_CHANNEL,
+  type BrowserHarnessPreviewResumeRequest,
+  type BrowserHarnessPreviewResumeResponse,
   type BrowserHarnessPreviewEnd,
   type BrowserHarnessPreviewFrame,
   type BrowserHarnessPreviewVisibility,
@@ -73,6 +76,8 @@ export const browserHarnessCursorApi = {
 }
 
 export const browserHarnessPreviewApi = {
+  queryVisibility: (request: BrowserHarnessPreviewResumeRequest & { chatWebContentsId: number }) =>
+    ipcRenderer.invoke(BROWSER_HARNESS_PREVIEW_RESUME_CHANNEL, request) as Promise<BrowserHarnessPreviewResumeResponse | null>,
   onFrame: (callback: (event: BrowserHarnessPreviewFrame) => void) => {
     const handler = (_event: IpcRendererEvent, payload: BrowserHarnessPreviewFrame) => {
       callback(payload)

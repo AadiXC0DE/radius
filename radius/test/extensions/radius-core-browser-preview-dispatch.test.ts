@@ -4,14 +4,36 @@ import test from 'node:test'
 import {
   type RadiusCoreSurfaceScope,
   subscribeRadiusCoreBrowserShellPath,
+  invokeRadiusCoreBrowserShellPath,
 } from '../../src/renderer/features/radius-core-surfaces/host-api-dispatch'
 import type {
   BrowserHarnessPreviewEnd,
   BrowserHarnessPreviewFrame,
   BrowserHarnessPreviewVisibility,
 } from '../../src/shared/browser-harness/preview-contracts'
+import { agentBrowserPreviewStore } from '../../src/renderer/features/browser-harness/agent-browser-preview-store'
 
 const path = 'agent.browserPreview'
+
+test('resume query stamps the chat owner and rejects foreign targets or turns', async () => {
+  const { restore } = installFakeWindow()
+  const queries: unknown[] = []
+  try {
+    window.browserShell.browserHarnessPreview!.queryVisibility = async request => { queries.push(request); return null }
+    agentBrowserPreviewStore.pushFrame(frame('chat:mine'))
+    const scope: RadiusCoreSurfaceScope = { surfaceName: 'chat', chatConversationId: 'chat:mine', webContentsId: 100 }
+    const request = { conversationId: 'forged', requestId: 'request-1', turnId: 'turn-1', targets: [7], epoch: 4, chatWebContentsId: 999 }
+    await invokeRadiusCoreBrowserShellPath('agent.resumeBrowserPreview', [request], scope)
+    assert.deepEqual(queries, [{ conversationId: 'chat:mine', requestId: 'request-1', turnId: 'turn-1', targets: [7], epoch: 4, chatWebContentsId: 100 }])
+    for (const override of [{ targets: [8] }, { turnId: 'foreign' }, { targets: [] }]) {
+      assert.equal(await invokeRadiusCoreBrowserShellPath('agent.resumeBrowserPreview', [{ ...request, ...override }], scope), null)
+    }
+    assert.equal(queries.length, 1)
+    agentBrowserPreviewStore.endTurn({ conversationId: 'chat:mine', requestId: 'request-1', turnId: 'turn-1' })
+    assert.equal(await invokeRadiusCoreBrowserShellPath('agent.resumeBrowserPreview', [request], scope), null)
+    assert.equal(queries.length, 1, 'ended turns cannot query during their linger')
+  } finally { agentBrowserPreviewStore.reset(); restore() }
+})
 
 type PreviewListeners = {
   frame: Set<(frame: BrowserHarnessPreviewFrame) => void>
@@ -92,11 +114,14 @@ test('a new chat page that subscribed before it had a conversation still gets it
     emitTo(listeners.frame, mine)
     emitTo(listeners.frame, frame('chat:someone-else', 3))
     emitTo(listeners.visibility, visibility)
+    const retired: BrowserHarnessPreviewVisibility = { ...visibility, targetClosed: true }
+    emitTo(listeners.visibility, retired)
     emitTo(listeners.visibility, { ...visibility, conversationId: 'chat:someone-else' })
+    emitTo(listeners.visibility, { ...retired, conversationId: 'chat:someone-else' })
     emitTo(listeners.end, end)
     emitTo(listeners.end, { ...end, conversationId: 'chat:someone-else' })
     assert.deepEqual(received.frame, [mine])
-    assert.deepEqual(received.visibility, [visibility])
+    assert.deepEqual(received.visibility, [visibility, retired], 'trusted retirement follows the same conversation-scoped bridge')
     assert.deepEqual(received.end, [end])
 
     // The host's own preview store also listens (installed once per window),

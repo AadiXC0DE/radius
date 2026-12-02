@@ -79,7 +79,7 @@ const STACK_VISIBLE_BEHIND = 2
 /** Codex's appear/disappear: scale from 0.72, fade, and an 18 px blur that clears. */
 const APPEAR_SCALE = 0.72
 const APPEAR_BLUR_PX = 18
-const APPEAR_MS = 300
+const APPEAR_MS = RADIUS_INTERACTION_DURATION_MS
 const GLASS = 'bg-black/45 text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255,0.18)] backdrop-blur-md'
 
 /**
@@ -91,7 +91,7 @@ const GLASS = 'bg-black/45 text-white shadow-[inset_0_0_0_0.5px_rgba(255,255,255
  * front tile to open its tab, or close it until the next browser turn.
  */
 export function AgentBrowserPip({ conversationId }: { conversationId: string | null | undefined }) {
-  const { entry, dismissed } = useAgentBrowserPreview(conversationId)
+  const { entry, dismissed, suspended } = useAgentBrowserPreview(conversationId)
   const layerRef = React.useRef<HTMLDivElement | null>(null)
   const samplesRef = React.useRef<PipSample[]>([])
   const [layer, setLayer] = React.useState<PipSize>({ width: 0, height: 0 })
@@ -119,7 +119,7 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
   // Tabs already on screen need no preview. The stack keeps the order the
   // agent first touched tabs in; a tab the user brings forward moves to the
   // front and the rest keep their order (Codex's promote-to-lead).
-  const shown = (entry?.tiles ?? []).filter((tile) => !tile.targetVisible)
+  const shown = suspended ? [] : (entry?.tiles ?? []).filter((tile) => !tile.targetVisible)
   const led = leadIds
     .map((id) => shown.find((tile) => tile.targetWebContentsId === id))
     .filter((tile): tile is BrowserHarnessPreviewFrame => Boolean(tile))
@@ -131,11 +131,28 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
   const restingOrigin = pipOrigin(placement.corner, layer, size)
   const origin = dragOrigin ?? restingOrigin
   const visible = Boolean(frame) && !dismissed && layer.width > 0 && size.width > 0
-  if (visible) lastShownRef.current = { tiles, size, origin }
+  // A live page replaces its preview immediately, not after an exit fade.
+  // Also prune a retained dismissal snapshot so a later visibility event
+  // cannot leave (or resurrect) a duplicate tile while the stack exits.
+  let exitSnapshot = suspended ? null : lastShownRef.current
+  if (exitSnapshot && entry) {
+    const retained = exitSnapshot.tiles.filter((tile) => !entry.tiles.some((current) => (
+      current.requestId === tile.requestId && current.turnId === tile.turnId
+      && current.targetWebContentsId === tile.targetWebContentsId && current.targetVisible
+    )))
+    exitSnapshot = retained.length ? { ...exitSnapshot, tiles: retained } : null
+  }
+  const committedSnapshot = visible ? { tiles, size, origin } : exitSnapshot
+  React.useLayoutEffect(() => { lastShownRef.current = committedSnapshot })
+  const hasExitSnapshot = committedSnapshot !== null
 
   // Presence: animate in on the first frame, out when the turn's stack goes
   // away or is closed, keeping the last tiles on screen while they leave.
   React.useEffect(() => {
+    if (!visible && !hasExitSnapshot) {
+      if (phase !== 'hidden') setPhase('hidden')
+      return undefined
+    }
     if (visible) {
       if (phase === 'hidden' || phase === 'leaving') {
         setPhase('entering')
@@ -154,7 +171,7 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
     if (phase !== 'leaving') return undefined
     const timer = setTimeout(() => setPhase('hidden'), APPEAR_MS)
     return () => clearTimeout(timer)
-  }, [visible, phase])
+  }, [visible, phase, hasExitSnapshot])
 
   // Picks last for the turn; the next turn starts from the agent's order.
   const turnId = entry?.frame.turnId
@@ -271,7 +288,7 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
   const rendered = visible || phase !== 'hidden'
   const leaving = !visible && rendered
   const present = visible && phase === 'shown'
-  const snapshot = visible ? null : lastShownRef.current
+  const snapshot = visible ? null : exitSnapshot
   const renderedTiles = snapshot?.tiles ?? tiles
   const renderedFrame = renderedTiles[0] ?? null
   const renderedSize = snapshot?.size ?? size
