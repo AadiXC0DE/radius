@@ -1,10 +1,19 @@
 import * as React from 'react'
-import { Check, ChevronDown, Cloud, Laptop, LoaderCircle, Plus } from 'lucide-react'
+import { Check, ChevronDown, Cloud, KeyRound, Laptop, LoaderCircle, Plus } from 'lucide-react'
 
-import type { CloudMachineOption, ConversationMachineState } from '@shared/cloud-agents/viewer-contracts'
+import type {
+  CloudEnvReviewDraft,
+  CloudEnvSaveItem,
+  CloudEnvStatusSummary,
+  CloudMachineOption,
+  ConversationMachineState,
+} from '@shared/cloud-agents/viewer-contracts'
+import { CloudEnvReviewModal } from './cloud-env-review-modal'
 
 export interface ChatMachineDropdownProps {
   conversationId: string | null | undefined
+  /** Local project folder path (used to scan `.env*` files for Cloud Environment review). */
+  projectPath?: string | null
   /** True once at least one turn has been sent in this conversation. */
   hasMessages: boolean
   /** Sends a prompt to the running agent so the agent itself handles moving work cleanly. */
@@ -32,6 +41,7 @@ function stateHint(state: CloudMachineOption['state']): string | null {
  */
 export function ChatMachineDropdown({
   conversationId,
+  projectPath,
   hasMessages,
   onRequestAgentSwitch,
   onBusyChange,
@@ -43,6 +53,30 @@ export function ChatMachineDropdown({
   const [currentMachine, setCurrentMachine] = React.useState<ConversationMachineState | null>(null)
   const [busyLabel, setBusyLabel] = React.useState<string | null>(null)
   const [errorText, setErrorText] = React.useState<string | null>(null)
+  const [envStatus, setEnvStatus] = React.useState<CloudEnvStatusSummary | null>(null)
+  const [activeReview, setActiveReview] = React.useState<{
+    conversationId: string | null
+    projectPath: string
+    draft: CloudEnvReviewDraft
+    pendingCloudMac: CloudMachineOption | null
+  } | null>(null)
+  const reviewRequestSeqRef = React.useRef(0)
+  const activeContextRef = React.useRef({
+    conversationId: conversationId ?? null,
+    projectPath: projectPath ?? null,
+  })
+
+  React.useEffect(() => {
+    activeContextRef.current = {
+      conversationId: conversationId ?? null,
+      projectPath: projectPath ?? null,
+    }
+    // Discard any in-flight or open review tied to a different conversation or project,
+    // and clear review busy state so the picker and composer never stay disabled.
+    reviewRequestSeqRef.current += 1
+    setActiveReview(null)
+    setBusyLabel((prev) => (prev === 'Checking .env…' ? null : prev))
+  }, [conversationId, projectPath])
 
   React.useEffect(() => {
     onBusyChange?.(busyLabel !== null)
@@ -59,7 +93,17 @@ export function ChatMachineDropdown({
     } catch {
       // Leave previous machine list intact on transient errors.
     }
-  }, [])
+    if (projectPath && api.getEnvironmentStatus) {
+      try {
+        const status = await api.getEnvironmentStatus(projectPath)
+        setEnvStatus(status)
+      } catch {
+        // Ignore transient status failures.
+      }
+    } else {
+      setEnvStatus(null)
+    }
+  }, [projectPath])
 
   React.useEffect(() => {
     void refreshMachines()
@@ -168,18 +212,29 @@ export function ChatMachineDropdown({
     }
   }
 
-  const handleSelectCloudMac = async (machine: CloudMachineOption) => {
-    setIsOpen(false)
-    setErrorText(null)
+  const connectCloudMacNow = async (
+    machine: CloudMachineOption,
+    options: { skipEnvBind?: boolean; boundProjectPath?: string | null } = {},
+  ) => {
     if (!conversationId || !machine.vmId) return
     const api = window.browserShell?.cloudVms
     if (!api) return
+    const targetProjectPath = options.boundProjectPath ?? projectPath
     setBusyLabel(machine.state === 'stopped' ? 'Waking…' : 'Connecting…')
     try {
+      if (machine.state === 'stopped') {
+        await api.wake(machine.vmId)
+      }
+      // Bind and sync any saved Cloud Environment to the chosen VM (even when no review
+      // was needed or when switching to a different Cloud Mac).
+      if (!options.skipEnvBind && targetProjectPath && api.bindEnvironmentToVm) {
+        await api.bindEnvironmentToVm({
+          projectPath: targetProjectPath,
+          vmId: machine.vmId,
+          conversationId,
+        }).catch(() => null)
+      }
       if (hasMessages && onRequestAgentSwitch) {
-        if (machine.state === 'stopped') {
-          await api.wake(machine.vmId)
-        }
         onRequestAgentSwitch(
           `Switch this session to Cloud Mac "${machine.name}" using switch_workspace. If we have local work in progress that belongs there, move it over first.`,
         )
@@ -201,6 +256,90 @@ export function ChatMachineDropdown({
     }
   }
 
+  const openEnvReview = async (forMachine: CloudMachineOption | null) => {
+    if (!projectPath) return
+    const api = window.browserShell?.cloudVms
+    if (!api?.prepareEnvironmentReview) return
+    const requestSeq = reviewRequestSeqRef.current + 1
+    reviewRequestSeqRef.current = requestSeq
+    const snapshotConversationId = conversationId ?? null
+    const snapshotProjectPath = projectPath
+    setIsOpen(false)
+    setErrorText(null)
+    setBusyLabel('Checking .env…')
+    try {
+      const draft = await api.prepareEnvironmentReview(snapshotProjectPath)
+      const current = activeContextRef.current
+      if (
+        reviewRequestSeqRef.current !== requestSeq
+        || current.conversationId !== snapshotConversationId
+        || current.projectPath !== snapshotProjectPath
+      ) {
+        return
+      }
+      setActiveReview({
+        conversationId: snapshotConversationId,
+        projectPath: snapshotProjectPath,
+        draft,
+        pendingCloudMac: forMachine,
+      })
+    } catch (err) {
+      const current = activeContextRef.current
+      if (
+        reviewRequestSeqRef.current !== requestSeq
+        || current.conversationId !== snapshotConversationId
+        || current.projectPath !== snapshotProjectPath
+      ) {
+        return
+      }
+      setErrorText(err instanceof Error ? err.message : 'Could not prepare Cloud Environment review')
+    } finally {
+      if (reviewRequestSeqRef.current === requestSeq) {
+        setBusyLabel(null)
+      }
+    }
+  }
+
+  const handleSelectCloudMac = async (machine: CloudMachineOption) => {
+    setIsOpen(false)
+    setErrorText(null)
+    if (!conversationId || !machine.vmId) return
+    const api = window.browserShell?.cloudVms
+    if (!api) return
+    // If this project has unreviewed local `.env` variables, present the 1-click review modal first.
+    if (projectPath && api.prepareEnvironmentReview && envStatus && envStatus.unreviewedCount > 0) {
+      await openEnvReview(machine)
+      return
+    }
+    await connectCloudMacNow(machine)
+  }
+
+  const handleSaveEnvReview = async (items: CloudEnvSaveItem[]) => {
+    const api = window.browserShell?.cloudVms
+    const review = activeReview
+    if (!api?.saveEnvironmentReview || !review) {
+      throw new Error('Cloud Environment saving is unavailable.')
+    }
+    const targetVmId = review.pendingCloudMac?.vmId ?? (isCloudActive ? currentMachine?.vmId : undefined)
+    const saved = await api.saveEnvironmentReview({
+      projectPath: review.projectPath,
+      ...(targetVmId ? { vmId: targetVmId } : {}),
+      ...(review.conversationId ? { conversationId: review.conversationId } : {}),
+      items,
+    })
+    const nextMachine = review.pendingCloudMac
+    const savedProjectPath = review.projectPath
+    setActiveReview(null)
+    await refreshMachines()
+    if (nextMachine) {
+      await connectCloudMacNow(nextMachine, {
+        skipEnvBind: saved.syncedToVm,
+        boundProjectPath: savedProjectPath,
+      })
+    }
+    return saved
+  }
+
   const handleCreateCloudMac = async () => {
     setIsOpen(false)
     setErrorText(null)
@@ -211,6 +350,9 @@ export function ChatMachineDropdown({
       const created = await api.create({ identityTier: 'agent_only' })
       await refreshMachines()
       if (created && conversationId) {
+        if (projectPath && api.bindEnvironmentToVm) {
+          await api.bindEnvironmentToVm({ projectPath, vmId: created.id, conversationId }).catch(() => null)
+        }
         const snap = await api.listMachines().catch(() => null)
         const matched = snap?.machines.find((m) => m.vmId === created.id)
         const agentName = matched?.name ?? created.name
@@ -340,7 +482,49 @@ export function ChatMachineDropdown({
               <span>New Cloud Mac</span>
             </button>
           ) : null}
+
+          {cloudEnabled && projectPath && envStatus && envStatus.totalLocalVars > 0 ? (
+            <>
+              <div className="my-1 border-t border-white/10" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => { void openEnvReview(null) }}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-white/80 transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-white/10 hover:text-white"
+              >
+                <KeyRound size={13} strokeWidth={1.8} className="shrink-0 text-sky-400" aria-hidden />
+                <span className="truncate">Cloud environment</span>
+                <span className="ml-auto shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/75">
+                  {envStatus.unreviewedCount > 0
+                    ? `${envStatus.unreviewedCount} new`
+                    : `${envStatus.totalLocalVars} vars`}
+                </span>
+              </button>
+            </>
+          ) : null}
         </div>
+      ) : null}
+
+      {activeReview ? (
+        <CloudEnvReviewModal
+          projectPath={activeReview.projectPath}
+          draft={activeReview.draft}
+          targetVmId={activeReview.pendingCloudMac?.vmId ?? (isCloudActive ? currentMachine?.vmId : undefined)}
+          targetVmName={activeReview.pendingCloudMac?.name ?? (isCloudActive ? activeName : undefined)}
+          allowSkip={activeReview.pendingCloudMac !== null}
+          onSave={handleSaveEnvReview}
+          onSkip={() => {
+            const nextMachine = activeReview.pendingCloudMac
+            const reviewProjectPath = activeReview.projectPath
+            setActiveReview(null)
+            if (nextMachine) {
+              void connectCloudMacNow(nextMachine, { skipEnvBind: true, boundProjectPath: reviewProjectPath })
+            }
+          }}
+          onClose={() => {
+            setActiveReview(null)
+          }}
+        />
       ) : null}
 
       {errorText ? (

@@ -1,6 +1,10 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron'
 
 import {
+  CLOUD_ENV_BIND_VM_CHANNEL,
+  CLOUD_ENV_GET_STATUS_CHANNEL,
+  CLOUD_ENV_PREPARE_REVIEW_CHANNEL,
+  CLOUD_ENV_SAVE_REVIEW_CHANNEL,
   CLOUD_VM_ATTACH_CONVERSATION_CHANNEL,
   CLOUD_VM_CREATE_CHANNEL,
   CLOUD_VM_DELETE_CHANNEL,
@@ -22,6 +26,12 @@ import {
   CLOUD_VM_WEBRTC_ICE_EVENT,
   CLOUD_VM_WEBRTC_ICE_SEND_CHANNEL,
   CLOUD_VM_WEBRTC_OFFER_CHANNEL,
+  type CloudEnvBindVmRequest,
+  type CloudEnvBindVmResult,
+  type CloudEnvReviewDraft,
+  type CloudEnvSaveRequest,
+  type CloudEnvSaveResult,
+  type CloudEnvStatusSummary,
   type CloudMachinesSnapshot,
   type CloudVmHealthResult,
   type CloudVmSummary,
@@ -68,6 +78,14 @@ export const cloudVmApi = {
     ipcRenderer.invoke(CLOUD_VM_DETACH_CONVERSATION_CHANNEL, conversationId) as Promise<boolean>,
   setKeyboardCapture: (active: boolean) =>
     ipcRenderer.invoke(CLOUD_VM_SET_KEYBOARD_CAPTURE_CHANNEL, active) as Promise<boolean>,
+  getEnvironmentStatus: (projectPath: string) =>
+    ipcRenderer.invoke(CLOUD_ENV_GET_STATUS_CHANNEL, projectPath) as Promise<CloudEnvStatusSummary>,
+  prepareEnvironmentReview: (projectPath: string) =>
+    ipcRenderer.invoke(CLOUD_ENV_PREPARE_REVIEW_CHANNEL, projectPath) as Promise<CloudEnvReviewDraft>,
+  saveEnvironmentReview: (request: CloudEnvSaveRequest) =>
+    ipcRenderer.invoke(CLOUD_ENV_SAVE_REVIEW_CHANNEL, request) as Promise<CloudEnvSaveResult>,
+  bindEnvironmentToVm: (request: CloudEnvBindVmRequest) =>
+    ipcRenderer.invoke(CLOUD_ENV_BIND_VM_CHANNEL, request) as Promise<CloudEnvBindVmResult>,
   onSessionChanged: (callback: (event: CloudVmViewerSession) => void) => {
     const handler = (_event: IpcRendererEvent, payload: CloudVmViewerSession) => callback(payload)
     ipcRenderer.on(CLOUD_VM_SESSION_CHANGED_EVENT, handler)

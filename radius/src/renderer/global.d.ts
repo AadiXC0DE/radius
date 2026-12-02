@@ -2704,6 +2704,10 @@ declare global {
         attachConversation: (input: { conversationId: string; vmId: string; vmName: string }) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession>
         detachConversation: (conversationId: string) => Promise<boolean>
         setKeyboardCapture?: (active: boolean) => Promise<boolean>
+        getEnvironmentStatus?: (projectPath: string) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudEnvStatusSummary>
+        prepareEnvironmentReview?: (projectPath: string) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudEnvReviewDraft>
+        saveEnvironmentReview?: (request: import('@shared/cloud-agents/viewer-contracts').CloudEnvSaveRequest) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudEnvSaveResult>
+        bindEnvironmentToVm?: (request: import('@shared/cloud-agents/viewer-contracts').CloudEnvBindVmRequest) => Promise<import('@shared/cloud-agents/viewer-contracts').CloudEnvBindVmResult>
         onSessionChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession) => void) => () => void
         onMachineChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').ConversationMachineState) => void) => () => void
         onWebRtcIce: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmWebRtcIceEvent) => void) => () => void

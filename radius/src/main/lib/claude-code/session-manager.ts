@@ -802,6 +802,10 @@ export class ClaudeCodeSessionManager {
     return true
   }
 
+  getRemoteLocation(conversationId: string): SessionLocation | null {
+    return this.store().getLocation?.(conversationId) ?? null
+  }
+
   private store(): ReturnType<NonNullable<ClaudeCodeSessionManagerHooks['sessionStore']>> {
     return this.hooks.sessionStore ? this.hooks.sessionStore() : getClaudeCodeSessionStore()
   }

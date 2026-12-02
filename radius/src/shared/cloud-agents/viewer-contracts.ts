@@ -69,6 +69,116 @@ export type ConversationMachineState = {
   vmId?: string
 }
 
+export type CloudEnvPlacement = 'on_machine' | 'on_proxy' | 'omit'
+export type CloudEnvDecisionSource = 'user' | 'rule' | 'jev' | 'fallback'
+export type CloudEnvRiskLevel = 'low' | 'medium' | 'high'
+export type CloudEnvVarShape =
+  | 'empty'
+  | 'boolean_or_number'
+  | 'public_url'
+  | 'webhook_url'
+  | 'db_uri'
+  | 'pem_or_cert'
+  | 'high_entropy_token'
+  | 'plain_string'
+
+/**
+ * Renderer-safe metadata for a single `.env` variable in the Cloud Environment review modal.
+ * Plaintext secret values never cross into the renderer process.
+ */
+export type CloudEnvReviewItem = {
+  targetFile: string
+  varName: string
+  shape: CloudEnvVarShape
+  defaultPlacement: CloudEnvPlacement
+  decisionSource: CloudEnvDecisionSource
+  risk: CloudEnvRiskLevel
+  recommendOmit: boolean
+  needsReview: boolean
+  allowedHosts: string[]
+  reason: string
+  isNew: boolean
+  shapeChanged: boolean
+  valueChanged: boolean
+  hasCloudValue: boolean
+  proxyPlaceholder: string | null
+  confidence: number | null
+}
+
+export type CloudEnvReviewDraft = {
+  projectKey: string
+  environmentId: string | null
+  environmentName: string
+  environmentVersion: number | null
+  degraded: boolean
+  jevCalls: number
+  classifiedCount: number
+  reusedCount: number
+  scanWarnings: string[]
+  items: CloudEnvReviewItem[]
+}
+
+export type CloudEnvSaveItem = {
+  targetFile: string
+  varName: string
+  placement: CloudEnvPlacement
+  decisionSource: CloudEnvDecisionSource
+  allowedHosts: string[]
+  shape: CloudEnvVarShape
+  risk: CloudEnvRiskLevel
+  recommendOmit: boolean
+}
+
+export type CloudEnvSaveRequest = {
+  projectPath: string
+  environmentName?: string
+  vmId?: string
+  conversationId?: string
+  remoteProjectPath?: string
+  items: CloudEnvSaveItem[]
+}
+
+export type CloudEnvSaveResult = {
+  environmentId: string
+  projectKey: string
+  environmentName: string
+  version: number
+  boundVmId: string | null
+  syncedToVm: boolean
+  counts: {
+    total: number
+    onMachine: number
+    onProxy: number
+    omit: number
+  }
+}
+
+export type CloudEnvBindVmRequest = {
+  projectPath: string
+  vmId: string
+  conversationId?: string
+  remoteProjectPath?: string
+  environmentName?: string
+}
+
+export type CloudEnvBindVmResult = {
+  bound: boolean
+  environmentId: string | null
+  syncedToVm: boolean
+}
+
+export type CloudEnvStatusSummary = {
+  projectKey: string
+  environmentId: string | null
+  totalLocalVars: number
+  unreviewedCount: number
+  changedValueCount: number
+  onMachine: number
+  onProxy: number
+  omit: number
+  manifestError?: boolean
+}
+
 export const CLOUD_VM_LIST_CHANNEL = 'browser-shell:cloud-vm:list'
 export const CLOUD_VM_LIST_MACHINES_CHANNEL = 'browser-shell:cloud-vm:list-machines'
 export const CLOUD_VM_CREATE_CHANNEL = 'browser-shell:cloud-vm:create'
@@ -87,6 +197,10 @@ export const CLOUD_VM_DETACH_CONVERSATION_CHANNEL = 'browser-shell:cloud-vm:deta
 export const CLOUD_VM_GET_MACHINE_CHANNEL = 'browser-shell:cloud-vm:get-machine'
 export const CLOUD_VM_SET_INITIAL_MACHINE_CHANNEL = 'browser-shell:cloud-vm:set-initial-machine'
 export const CLOUD_VM_SET_KEYBOARD_CAPTURE_CHANNEL = 'browser-shell:cloud-vm:set-keyboard-capture'
+export const CLOUD_ENV_GET_STATUS_CHANNEL = 'browser-shell:cloud-env:get-status'
+export const CLOUD_ENV_PREPARE_REVIEW_CHANNEL = 'browser-shell:cloud-env:prepare-review'
+export const CLOUD_ENV_SAVE_REVIEW_CHANNEL = 'browser-shell:cloud-env:save-review'
+export const CLOUD_ENV_BIND_VM_CHANNEL = 'browser-shell:cloud-env:bind-vm'
 
 export const CLOUD_VM_SESSION_CHANGED_EVENT = 'browser-shell:cloud-vm:session-changed'
 export const CLOUD_VM_MACHINE_CHANGED_EVENT = 'browser-shell:cloud-vm:machine-changed'

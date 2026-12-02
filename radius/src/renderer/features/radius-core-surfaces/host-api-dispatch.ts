@@ -826,6 +826,20 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: RadiusCore
           : null
       case 'detachConversation': return conversationId ? await cloudVms.detachConversation(conversationId) : false
       case 'setKeyboardCapture': return await (cloudVms.setKeyboardCapture?.(req.active === true) ?? false)
+      case 'getEnvironmentStatus': {
+        const projectPath = toStringValue(req.projectPath)
+        return projectPath ? await (cloudVms.getEnvironmentStatus?.(projectPath) ?? null) : null
+      }
+      case 'prepareEnvironmentReview': {
+        const projectPath = toStringValue(req.projectPath)
+        return projectPath ? await (cloudVms.prepareEnvironmentReview?.(projectPath) ?? null) : null
+      }
+      case 'saveEnvironmentReview': {
+        return await (cloudVms.saveEnvironmentReview?.(req.request as never) ?? null)
+      }
+      case 'bindEnvironmentToVm': {
+        return await (cloudVms.bindEnvironmentToVm?.(req.request as never) ?? null)
+      }
       default: return null
     }
   }

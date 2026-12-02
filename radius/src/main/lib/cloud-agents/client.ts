@@ -5,6 +5,11 @@ import type {
   CloudAgentSessionRecord,
   CloudAgentsControlRequest,
   CloudAgentsStatusResponse,
+  CloudEnvironmentBindVmRequest,
+  CloudEnvironmentManifest,
+  CloudEnvironmentMaterializedBundle,
+  CloudEnvironmentSummary,
+  CloudEnvironmentUpsertRequest,
   CloudMemorySyncRequest,
   CloudMemorySyncResponse,
   CloudPeerMessageRecord,
@@ -360,6 +365,149 @@ export function createCloudAgentsClient(options: CloudAgentsClientOptions) {
       const body = (await response.json().catch(() => ({}))) as { error?: string; delivered?: boolean }
       if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'peer_message_ack_failed')
       return body.delivered === true
+    },
+
+    async listEnvironments(projectKey?: string): Promise<CloudEnvironmentSummary[]> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const qs = projectKey ? `?projectKey=${encodeURIComponent(projectKey)}` : ''
+      const response = await fetchImpl(`${baseUrl}/v1/environments${qs}`, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string; environments?: CloudEnvironmentSummary[] }
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'environments_list_failed')
+      return Array.isArray(body.environments) ? body.environments : []
+    },
+
+    async getEnvironmentManifest(projectKey: string, name = 'default'): Promise<CloudEnvironmentManifest | null> {
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const params = new URLSearchParams({ projectKey, name })
+      const response = await fetchImpl(`${baseUrl}/v1/environments/manifest?${params.toString()}`, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (response.status === 404) return null
+      const body = (await response.json().catch(() => ({}))) as { error?: string } & Partial<CloudEnvironmentManifest>
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'environment_manifest_failed')
+      return body as CloudEnvironmentManifest
+    },
+
+    async upsertEnvironment(request: CloudEnvironmentUpsertRequest): Promise<CloudEnvironmentManifest> {
+      const device = await ensureDeviceKeyRegistered()
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const path = '/v1/environments/upsert'
+      const rawBody = JSON.stringify(request)
+      const response = await fetchImpl(`${baseUrl}${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'x-radius-device-id': device.subjectId,
+          'x-radius-pop': createPopAssertion({
+            record: device,
+            audience: 'radius-control-plane',
+            method: 'POST',
+            path,
+            rawBody,
+            nowMs: now(),
+          }),
+        },
+        body: rawBody,
+        signal: AbortSignal.timeout(20_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string } & Partial<CloudEnvironmentManifest>
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'environment_upsert_failed')
+      return body as CloudEnvironmentManifest
+    },
+
+    async deleteEnvironment(environmentId: string): Promise<boolean> {
+      const device = await ensureDeviceKeyRegistered()
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const path = '/v1/environments/delete'
+      const rawBody = JSON.stringify({ version: 1, environmentId })
+      const response = await fetchImpl(`${baseUrl}${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'x-radius-device-id': device.subjectId,
+          'x-radius-pop': createPopAssertion({
+            record: device,
+            audience: 'radius-control-plane',
+            method: 'POST',
+            path,
+            rawBody,
+            nowMs: now(),
+          }),
+        },
+        body: rawBody,
+        signal: AbortSignal.timeout(15_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string; deleted?: boolean }
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'environment_delete_failed')
+      return body.deleted === true
+    },
+
+    async bindVmEnvironment(request: CloudEnvironmentBindVmRequest): Promise<{ vmId: string; environmentId: string | null }> {
+      const device = await ensureDeviceKeyRegistered()
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const path = '/v1/environments/bind-vm'
+      const rawBody = JSON.stringify(request)
+      const response = await fetchImpl(`${baseUrl}${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'x-radius-device-id': device.subjectId,
+          'x-radius-pop': createPopAssertion({
+            record: device,
+            audience: 'radius-control-plane',
+            method: 'POST',
+            path,
+            rawBody,
+            nowMs: now(),
+          }),
+        },
+        body: rawBody,
+        signal: AbortSignal.timeout(15_000),
+      })
+      const body = (await response.json().catch(() => ({}))) as { error?: string; vmId?: string; environmentId?: string | null }
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'environment_bind_failed')
+      return { vmId: body.vmId ?? request.vmId, environmentId: body.environmentId ?? null }
+    },
+
+    async materializeVmEnvironment(vmId: string): Promise<CloudEnvironmentMaterializedBundle | null> {
+      const device = await ensureDeviceKeyRegistered()
+      const token = await options.getWorkOSAccessToken?.()
+      if (!token) throw new CloudAgentsClientError(401, 'workos_token_missing')
+      const pathWithQuery = `/v1/environments/materialize?vmId=${encodeURIComponent(vmId)}`
+      const response = await fetchImpl(`${baseUrl}${pathWithQuery}`, {
+        method: 'GET',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'x-radius-device-id': device.subjectId,
+          'x-radius-pop': createPopAssertion({
+            record: device,
+            audience: 'radius-control-plane',
+            method: 'GET',
+            path: pathWithQuery,
+            rawBody: '',
+            nowMs: now(),
+          }),
+        },
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (response.status === 404) return null
+      const body = (await response.json().catch(() => ({}))) as { error?: string } & Partial<CloudEnvironmentMaterializedBundle>
+      if (!response.ok) throw new CloudAgentsClientError(response.status, body.error ?? 'environment_materialize_failed')
+      return body as CloudEnvironmentMaterializedBundle
     },
 
     /**

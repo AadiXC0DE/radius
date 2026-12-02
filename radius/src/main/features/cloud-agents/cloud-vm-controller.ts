@@ -3,16 +3,24 @@ import { EventEmitter } from 'node:events'
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server as NetServer } from 'node:net'
 import { homedir, hostname, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { app, BrowserWindow, ipcMain, webContents as allWebContents, type WebContents } from 'electron'
+import { app, BrowserWindow, ipcMain, net, webContents as allWebContents, type WebContents } from 'electron'
 
 import { claudeOtherMacsSignIn } from '@main/features/settings/claude-other-macs-sign-in'
 import { setTabSwitcherCloudVmKeyboardCapture } from '@main/features/tabs/tab-switcher'
 import { setApplicationMenuAcceleratorsSuspended } from '@main/lib/application-menu'
 import { setCloudVmKeyboardCapture } from '@main/lib/browser-shortcuts'
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
+import type { CloudEnvironmentMaterializedBundle } from '@inspector/contracts/cloud-agents'
 import { createCloudAgentsClient, cloudAgentsBaseUrl, type CloudAgentsClient } from '@main/lib/cloud-agents/client'
+import {
+  bindAndSyncCloudEnvToVm,
+  getCloudEnvStatus,
+  prepareCloudEnvReview,
+  REMOTE_WRITE_ENV_BUNDLE_SCRIPT,
+  saveCloudEnvReview,
+} from '@main/lib/cloud-agents/cloud-env-service'
 import { backfillRemoteClaudeCredentialIfMissing } from '@main/lib/cloud-agents/credential-sync'
 import { CloudSyncCoordinator } from '@main/lib/cloud-agents/sync-coordinator'
 import { setInitialCodexLocation } from '@main/lib/codex/codex-bridge-runner'
@@ -36,6 +44,10 @@ import {
 } from '@main/lib/remote-macs/transport'
 import { getWorkOSAuthAccessToken, signInToWorkOSAuth } from '@main/lib/workos-auth'
 import {
+  CLOUD_ENV_BIND_VM_CHANNEL,
+  CLOUD_ENV_GET_STATUS_CHANNEL,
+  CLOUD_ENV_PREPARE_REVIEW_CHANNEL,
+  CLOUD_ENV_SAVE_REVIEW_CHANNEL,
   CLOUD_VM_ATTACH_CONVERSATION_CHANNEL,
   CLOUD_VM_CREATE_CHANNEL,
   CLOUD_VM_DELETE_CHANNEL,
@@ -57,6 +69,12 @@ import {
   CLOUD_VM_WEBRTC_ICE_EVENT,
   CLOUD_VM_WEBRTC_ICE_SEND_CHANNEL,
   CLOUD_VM_WEBRTC_OFFER_CHANNEL,
+  type CloudEnvBindVmRequest,
+  type CloudEnvBindVmResult,
+  type CloudEnvReviewDraft,
+  type CloudEnvSaveRequest,
+  type CloudEnvSaveResult,
+  type CloudEnvStatusSummary,
   type CloudMachineOption,
   type CloudMachinesSnapshot,
   type CloudVmHealthResult,
@@ -1259,6 +1277,142 @@ class CloudVmController {
     await coordinator.materializeSessionForResume(args)
   }
 
+  private resolveRemoteProjectPathForVm(
+    vmId: string,
+    conversationId?: string,
+    explicitRemotePath?: string,
+  ): string | undefined {
+    const explicit = explicitRemotePath?.trim()
+    if (explicit) return explicit
+    if (!conversationId) return undefined
+    const loc = claudeCodeSessionManager.getRemoteLocation(conversationId)
+    if (!loc?.cwd) return undefined
+    const targetPrefix = `${CLOUD_VM_TARGET_PREFIX}${vmId}`
+    if (loc.host === targetPrefix || parseCloudVmTarget(loc.host) === vmId) {
+      return loc.cwd
+    }
+    return undefined
+  }
+
+  private async writeEnvBundleToVm(
+    vmId: string,
+    _projectPath: string,
+    bundle: CloudEnvironmentMaterializedBundle,
+    remoteProjectPath?: string,
+  ): Promise<boolean> {
+    // Always invoke the remote writer even when `bundle.files` is empty so any
+    // previously materialized `.env*` files whose variables were omitted get deleted.
+    const child = this.spawnCloudScript(vmId, REMOTE_WRITE_ENV_BUNDLE_SCRIPT, 'cloud-env-write', [
+      remoteProjectPath?.trim() ?? '',
+    ])
+    return await new Promise<boolean>((resolveWrite) => {
+      let settled = false
+      const finish = (ok: boolean) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolveWrite(ok)
+      }
+      const timer = setTimeout(() => {
+        try { child.kill() } catch { /* ignore */ }
+        finish(false)
+      }, 20_000)
+      child.once('error', () => finish(false))
+      child.once('close', (code) => finish(code === 0))
+      try {
+        if (!child.stdin) {
+          finish(false)
+          return
+        }
+        child.stdin.write(JSON.stringify(bundle))
+        child.stdin.end()
+      } catch {
+        finish(false)
+      }
+    })
+  }
+
+  private getEnvServiceDeps() {
+    let client: CloudAgentsClient | null = null
+    if (this.isEnabled()) {
+      try {
+        client = this.ensureClient().client
+      } catch {
+        client = null
+      }
+    }
+    const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env
+    const rawBackend = (metaEnv?.MAIN_VITE_INSPECTOR_API_BASE_URL ?? process.env.MAIN_VITE_INSPECTOR_API_BASE_URL)?.trim()
+    const backendBaseUrl = rawBackend ? rawBackend.replace(/\/$/, '') : null
+    return {
+      client,
+      getAccessToken: () => resolveAccessToken(),
+      backendBaseUrl,
+      fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => net.fetch(input as string, init),
+      writeEnvBundleToVm: (
+        vmId: string,
+        projectPath: string,
+        bundle: CloudEnvironmentMaterializedBundle,
+        remoteProjectPath?: string,
+      ) => this.writeEnvBundleToVm(vmId, projectPath, bundle, remoteProjectPath),
+    }
+  }
+
+  async getEnvironmentStatus(projectPath: string): Promise<CloudEnvStatusSummary> {
+    if (typeof projectPath !== 'string' || !isAbsolute(projectPath)) {
+      throw new Error('Invalid projectPath')
+    }
+    return await getCloudEnvStatus(projectPath, this.getEnvServiceDeps())
+  }
+
+  async prepareEnvironmentReview(projectPath: string): Promise<CloudEnvReviewDraft> {
+    if (typeof projectPath !== 'string' || !isAbsolute(projectPath)) {
+      throw new Error('Invalid projectPath')
+    }
+    return await prepareCloudEnvReview(projectPath, this.getEnvServiceDeps())
+  }
+
+  async saveEnvironmentReview(request: CloudEnvSaveRequest): Promise<CloudEnvSaveResult> {
+    if (
+      !request
+      || typeof request !== 'object'
+      || typeof request.projectPath !== 'string'
+      || !isAbsolute(request.projectPath)
+      || !Array.isArray(request.items)
+    ) {
+      throw new Error('Invalid CloudEnvSaveRequest')
+    }
+    const remoteProjectPath = request.vmId
+      ? this.resolveRemoteProjectPathForVm(request.vmId, request.conversationId, request.remoteProjectPath)
+      : request.remoteProjectPath
+    return await saveCloudEnvReview(
+      { ...request, ...(remoteProjectPath ? { remoteProjectPath } : {}) },
+      this.getEnvServiceDeps(),
+    )
+  }
+
+  async bindEnvironmentToVm(request: CloudEnvBindVmRequest): Promise<CloudEnvBindVmResult> {
+    if (
+      !request
+      || typeof request !== 'object'
+      || typeof request.projectPath !== 'string'
+      || !isAbsolute(request.projectPath)
+      || typeof request.vmId !== 'string'
+      || !request.vmId.trim()
+    ) {
+      throw new Error('Invalid CloudEnvBindVmRequest')
+    }
+    const remoteProjectPath = this.resolveRemoteProjectPathForVm(
+      request.vmId,
+      request.conversationId,
+      request.remoteProjectPath,
+    )
+    return await bindAndSyncCloudEnvToVm(
+      { ...request, ...(remoteProjectPath ? { remoteProjectPath } : {}) },
+      this.getEnvServiceDeps(),
+    )
+  }
+
   detachConversation(conversationId: string): void {
     const prev = this.conversationSessions.get(conversationId)
     this.conversationSessions.delete(conversationId)
@@ -1342,5 +1496,17 @@ export function registerCloudVmHandlers(): void {
   })
   ipcMain.handle(CLOUD_VM_SET_KEYBOARD_CAPTURE_CHANNEL, (event, active: boolean) =>
     cloudVmController.setKeyboardCapture(event.sender, Boolean(active)),
+  )
+  ipcMain.handle(CLOUD_ENV_GET_STATUS_CHANNEL, async (_e, projectPath: string) =>
+    await cloudVmController.getEnvironmentStatus(projectPath),
+  )
+  ipcMain.handle(CLOUD_ENV_PREPARE_REVIEW_CHANNEL, async (_e, projectPath: string) =>
+    await cloudVmController.prepareEnvironmentReview(projectPath),
+  )
+  ipcMain.handle(CLOUD_ENV_SAVE_REVIEW_CHANNEL, async (_e, request: CloudEnvSaveRequest) =>
+    await cloudVmController.saveEnvironmentReview(request),
+  )
+  ipcMain.handle(CLOUD_ENV_BIND_VM_CHANNEL, async (_e, request: CloudEnvBindVmRequest) =>
+    await cloudVmController.bindEnvironmentToVm(request),
   )
 }

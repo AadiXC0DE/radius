@@ -1074,6 +1074,30 @@ export function installRadiusCoreSurfaceBrowserShellShim(): void {
         requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'detachConversation', conversationId }),
       setKeyboardCapture: (active: boolean) =>
         requestOne<boolean>(client, 'agent.cloudVmAction', { op: 'setKeyboardCapture', active }),
+      getEnvironmentStatus: (projectPath: string) =>
+        requestOne<import('@shared/cloud-agents/viewer-contracts').CloudEnvStatusSummary>(
+          client,
+          'agent.cloudVmAction',
+          { op: 'getEnvironmentStatus', projectPath },
+        ),
+      prepareEnvironmentReview: (projectPath: string) =>
+        requestOne<import('@shared/cloud-agents/viewer-contracts').CloudEnvReviewDraft>(
+          client,
+          'agent.cloudVmAction',
+          { op: 'prepareEnvironmentReview', projectPath },
+        ),
+      saveEnvironmentReview: (request: import('@shared/cloud-agents/viewer-contracts').CloudEnvSaveRequest) =>
+        requestOne<import('@shared/cloud-agents/viewer-contracts').CloudEnvSaveResult>(
+          client,
+          'agent.cloudVmAction',
+          { op: 'saveEnvironmentReview', request },
+        ),
+      bindEnvironmentToVm: (request: import('@shared/cloud-agents/viewer-contracts').CloudEnvBindVmRequest) =>
+        requestOne<import('@shared/cloud-agents/viewer-contracts').CloudEnvBindVmResult>(
+          client,
+          'agent.cloudVmAction',
+          { op: 'bindEnvironmentToVm', request },
+        ),
       onSessionChanged: (callback: (event: import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession) => void) =>
         client.subscribe('agent.cloudVm', ['session'], (payload) =>
           callback(payload as import('@shared/cloud-agents/viewer-contracts').CloudVmViewerSession)),

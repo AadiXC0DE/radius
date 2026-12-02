@@ -2791,6 +2791,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
           {controller.machineConversationId ? (
             <ChatMachineDropdown
               conversationId={controller.machineConversationId}
+              projectPath={controller.branchProjectPath}
               hasMessages={Boolean(controller.machineHasMessages)}
               onRequestAgentSwitch={controller.onRequestMachineSwitch}
               onBusyChange={controller.onMachineBusyChange}
