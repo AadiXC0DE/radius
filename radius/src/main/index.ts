@@ -4343,19 +4343,19 @@ function prepareStartupNativeNuxBrowser(): Promise<BrowserWindow | null> {
     await previous?.promise.catch(() => null)
     if (!isCurrent()) return null
     let target = activeProfileSpaceWindow(host)
-    await profileSpaces.prepareAllSpaces(target)
-    if (!isCurrent()) return null
-    if (selectedSpace && spaceForWindow(target)?.id !== selectedSpace.id) {
+    const activeSpace = spaceForWindow(target)
+    if (selectedSpace && activeSpace?.id !== selectedSpace.id) {
       if (!stableProfileWindowEnabled) throw new Error('Same-window NUX requires the native Space host.')
-      const switched = await profileSpaces.switchTo(target, selectedSpace.id)
+      // Native presentation hands off between the current and selected sidebars.
+      await waitForNativeBrowserShell(target.webContents)
       if (!isCurrent()) return null
-      target = switched.window
+      target = (await profileSpaces.switchTo(target, selectedSpace.id)).window
+    } else {
+      if (!activeSpace) throw new Error('The browser has no active Space.')
+      await profileSpaces.prepareSpace(target, activeSpace.id)
     }
-    await waitForSpaceWindow(target)
-    if (!isCurrent()) return null
-    await waitForNativeBrowserShell(target.webContents)
-    if (!isCurrent()) return null
-    await profileSpaces.prepareAllSpaces(target)
+    // Both paths wait for the selected Space's native chrome and content.
+    // Other Spaces may still be loading or waiting for sign-in.
     if (!isCurrent()) return null
     if (profileSpaceHost(target) !== host) throw new Error('The browser no longer belongs to the NUX window.')
     return target
@@ -4476,6 +4476,7 @@ async function playStartupNativeNux(
         if (browserWindow && !browserWindow.isDestroyed()) {
           try { focusActiveProfileSpace(browserWindow) }
           catch (error) { console.warn('[browser-shell:nux] Could not restore browser focus', error) }
+          profileSpaces.schedulePrewarm(activeProfileSpaceWindow(browserWindow))
         }
         if (!authOnly) {
           markNativeNuxStartupCompleted()

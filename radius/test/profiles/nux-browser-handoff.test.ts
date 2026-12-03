@@ -26,7 +26,7 @@ function deferred() {
 }
 function harness() {
   const events: string[] = []
-  const host = { id: 1, isDestroyed: () => false }
+  const host = { id: 1, isDestroyed: () => false, webContents: {} }
   const target = { id: 2, isDestroyed: () => false, webContents: {}, getNativeWindowHandle: () => Buffer.alloc(8) }
   const state = {
     exports: {} as { complete: (bridge: unknown) => Promise<void>; prepare: () => Promise<unknown> },
@@ -45,11 +45,16 @@ function harness() {
     spaceForWindow: () => ({ id: 'original-space' }),
     stableProfileWindowEnabled: true,
     profileSpaces: {
-      switchTo: async () => { events.push('switch-in-same-host'); return { window: target } },
+      switchTo: async (_source?: unknown, _id?: string) => {
+        await state.waitForSelectedSpace()
+        events.push('switch-in-same-host')
+        return { window: target }
+      },
+      prepareSpace: async () => { await state.waitForSelectedSpace(); return host },
       prepareAllSpaces: async () => { events.push('prepare-collection') },
     },
-    waitForSpaceWindow: async () => { events.push('document-ready') },
-    waitForNativeBrowserShell: async () => { events.push('native-ready') },
+    waitForNativeBrowserShell: async () => {},
+    waitForSelectedSpace: async () => { events.push('native-ready') },
     profileSpaceHost: () => host,
     populateNativeGettingStartedTabGroup: () => { events.push('seed'); return true },
     disposeNativeNuxPasswordSetup: () => { events.push('dispose') },
@@ -71,7 +76,7 @@ function harness() {
 
 test('prepare the real native browser before fading; duplicate Return cannot complete twice', async () => {
   const h = harness(), pending = deferred()
-  h.state.waitForNativeBrowserShell = async () => { h.events.push('native-ready'); await pending.promise }
+  h.state.waitForSelectedSpace = async () => { h.events.push('native-ready'); await pending.promise }
   const first = h.complete()
   await new Promise(setImmediate)
   await h.complete()
@@ -93,7 +98,7 @@ test('returning auth handoff preserves the active Space and never seeds educatio
   assert.ok(!h.events.includes('seed'))
 })
 
-test('final click consumes the prewarmed browser without repeating collection, switch or readiness work', async () => {
+test('final click consumes the prewarmed browser without repeating switch or readiness work', async () => {
   const h = harness()
   await h.state.exports.prepare()
   const preparationEvents = [...h.events]
@@ -102,9 +107,28 @@ test('final click consumes the prewarmed browser without repeating collection, s
   assert.deepEqual(h.events.slice(preparationEvents.length), ['seed', 'fade', 'dispose', 'invalidate'])
 })
 
+test('onboarding reveals the imported Space even while another Space is waiting for its sidebar', async () => {
+  const h = harness(), currentSidebar = deferred(), unrelatedSidebar = deferred()
+  h.state.waitForNativeBrowserShell = () => currentSidebar.promise
+  h.state.profileSpaces.prepareAllSpaces = () => unrelatedSidebar.promise
+  const completion = h.complete()
+  try {
+    await new Promise(setImmediate)
+    assert.equal(h.events.includes('switch-in-same-host'), false)
+    currentSidebar.resolve()
+    await new Promise(setImmediate)
+    assert.ok(h.events.includes('switch-in-same-host'))
+    assert.ok(h.events.includes('fade'))
+  } finally {
+    currentSidebar.resolve()
+    unrelatedSidebar.resolve()
+    await completion
+  }
+})
+
 test('a newer Space selection supersedes in-flight preparation and is the only one presented', async () => {
   const h = harness(), pending = deferred()
-  h.state.waitForSpaceWindow = async () => { await pending.promise }
+  h.state.waitForSelectedSpace = async () => { await pending.promise }
   const first = h.state.exports.prepare()
   await new Promise(setImmediate)
   h.state.nativeNuxAppearanceSpace = () => ({ id: 'second-space' })
@@ -132,10 +156,10 @@ test('committed theme changes refresh preparation even for the same selected Spa
 
 test('failed speculative preparation is retried by completion', async () => {
   const h = harness()
-  h.state.waitForSpaceWindow = async () => { throw new Error('window not ready') }
+  h.state.waitForSelectedSpace = async () => { throw new Error('window not ready') }
   await assert.rejects(h.state.exports.prepare(), /not ready/)
   assert.equal(h.state.startupNativeNuxPreparation, null)
-  h.state.waitForSpaceWindow = async () => {}
+  h.state.waitForSelectedSpace = async () => {}
   await h.complete()
   assert.equal(h.events.includes('fade'), true)
 })
@@ -195,7 +219,7 @@ for (const type of ['set-default-browser', 'close', 'show-stamp']) {
 
 test('native host mismatch is an error, not a second-window presentation or completion', async () => {
   const h = harness()
-  h.state.profileSpaceHost = () => ({ id: 99, isDestroyed: () => false })
+  h.state.profileSpaceHost = () => ({ id: 99, isDestroyed: () => false, webContents: {} })
   await h.complete()
   assert.deepEqual(h.events.slice(-3), ['failed', 'error', 'focus'])
   assert.equal(h.events.includes('fade'), false)
@@ -205,7 +229,7 @@ test('native host mismatch is an error, not a second-window presentation or comp
 
 test('window close during readiness discards late completion', async () => {
   const h = harness(), pending = deferred()
-  h.state.waitForSpaceWindow = async () => { await pending.promise }
+  h.state.waitForSelectedSpace = async () => { await pending.promise }
   const finishing = h.complete(); await new Promise(setImmediate)
   h.state.startupNativeNuxBrowserWindow = null
   pending.resolve(); await finishing
@@ -215,11 +239,11 @@ test('window close during readiness discards late completion', async () => {
 
 test('readiness failure leaves setup available for retry without recording completion', async () => {
   const h = harness()
-  h.state.waitForNativeBrowserShell = async () => { throw new Error('not ready') }
+  h.state.waitForSelectedSpace = async () => { throw new Error('not ready') }
   await h.complete()
   assert.equal(h.events.includes('fade'), false)
   assert.equal(h.state.startupNativeNuxCloseRequestedAsCompletion, false)
-  h.state.waitForNativeBrowserShell = async () => {}
+  h.state.waitForSelectedSpace = async () => {}
   await h.complete()
   assert.equal(h.events.filter(event => event === 'fade').length, 1)
 })
@@ -289,6 +313,8 @@ for (const mode of ['onboarding', 'reauth'] as const) for (const outcome of ['co
       createPresentationWindow: () => window,
       createProfileSpaceSurface: () => {},
       focusActiveProfileSpace: () => { events.push('restore-browser-focus') },
+      activeProfileSpaceWindow: () => window,
+      profileSpaces: { schedulePrewarm: () => { events.push('prewarm-spaces') } },
       installProfileSurfaceCloseHandler: () => {},
       externalLinkWindowHistory: { observe: () => {} },
       nuxProfileDebug: () => {},
@@ -340,6 +366,7 @@ for (const mode of ['onboarding', 'reauth'] as const) for (const outcome of ['co
     assert.equal(browserPromptsSuppressed(window), false)
     assert.equal(events.includes('persist-completed'), nativeCompleted && mode === 'onboarding')
     assert.equal(events.includes('restore-browser-focus'), nativeCompleted)
+    assert.equal(events.includes('prewarm-spaces'), nativeCompleted)
     assert.equal(events.includes('retire-bootstrap'), nativeCompleted && mode === 'onboarding')
     assert.equal(state.startupNativeNuxBrowserWindow, null)
     assert.equal(state.startupNativeNuxInProgress, false)
