@@ -58,7 +58,7 @@ const updateDebugLoggingEnabled =
   process.env.RELEASE_KIT_DEBUG_UPDATES === '1'
 type UpdateRestartWindowCloseGuardDisarm = () => void
 type UpdateRestartWindowCloseGuardArm = () => UpdateRestartWindowCloseGuardDisarm
-let beforeInstallBrowserShellUpdate: ((targetVersion?: string) => Promise<void> | void) | null = null
+let beforeInstallBrowserShellUpdate: ((targetVersion?: string) => Promise<boolean | void> | boolean | void) | null = null
 let cancelInstallBrowserShellUpdate: (() => void) | null = null
 let updateRestartPrepared = false
 let updateInstallInFlight: Promise<BrowserShellUpdateActionResult> | null = null
@@ -438,12 +438,14 @@ export async function setBrowserShellUpdateChannel(
   return toRadiusActionResult(await releaseKitUpdates.setChannel(channel, options))
 }
 
-async function prepareBrowserShellUpdateInstall(targetVersion?: string): Promise<void> {
+async function prepareBrowserShellUpdateInstall(targetVersion?: string): Promise<boolean | void> {
   const prepareRestore = beforeInstallBrowserShellUpdate
   if (!prepareRestore) return
   try {
-    await observeOperation('update.prepare_restore', async () => prepareRestore(targetVersion))
+    const accepted = await observeOperation('update.prepare_restore', async () => prepareRestore(targetVersion))
+    if (accepted === false) return false
     updateRestartPrepared = true
+    return accepted
   } catch (error) {
     cancelPreparedBrowserShellUpdate()
     console.warn('[updates] Failed to prepare browser session restore before install:', error)
@@ -501,7 +503,11 @@ export function installBrowserShellUpdate(options: { automatic?: boolean } = {})
     if (initial.installInProgress || !updateStateCanInstall(initial)) {
       return toRadiusActionResult(releaseKitUpdates.install())
     }
-    await prepareBrowserShellUpdateInstall(initial.version)
+    const accepted = await prepareBrowserShellUpdateInstall(initial.version)
+    if (accepted === false) {
+      cancelPreparedBrowserShellUpdate()
+      return { ok: false, state, error: 'Restart cancelled. The downloaded update is still ready.' }
+    }
     const latest = releaseKitUpdates.getState()
     if (!updateStateCanInstall(latest) || latest.version !== initial.version) {
       cancelPreparedBrowserShellUpdate()
@@ -509,7 +515,7 @@ export function installBrowserShellUpdate(options: { automatic?: boolean } = {})
     }
     // Session preservation can await native acknowledgements. Recheck activity
     // immediately before installing so returning to the Mac cancels the restart.
-    if (options.automatic && !automaticRestartAllowed(latest)) {
+    if (options.automatic && accepted !== true && !automaticRestartAllowed(latest)) {
       cancelPreparedBrowserShellUpdate()
       return { ok: false, state, error: 'Automatic restart deferred while Radius is in use.' }
     }
@@ -664,7 +670,7 @@ async function processAutomaticUpdate(): Promise<void> {
 
 export function setupBrowserShellAutoUpdater(options: {
   canInstallAutomatically?: () => boolean
-  beforeInstall?: (targetVersion?: string) => Promise<void> | void
+  beforeInstall?: (targetVersion?: string) => Promise<boolean | void> | boolean | void
   cancelInstall?: () => void
   armRestartWindowCloseGuard?: UpdateRestartWindowCloseGuardArm
   /** Close every window through its ordinary close path. Resolve true once

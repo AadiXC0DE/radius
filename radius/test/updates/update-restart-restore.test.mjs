@@ -67,7 +67,7 @@ const oldVersion = '0.1.92-nightly.4'
 const nextVersion = '0.1.92-nightly.5'
 const snapshot = { version: 3, tabs: [{ id: 'tab-1', url: 'https://example.test/' }], groups: [], activeTabId: 'tab-1' }
 
-function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk = false, fetchPolicy, closeWindows } = {}) {
+function harness(t, { ready = false, install = 'accepted', beforeFlush, flushAccepted = true, realSdk = false, fetchPolicy, closeWindows } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'radius-update-restore-test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   let version = oldVersion
@@ -124,7 +124,7 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, realSdk 
     reserveBrowserSessionRestore() {},
     reportTabSessionFailure: (...args) => { failures.push(args) },
     logUpdateRestartIntentEmpty: counts => { emptyIntents.push(counts) },
-    flushTabSessionForWindow: async () => { prepareCount++; await beforeFlush?.() },
+    flushTabSessionForWindow: async () => { prepareCount++; await beforeFlush?.(); return flushAccepted },
     getTabSessionWindowId: () => `window-${activeSpaceId}`,
     readTabSessionSnapshot: () => snapshot,
     spaceRegistry: {
@@ -228,6 +228,14 @@ test('rejected install then profile switch restores the latest profile on ordina
   h.select('work')
   assert.deepEqual(await h.restart(), ['work'])
   assert.equal(h.prepareCount, 0, 'an unavailable update must not prepare a restart snapshot')
+})
+
+test('a failed Space flush prevents installation and leaves no restart marker', async t => {
+  const h = harness(t, { ready: true, flushAccepted: false })
+  await assert.rejects(h.controller.installBrowserShellUpdate(), /could not save every Space/)
+  assert.equal(h.installCount, 0)
+  assert.equal(existsSync(h.intentPath), false)
+  assert.equal(h.guarded, false)
 })
 
 test('installer rejection after preparation cancels the restore snapshot and close guard', async t => {

@@ -1136,6 +1136,7 @@ import { beginWindowCloseTransaction } from '@main/windows/window-close-transact
 import { UpdateRestartWindowClose } from '@main/windows/update-restart-window-close'
 import { observeWindowSessionRetention } from '@main/windows/window-close-session-retention'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
+import { configureRestartModal, globalRestart, prepareGlobalRestart } from '@main/lib/updates/restart-modal'
 import {
   applyTrafficLightPositionForPagePopup,
   applyTrafficLightPositionForLayout,
@@ -6497,7 +6498,8 @@ async function flushTabSessionForWindow(window: BrowserWindow, trigger?: 'quit' 
   return result === 'flushed'
 }
 
-async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promise<void> {
+async function prepareUpdateRestartBrowserRestore(targetVersion?: string, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
   recordUpdateRestartReadiness('prepare', { targetVersion })
   clearUpdateRestartRestoreIntent()
   const windows = BrowserWindow.getAllWindows()
@@ -6512,7 +6514,12 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
   if (windows.length === 0) return
 
   const flushed = await Promise.all(windows.map(({ window }) => flushTabSessionForWindow(window, 'update-restart')))
+  signal?.throwIfAborted()
   recordUpdateRestartReadiness('flushed', { windowCount: windows.length, success: flushed.every(Boolean) })
+  if (flushed.some(ok => !ok)) {
+    reportTabSessionFailure('flush', 'failed')
+    throw new Error('Radius could not save every Space. Nothing was closed. Please try again.')
+  }
 
   const skipped = { inactive: 0, withoutSessionId: 0, withoutSnapshot: 0 }
   const restoreWindows = windows
@@ -6547,6 +6554,7 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string): Promi
     return
   }
   reportTabSessionFailure('write', 'failed', { windowCount: restoreWindows.length })
+  throw new Error('Radius could not save the restart session. Nothing was closed.')
 }
 
 // Every backing window must receive a close request: an earlier yes voter
@@ -7441,13 +7449,15 @@ app.whenReady().then(async () => {
   scheduleHarnessModelCatalogRefresh()
   onBrowserShellUpdateStateChanged(syncApplicationUpdateMenu)
   initializeGeneralRuntimeSettings()
+  configureRestartModal({ labelForWindow: window => spaceForWindow(window)?.name ?? window.getTitle() ?? 'Browser window' })
   setupBrowserShellAutoUpdater({
     canInstallAutomatically: () => !hasActivePiRuns() && !appQuitRequested && !deletingSpaceIds.size
       && !downloadService.list().some(download => download.status === 'progressing'),
-    beforeInstall: prepareUpdateRestartBrowserRestore,
+    beforeInstall: targetVersion => prepareGlobalRestart(signal => prepareUpdateRestartBrowserRestore(targetVersion, signal), targetVersion),
     cancelInstall: () => {
       recordUpdateRestartReadiness('cancelled')
       clearUpdateRestartRestoreIntent()
+      if (globalRestart.committing) globalRestart.fail('Restart was cancelled before Radius could finish closing. The update is still downloaded.')
     },
     armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard,
     closeWindowsBeforeInstall: () => updateRestartWindowClose.closeAll(),
@@ -8707,6 +8717,7 @@ async function runAppQuitCleanup(): Promise<void> {
 }
 
 app.on('before-quit', (event) => {
+  if (globalRestart.active && !globalRestart.committing) { event.preventDefault(); return }
   if (appQuitLifecycle.phase === 'idle') quitDiagnostics.begin()
   quitDiagnostics.record('before-quit', { lifecyclePhase: appQuitLifecycle.phase, defaultPrevented: event.defaultPrevented })
   startupDebug('main:before-quit', {

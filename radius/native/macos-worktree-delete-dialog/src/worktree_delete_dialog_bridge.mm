@@ -587,6 +587,9 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, strong) NSArray<NSButton*>* actionButtons;
 @property(nonatomic, strong) NSArray<NSView*>* focusableControls;
 @property(nonatomic, assign) BOOL resolved;
+@property(nonatomic, assign) BOOL persistentActions;
+@property(nonatomic, assign) BOOL actionPending;
+@property(nonatomic, assign) NSInteger actionRevision;
 @property(nonatomic, assign) BOOL dark;
 @property(nonatomic, assign) BOOL hasCancel;
 @property(nonatomic, assign) BOOL hasSecondary;
@@ -742,6 +745,22 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)resolveWithDecision:(NSString*)decision value:(NSString*)value {
   if (self.resolved) return;
+  // Restart is one persistent modal: buttons report actions without dismissing
+  // its scrim or returning focus to a tab between asynchronous phases.
+  if (self.persistentActions && ![decision isEqualToString:@"dismiss"]) {
+    if (self.actionPending || !self.tsfn) return;
+    self.actionPending = YES;
+    for (NSButton* button in self.actionButtons) button.enabled = NO;
+    NSData* data = [NSJSONSerialization dataWithJSONObject:
+        @{@"decision" : decision, @"revision" : @(self.actionRevision)}
+                                                   options:0
+                                                     error:nil];
+    NSString* json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    auto action = std::make_unique<std::string>([json UTF8String]);
+    if (napi_call_threadsafe_function(self.tsfn, action.get(), napi_tsfn_nonblocking) == napi_ok)
+      action.release();
+    return;
+  }
   self.resolved = YES;
 
   if (self.tsfn) {
@@ -1489,6 +1508,8 @@ NSView* BuildExtensionInstallCard(BSWorktreeDeleteDialogSession* session,
 
 NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   NSDictionary* payload) {
+  session.actionRevision = [payload[@"actionRevision"] integerValue];
+  session.actionPending = NO;
   const BOOL dark = IsDarkPayload(payload);
   session.dark = dark;
   const BOOL danger = IsDangerPayload(payload);
@@ -2022,7 +2043,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   }
   session.primaryButton = primaryButton;
   if (!session.defaultButton) session.defaultButton = primaryButton;
-  if (isForm && (!BoolFromPayload(payload, @"primaryEnabled", YES) || (choices && !session.choiceIds.count))) {
+  if (!BoolFromPayload(payload, @"primaryEnabled", YES) || (isForm && choices && !session.choiceIds.count)) {
     [session setPrimaryButtonEnabledForInput:NO];
     if (session.defaultButton == primaryButton && actionButtons.count) session.defaultButton = actionButtons.firstObject;
   }
@@ -2190,6 +2211,7 @@ bool ShowDialogImpl(NSString* promptId,
   BSWorktreeDeleteDialogSession* session =
     [[BSWorktreeDeleteDialogSession alloc] init];
   session.promptId = promptId;
+  session.persistentActions = BoolFromPayload(payload, @"persistentActions", NO);
   session.parentWindow = parentWindow;
   session.sourceView = sourceView;
   session.containerView = containerView;
@@ -2253,6 +2275,25 @@ bool HideDialogImpl(NSString* promptId) {
   BSWorktreeDeleteDialogSession* session = WorktreeDialogSessions()[promptId];
   if (!session) return false;
   [session resolveWithDecision:@"dismiss"];
+  return true;
+}
+
+bool UpdateDialogImpl(NSString* promptId, NSDictionary* payload) {
+  BSWorktreeDeleteDialogSession* session = WorktreeDialogSessions()[promptId];
+  if (!session || session.resolved || !session.persistentActions || !payload) return false;
+  [session.parentWindow makeFirstResponder:nil];
+  [session.overlayView.cardView removeFromSuperview];
+  session.defaultButton = nil;
+  session.focusableControls = @[];
+  session.actionButtons = @[];
+  NSView* card = BuildCard(session, payload);
+  session.overlayView.cardView = card;
+  session.overlayView.accessibilityLabel = StringFromPayload(payload, @"title", @"Restart Radius");
+  [session.overlayView addSubview:card];
+  [session parentFrameChanged];
+  [session.overlayView centerCard];
+  [session focusInitialControl];
+  NSAccessibilityPostNotification(session.overlayView, NSAccessibilityLayoutChangedNotification);
   return true;
 }
 
@@ -2484,6 +2525,19 @@ napi_value HideWorktreeDeleteDialog(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
+napi_value UpdateWorktreeDialog(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value args[2];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 2) return CreateBoolean(env, false);
+  NSString* promptId = GetStringArgument(env, args[0]);
+  NSDictionary* payload = ParseJsonPayload(GetStringArgument(env, args[1]));
+  __block bool result = false;
+  if ([NSThread isMainThread]) result = UpdateDialogImpl(promptId, payload);
+  else dispatch_sync(dispatch_get_main_queue(), ^{ result = UpdateDialogImpl(promptId, payload); });
+  return CreateBoolean(env, result);
+}
+
 napi_value HideWorktreeCreateDialog(napi_env env, napi_callback_info info) {
   return HideWorktreeDeleteDialog(env, info);
 }
@@ -2572,6 +2626,8 @@ napi_value SetWorktreeDialogBounds(napi_env env, napi_callback_info info) {
 
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
+    {"updateWorktreeDialog", nullptr, UpdateWorktreeDialog, nullptr,
+      nullptr, nullptr, napi_default, nullptr},
     {"showBrowserDialog", nullptr, ShowWorktreeDeleteDialog, nullptr,
       nullptr, nullptr, napi_default, nullptr},
     {"showWorktreeDeleteDialog", nullptr, ShowWorktreeDeleteDialog, nullptr,

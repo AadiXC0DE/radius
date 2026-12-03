@@ -342,6 +342,23 @@ test('failed session preparation aborts installation', async () => {
   assert.equal(calls.some(([action]) => action === 'install'), false)
 })
 
+test('global modal cancellation keeps the downloaded update and never arms quit', async () => {
+  const { controller, calls, publish } = controllerHarness()
+  let cleaned = false
+  publish({ status: 'ready-to-install', canInstall: true })
+  controller.setupBrowserShellAutoUpdater({
+    beforeInstall: async () => false,
+    cancelInstall: () => { cleaned = true },
+    armRestartWindowCloseGuard: () => { assert.fail('Cancel must not arm native quit') },
+  })
+  const result = await controller.installBrowserShellUpdate()
+  assert.equal(result.ok, false)
+  assert.match(result.error, /cancelled/)
+  assert.equal(result.state.canInstall, true)
+  assert.equal(calls.some(([action]) => action === 'install'), false)
+  assert.equal(cleaned, true, 'Discard any restore marker saved before cancellation')
+})
+
 for (const change of ['activity', 'disabled', 'busy']) {
   test(`automatic restart rechecks ${change} after saving the session`, async () => {
     const runtime = { enabled: true, idleSeconds: 300 }
