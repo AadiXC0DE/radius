@@ -739,6 +739,24 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(overlay.place, .thisMac)
   }
 
+  @MainActor func testCloudMacsGroupUnderCloudMacsHeaderWithCloudIcon() throws {
+    let cloudMac = #"{"id":"machine:Cloud Mac","name":"Cloud Mac","kind":"cloud","detail":"Radius Cloud Mac","state":"added","message":"","command":"","actionLabel":"","machine":"Cloud Mac"}"#
+    let mini = RadiusNativeAddProjectDialogTests.mini
+    let (_, _, session, _) = host(try request(#"{"source":"this-mac","machines":[\#(cloudMac),\#(mini)]}"#))
+    XCTAssertTrue(session.present())
+    let overlay = try XCTUnwrap(session.overlay)
+
+    XCTAssertEqual(overlay.debugMenuTitles, [
+      "✓ This Mac <computer:laptop>",
+      "[Cloud Macs]",
+      "Cloud Mac <computer:cloud>",
+      "[Other Macs]",
+      "mini <computer:mini>",
+      "Add a Mac… <plus>",
+    ])
+    XCTAssertNotNil(RadiusNativeAddProjectDialogPresentation.picture(named: "computer:cloud"))
+  }
+
   @MainActor func testTheFoldersOfAMacAreWalkedWithTheKeyboardAndScrollingLeavesNothingLit() throws {
     let names = (0..<30).map { "folder-\($0)" }
     func sent(_ path: String, _ names: [String], loading: Bool = false) throws -> RadiusNativeAddProjectDialogRequest {

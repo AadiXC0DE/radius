@@ -30,9 +30,11 @@ export function remoteProjectsRoot(env: NodeJS.ProcessEnv = process.env): string
   return join(configured ? expandRadiusBrowserHomePath(configured) : join(homedir(), '.radius'), FOLDER)
 }
 
-/** A Mac's name as one folder name: what `radius machine add` allows, and never a way out of the folder. */
+/** A Mac's name as one folder name: allows SSH host names and Cloud Mac display names, never a path escape. */
 function isHostFolderName(host: string): boolean {
-  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(host)
+  if (!host || host !== host.trim() || host === '.' || host === '..') return false
+  if (host.includes('/') || host.includes('\\') || host.includes('\0')) return false
+  return /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/u.test(host)
 }
 
 function isRemoteFolder(cwd: string): boolean {

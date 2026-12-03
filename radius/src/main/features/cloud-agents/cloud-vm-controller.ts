@@ -167,6 +167,21 @@ function stableCloudVmHostName(vm: Pick<CloudVmSummary, 'id' | 'name'>): string 
   return `${vm.name} (${vm.id.slice(-4)})`
 }
 
+/**
+ * Clean human-readable display name for UI menus and project labels: uses
+ * `vm.name` (`Cloud Mac`, `Cloud Mac 2`, …) directly when unique among active
+ * VMs, and appends `(<last 4>)` only if two active VMs share the same name.
+ */
+function formatCloudVmDisplayName(
+  vm: Pick<CloudVmSummary, 'id' | 'name'>,
+  activeVms: ReadonlyArray<Pick<CloudVmSummary, 'id' | 'name'>>,
+): string {
+  const trimmed = vm.name.trim() || 'Cloud Mac'
+  const lower = trimmed.toLowerCase()
+  const duplicateCount = activeVms.filter((other) => (other.name.trim() || 'Cloud Mac').toLowerCase() === lower).length
+  return duplicateCount > 1 ? `${trimmed} (${vm.id.slice(-4)})` : trimmed
+}
+
 const STDIO_BRIDGE_CLIENT_CJS = `'use strict';
 const fs = require('node:fs');
 const net = require('node:net');
@@ -417,6 +432,7 @@ class CloudVmController {
     )
     return active.map((vm) => ({
       name: stableCloudVmHostName(vm),
+      displayName: formatCloudVmDisplayName(vm, active),
       target: `${CLOUD_VM_TARGET_PREFIX}${vm.id}`,
       cloudVmId: vm.id,
       cloudVmState: vm.state,
@@ -658,7 +674,7 @@ class CloudVmController {
     )
     const cloudMacs: CloudMachineOption[] = activeCloud.map((vm) => ({
       kind: 'cloud-mac' as const,
-      name: stableCloudVmHostName(vm),
+      name: formatCloudVmDisplayName(vm, activeCloud),
       target: `${CLOUD_VM_TARGET_PREFIX}${vm.id}`,
       vmId: vm.id,
       state: vm.state,
@@ -958,8 +974,12 @@ class CloudVmController {
   }
 
   private toRemoteHost(vm: Pick<CloudVmSummary, 'id' | 'name' | 'state'>): RemoteHost {
+    const active = this.cachedVms.filter(
+      (v) => v.state !== 'pruned' && v.state !== 'deleting' && v.state !== 'creating_failed',
+    )
     return {
       name: stableCloudVmHostName(vm),
+      displayName: formatCloudVmDisplayName(vm, active.length > 0 ? active : [vm]),
       target: `${CLOUD_VM_TARGET_PREFIX}${vm.id}`,
       cloudVmId: vm.id,
       cloudVmState: vm.state,

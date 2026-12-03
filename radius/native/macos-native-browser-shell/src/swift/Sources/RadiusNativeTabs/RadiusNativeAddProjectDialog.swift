@@ -41,7 +41,7 @@ enum RadiusNativeAddProjectFace: Equatable, Sendable {
 
 /// What kind of Mac a Mac is, for the picture beside its name.
 enum RadiusNativeAddProjectComputerKind: String, Decodable, Equatable, Sendable {
-  case laptop, mini, studio, imac, pro, desktop
+  case laptop, mini, studio, imac, pro, desktop, cloud
 
   /// What its picture is called where pictures go by name (the menu's items).
   var pictureName: String { "computer:\(rawValue)" }
@@ -93,6 +93,28 @@ enum RadiusNativeAddProjectComputerKind: String, Decodable, Equatable, Sendable 
         box(CGRect(x: 5.1, y: 1.6, width: 7.8, height: 12.8), 2)
         line(CGPoint(x: 7.6, y: 11.4), CGPoint(x: 10.4, y: 11.4))
         dot(CGPoint(x: 9, y: 5))
+      case .cloud:
+        // A cloud outline in the same 1.2pt line weight as the Mac icons.
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: 5.2, y: 3.4))
+        path.line(to: CGPoint(x: 13.0, y: 3.4))
+        path.curve(
+          to: CGPoint(x: 13.3, y: 9.2),
+          controlPoint1: CGPoint(x: 16.0, y: 3.4),
+          controlPoint2: CGPoint(x: 16.2, y: 9.0)
+        )
+        path.curve(
+          to: CGPoint(x: 5.7, y: 10.0),
+          controlPoint1: CGPoint(x: 12.7, y: 13.4),
+          controlPoint2: CGPoint(x: 6.8, y: 13.6)
+        )
+        path.curve(
+          to: CGPoint(x: 5.2, y: 3.4),
+          controlPoint1: CGPoint(x: 2.0, y: 9.8),
+          controlPoint2: CGPoint(x: 2.0, y: 3.4)
+        )
+        path.close()
+        stroke(path)
       }
       return true
     }
@@ -404,6 +426,7 @@ enum RadiusNativeAddProjectDialogPresentation {
   static let sourceLead = "Add a folder on"
   static let thisMac = "this Mac"
   static let thisMacMenu = "This Mac"
+  static let cloudMacsMenu = "Cloud Macs"
   static let otherMacsMenu = "Other Macs"
   static let addMacMenu = "Add a Mac…"
   static let chooseFolder = "Add"
@@ -2111,7 +2134,7 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
 
   // MARK: The menu on the place
 
-  /// What the menu offers: this Mac, the person's other Macs by name, and the way to add one.
+  /// What the menu offers: this Mac, Cloud Macs, Other Macs by name, and the way to add one.
   func menuItems() -> [RadiusNativeAddProjectMenuView.Item] {
     typealias Presentation = RadiusNativeAddProjectDialogPresentation
     typealias Item = RadiusNativeAddProjectMenuView.Item
@@ -2120,15 +2143,30 @@ final class RadiusNativeAddProjectOverlayView: NSView, NSTextFieldDelegate {
       symbol: request.thisMacKind.pictureName, checked: place == .thisMac
     )]
     let machines = Presentation.addedMachines(request.machines)
-    if !machines.isEmpty {
-      items.append(Item(id: "", role: .header, title: Presentation.otherMacsMenu, symbol: nil, checked: false))
+    let resolved = machines.map { name -> (name: String, kind: RadiusNativeAddProjectComputerKind) in
+      let kind = request.machines.first { $0.state == .added && $0.machine == name }?.kind ?? .desktop
+      return (name, kind)
     }
-    for machine in machines {
-      let kind = request.machines.first { $0.state == .added && $0.machine == machine }?.kind ?? .desktop
-      items.append(Item(
-        id: "machine:\(machine)", role: .choice, title: machine,
-        symbol: kind.pictureName, checked: place == .machine(machine)
-      ))
+    let cloudMachines = resolved.filter { $0.kind == .cloud }
+    let otherMachines = resolved.filter { $0.kind != .cloud }
+
+    if !cloudMachines.isEmpty {
+      items.append(Item(id: "", role: .header, title: Presentation.cloudMacsMenu, symbol: nil, checked: false))
+      for entry in cloudMachines {
+        items.append(Item(
+          id: "machine:\(entry.name)", role: .choice, title: entry.name,
+          symbol: entry.kind.pictureName, checked: place == .machine(entry.name)
+        ))
+      }
+    }
+    if !otherMachines.isEmpty {
+      items.append(Item(id: "", role: .header, title: Presentation.otherMacsMenu, symbol: nil, checked: false))
+      for entry in otherMachines {
+        items.append(Item(
+          id: "machine:\(entry.name)", role: .choice, title: entry.name,
+          symbol: entry.kind.pictureName, checked: place == .machine(entry.name)
+        ))
+      }
     }
     items.append(Item(id: "add-mac", role: .choice, title: Presentation.addMacMenu, symbol: "plus", checked: false))
     return items

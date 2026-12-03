@@ -29,13 +29,14 @@ export type AddProjectDialogMachineState =
   | 'failed'
 
 /** What kind of Mac it is, for the picture beside its name. `desktop` when that is not known. */
-export type AddProjectDialogComputerKind = 'laptop' | 'mini' | 'studio' | 'imac' | 'pro' | 'desktop'
+export type AddProjectDialogComputerKind = 'laptop' | 'mini' | 'studio' | 'imac' | 'pro' | 'desktop' | 'cloud'
 
 /** The kind a model name ("Mac mini", "MacBook Pro") or a host name speaks of; null when it speaks of none. */
 export function computerKindIn(text: string): AddProjectDialogComputerKind | null {
   const lower = text.toLowerCase()
   const run = lower.replace(/[^a-z0-9]+/gu, '')
   const word = (name: string): boolean => new RegExp(`(^|[^a-z])${name}([^a-z]|$)`, 'u').test(lower)
+  if (run.includes('cloudmac') || run.includes('xnulinux') || word('cloud') || word('xnu')) return 'cloud'
   if (run.includes('macbook') || word('laptop')) return 'laptop'
   if (run.includes('macmini') || word('mini')) return 'mini'
   if (run.includes('macstudio') || word('studio')) return 'studio'

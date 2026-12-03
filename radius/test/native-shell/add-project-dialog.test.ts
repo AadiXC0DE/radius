@@ -182,7 +182,8 @@ test('the folder of a project that was only named is where a chat outside any pr
 test('each Mac is drawn as what it is: as it has said, and until then as its names suggest', () => {
   assert.deepEqual(['Mac mini', 'MacBook Pro', 'MacBook Air', 'Mac Studio', 'iMac', 'Mac Pro', 'Apple Virtual Machine 1', ''].map(computerKindIn), ['mini', 'laptop', 'laptop', 'studio', 'imac', 'pro', null, null])
   assert.deepEqual(['workstation-mini.local', 'workstation-studio.local', 'workstation-laptop', 'mini', 'studio-default', 'minimal-host', 'build-studios'].map(computerKindIn), ['mini', 'studio', 'laptop', 'mini', 'studio', null, null])
-  assert.equal(guessComputerKind([null, 'xnu-gcp', undefined]), 'desktop')
+  assert.equal(guessComputerKind([null, 'xnu-gcp', undefined]), 'cloud')
+  assert.equal(guessComputerKind([null, 'build-box', undefined]), 'desktop')
   assert.equal(guessComputerKind(['10.0.0.7', 'desk', 'Mac-mini-3']), 'mini')
 
   // Guessed from the names when nothing is known; a Mac that has said what it is wins over its name.

@@ -12,7 +12,8 @@ import { createFolderForNewProject } from '@main/lib/chat/chat-folder-name.ts'
 import { readComputerKind } from '@main/lib/remote-macs/computer-kind.ts'
 import { listFoldersOnHost } from '@main/lib/remote-macs/destination.ts'
 import { FolderBrowser } from '@main/lib/remote-macs/folder-browser.ts'
-import { findRemoteHost, shellQuote } from '@main/lib/remote-macs/host.ts'
+import { cloudVmController } from '@main/features/cloud-agents/cloud-vm-controller'
+import { findRemoteHost, isCloudVmTarget, shellQuote } from '@main/lib/remote-macs/host.ts'
 import { ensureRemoteProjectFolder, remoteProjectLabel, remoteProjectPath } from '@main/lib/remote-macs/remote-project.ts'
 import type { BrowserShellPickProjectDirectoryResponse } from '@shared/chat/contracts'
 import { ADD_PROJECT_CHOOSE_CHANNEL, parseAddProjectDialogEvent, type AddProjectDialogComputerKind, type BrowserShellChooseProjectResponse } from '@shared/workspaces/add-project'
@@ -47,6 +48,27 @@ function radiusCommandForTerminal(): string {
 const computerKinds = new Map<string, AddProjectDialogComputerKind>()
 const computerKindsAsked = new Set<string>()
 
+/** Lists both manually paired SSH Macs and active Radius Cloud Macs for the Add Project dialog. */
+function listDialogMachines(): RemoteMachine[] {
+  const sshMachines = listRemoteMachines()
+  if (!cloudVmController.isEnabled()) return sshMachines
+  const cloudHosts = cloudVmController.getCachedCloudHosts()
+  const cloudMachines: RemoteMachine[] = cloudHosts.map((host) => ({
+    name: host.displayName ?? host.name,
+    target: host.target,
+    machineId: host.cloudVmId ?? host.target,
+    hostname: 'Radius Cloud Mac',
+    user: '',
+    arch: 'arm64',
+    osVersion: '',
+    cliVersion: '',
+    appVersion: null,
+    addedAt: '',
+    lastSeenAt: '',
+  }))
+  return [...cloudMachines, ...sshMachines]
+}
+
 /** Asks this Mac and each added one what kind of Mac it is, once, and says when one has answered. */
 function learnComputerKinds(machines: RemoteMachine[], onLearned: () => void): void {
   const ask = (key: string, place: Parameters<typeof readComputerKind>[0]): void => {
@@ -63,7 +85,11 @@ function learnComputerKinds(machines: RemoteMachine[], onLearned: () => void): v
     }).catch(() => { computerKindsAsked.delete(key) })
   }
   ask('', null)
+  if (cloudVmController.isEnabled()) {
+    void cloudVmController.listVms().then(() => { onLearned() }).catch(() => {})
+  }
   for (const machine of machines) {
+    if (isCloudVmTarget(machine.target)) continue
     const host = findRemoteHost(machine.name)
     if (host) ask(machine.machineId, host)
   }
@@ -77,14 +103,27 @@ function addProjectDialogDependencies(sender: WebContents): { dependencies: AddP
   // One connection to each Mac whose folders are looked at, kept while the card is up:
   // walking folders is then a few milliseconds a step, where a new ssh connection each time is a wait each time.
   const browsers = new Map<string, FolderBrowser>()
+  let closed = false
   const foldersOn = async (machine: string, path: string): ReturnType<AddProjectDialogDependencies['listFolders']> => {
+    if (closed) return { ok: false, message: 'Cancelled.' }
     const host = findRemoteHost(machine)
-    if (!host) return { ok: false, message: `"${machine}" is no longer one of this Mac's other Macs.` }
+    if (!host) return { ok: false, message: `"${machine}" is no longer available.` }
+    if (host.cloudVmId && host.cloudVmState === 'stopped') {
+      try {
+        await cloudVmController.wakeVm(host.cloudVmId)
+      } catch (error) {
+        return {
+          ok: false,
+          message: `Could not wake ${host.name}: ${error instanceof Error ? error.message : String(error)}`,
+        }
+      }
+    }
+    if (closed) return { ok: false, message: 'Cancelled.' }
     // Keyed by the Mac that was added, so a name that comes to mean another Mac gets a connection of its own.
-    const key = `${host.name}\0${host.target}\0${host.machineId ?? ''}`
+    const key = `${host.name}\0${host.target}\0${host.machineId ?? host.cloudVmId ?? ''}`
     let browser = browsers.get(key)
     if (!browser) {
-      browser = new FolderBrowser(host)
+      browser = new FolderBrowser(host, host.cloudVmId ? { timeoutMs: 45_000 } : undefined)
       browsers.set(key, browser)
     }
     const kept = browser
@@ -92,12 +131,12 @@ function addProjectDialogDependencies(sender: WebContents): { dependencies: AddP
   }
   const dependencies: AddProjectDialogDependencies = {
     thisMacKind: () => computerKinds.get('') ?? null,
-    machineKind: (machine) => computerKinds.get(machine.machineId) ?? null,
+    machineKind: (machine) => (isCloudVmTarget(machine.target) ? 'cloud' : (computerKinds.get(machine.machineId) ?? null)),
     learnComputerKinds,
     // A sheet on the window the card is in: the card stays behind it.
     pickLocalFolder: async () => (sender.isDestroyed() ? null : (await pickProjectDirectory(sender)).path),
     listFolders: foldersOn,
-    listMachines: listRemoteMachines,
+    listMachines: listDialogMachines,
     listSshHosts,
     addMachine: addRemoteMachine,
     savedTargetFor,
@@ -106,9 +145,11 @@ function addProjectDialogDependencies(sender: WebContents): { dependencies: AddP
     resolveFolder: async (machine, folder) => {
       const listed = await foldersOn(machine, folder)
       if (!listed.ok) return listed
+      const resolvedHost = findRemoteHost(machine)
+      const stableHostKey = resolvedHost?.cloudVmId ?? machine
       try {
         // Whatever keeps the project from being filed here is said on the card, while it can still be put right.
-        remoteProjectPath({ host: machine, cwd: listed.path })
+        remoteProjectPath({ host: stableHostKey, cwd: listed.path })
       } catch (error) {
         return { ok: false, message: error instanceof Error ? error.message : String(error) }
       }
@@ -122,6 +163,7 @@ function addProjectDialogDependencies(sender: WebContents): { dependencies: AddP
   return {
     dependencies,
     close: () => {
+      closed = true
       for (const browser of browsers.values()) browser.close()
       browsers.clear()
     },
@@ -161,8 +203,16 @@ export function registerAddProjectHandlers(): void {
       if (!choice.path) return await pickProjectDirectory(event.sender)
       return { success: true, path: choice.path, ...(named ? { label: named } : {}) }
     }
-    const project = { host: choice.host, cwd: choice.cwd }
+    const resolvedHost = findRemoteHost(choice.host)
+    // File Cloud Mac stand-in folders under their immutable VM ID so adding/renaming
+    // sibling Cloud Macs never breaks saved project references, while displaying the clean name.
+    const storedProject = { host: resolvedHost?.cloudVmId ?? choice.host, cwd: choice.cwd }
+    const displayHost = resolvedHost?.displayName ?? resolvedHost?.name ?? choice.host
     // A project on another Mac says so beside whatever it is called.
-    return { success: true, path: ensureRemoteProjectFolder(project), label: named ? `${named} (${choice.host})` : remoteProjectLabel(project) }
+    return {
+      success: true,
+      path: ensureRemoteProjectFolder(storedProject),
+      label: named ? `${named} (${displayHost})` : remoteProjectLabel({ host: displayHost, cwd: choice.cwd }),
+    }
   })
 }

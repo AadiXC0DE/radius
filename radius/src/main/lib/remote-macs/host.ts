@@ -31,6 +31,8 @@ export interface RemoteHost {
    * the same Mac.
    */
   fromSshConfig?: true
+  /** Optional clean UI display label (e.g. `Cloud Mac`) when different from the immutable `name`. */
+  displayName?: string
   /** Set when this host is a Radius-managed Cloud Mac (`cloud:<vmId>`). */
   cloudVmId?: string
   /** Last known Cloud Mac lifecycle state (e.g. `running`, `stopped`, `starting`). */
@@ -205,11 +207,38 @@ export function listRemoteHosts(env: NodeJS.ProcessEnv = process.env, options: {
   return [...hosts.values()]
 }
 
-/** Matches an exact host name first, then falls back to `target` or `cloudVmId`. */
+const LEGACY_CLOUD_SUFFIX_RE = /^(.+?)\s+\(([0-9a-f]{4})\)$/iu
+
+/**
+ * Matches an exact host name first, then falls back to `target`, `cloudVmId`,
+ * unambiguous `displayName`, or legacy disambiguated Cloud Mac names (`Cloud Mac (4a9c)`).
+ */
 export function matchRemoteHost(hosts: readonly RemoteHost[], name: string): RemoteHost | null {
-  return hosts.find((host) => host.name === name)
+  const exact = hosts.find((host) => host.name === name)
     ?? hosts.find((host) => host.target === name || (host.cloudVmId !== undefined && host.cloudVmId === name))
-    ?? null
+  if (exact) return exact
+
+  const displayMatches = hosts.filter((host) => host.displayName === name)
+  if (displayMatches.length === 1 && displayMatches[0]) return displayMatches[0]
+
+  const suffixMatch = LEGACY_CLOUD_SUFFIX_RE.exec(name.trim())
+  const matchedBase = suffixMatch?.[1]
+  const matchedSuffix = suffixMatch?.[2]
+  if (matchedBase && matchedSuffix) {
+    const baseName = matchedBase.trim().toLowerCase()
+    const hexSuffix = matchedSuffix.toLowerCase()
+    const suffixMatches = hosts.filter(
+      (host) => host.cloudVmId !== undefined && host.cloudVmId.toLowerCase().endsWith(hexSuffix),
+    )
+    if (suffixMatches.length === 1 && suffixMatches[0]) return suffixMatches[0]
+    const baseAndSuffix = suffixMatches.find((host) => {
+      const hostBase = host.name.replace(LEGACY_CLOUD_SUFFIX_RE, '$1').trim().toLowerCase()
+      return hostBase === baseName
+    })
+    if (baseAndSuffix) return baseAndSuffix
+  }
+
+  return null
 }
 
 /** With `sshConfig`, a host from the ssh config that is not added yet is found too (see `addHostForMoves`). */
