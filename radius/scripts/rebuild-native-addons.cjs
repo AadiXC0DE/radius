@@ -23,7 +23,7 @@ const { withDevBuildLock } = require('./lib/dev-build-lock.cjs')
 
 // Bump when the build args/flags or stamp shape change so all callers
 // invalidate their caches on next run.
-const STAMP_VERSION = 4
+const STAMP_VERSION = 5
 const STAMP_FILENAME = '.radius-stamp.json'
 
 const appRoot = path.join(__dirname, '..')
@@ -78,11 +78,18 @@ let electronHeadersTarball = process.env.RADIUS_ELECTRON_HEADERS_TARBALL || loca
 let headersIdentity
 const configuredHeadersDir = process.env.npm_config_nodedir || ''
 
+function normalizeTargetArch(value) {
+  if (value === 'arm64' || value === 'aarch64') return 'arm64'
+  if (value === 'x64' || value === 'x86_64' || value === 'amd64') return 'x64'
+  return ''
+}
+
+const targetArch = normalizeTargetArch(process.env.npm_config_arch || process.env.RELEASE_KIT_ARCH || process.arch) || process.arch
 const forceRebuild = process.env.RADIUS_FORCE_REBUILD_NATIVE === '1'
 const concurrency = buildConcurrency(process.env.RADIUS_NATIVE_BUILD_CONCURRENCY)
 const buildEnvironment = Object.fromEntries([
   'CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'CPPFLAGS', 'LDFLAGS', 'SDKROOT',
-  'DEVELOPER_DIR', 'MACOSX_DEPLOYMENT_TARGET', 'npm_config_arch', 'npm_config_debug',
+  'DEVELOPER_DIR', 'MACOSX_DEPLOYMENT_TARGET', 'RELEASE_KIT_ARCH', 'npm_config_arch', 'npm_config_debug',
 ].map((key) => [key, process.env[key] || '']))
 const toolchain = ['clang', 'swift'].map((compiler) => {
   const result = spawnSync('xcrun', [compiler, '--version'], { encoding: 'utf8' })
@@ -327,6 +334,68 @@ function staleOutputReason(addonDir, fingerprint) {
   return null
 }
 
+function isMachOBinary(filePath) {
+  try {
+    const header = readFileSync(filePath).subarray(0, 4)
+    if (header.length < 4) return false
+    const magic = header.readUInt32BE(0)
+    return magic === 0xcffaedfe || magic === 0xfeedfacf || magic === 0xcafebabe || magic === 0xcafebabf
+  } catch {
+    return false
+  }
+}
+
+function verifyBuiltAddonOutputs(addonDir, targetName) {
+  const releaseDir = path.join(addonDir, 'build', 'Release')
+  const productPath = path.join(releaseDir, `${targetName}.node`)
+  if (!existsSync(productPath) || !isMachOBinary(productPath)) return null
+
+  const expectedMachoArch = targetArch === 'x64' ? 'x86_64' : targetArch
+  const addonName = path.basename(addonDir)
+  const requiredDylibByAddon = {
+    'macos-native-browser-shell': 'libRadiusNativeTabs.dylib',
+    'macos-settings': 'libradius-nux-preview.dylib',
+  }
+  // macos-settings loads libradius-nux-preview.dylib dynamically via dlopen/dlsym
+  // rather than linking it at build time, so only macos-native-browser-shell must
+  // carry an LC_LOAD_DYLIB entry.
+  const requiredLinkedDylibByAddon = {
+    'macos-native-browser-shell': 'libRadiusNativeTabs.dylib',
+  }
+  const binariesToCheck = [productPath]
+  const requiredDylib = requiredDylibByAddon[addonName]
+  if (requiredDylib) {
+    binariesToCheck.push(path.join(releaseDir, requiredDylib))
+  }
+
+  for (const binaryPath of binariesToCheck) {
+    if (!existsSync(binaryPath)) {
+      return `expected native binary missing after build: ${binaryPath}`
+    }
+    const lipo = spawnSync('/usr/bin/lipo', ['-archs', binaryPath], { encoding: 'utf8' })
+    if (lipo.error || lipo.status !== 0) {
+      return `failed to inspect Mach-O architecture of ${binaryPath}: ${lipo.stderr || lipo.error?.message || ''}`.trim()
+    }
+    const arches = lipo.stdout.trim().split(/\s+/).filter(Boolean)
+    if (!arches.includes(expectedMachoArch)) {
+      return `${binaryPath} built for [${arches.join(', ')}], expected ${expectedMachoArch}`
+    }
+  }
+
+  const requiredLinkedDylib = requiredLinkedDylibByAddon[addonName]
+  if (requiredLinkedDylib) {
+    const otool = spawnSync('/usr/bin/otool', ['-L', productPath], { encoding: 'utf8' })
+    if (otool.error || otool.status !== 0) {
+      return `failed to inspect linked dylibs of ${productPath}: ${otool.stderr || otool.error?.message || ''}`.trim()
+    }
+    if (!otool.stdout.includes(`@rpath/${requiredLinkedDylib}`)) {
+      return `${productPath} does not link @rpath/${requiredLinkedDylib} (likely architecture mismatch ignored by -undefined dynamic_lookup)`
+    }
+  }
+
+  return null
+}
+
 function runOne(addonDir, relativeAddonDir, headersDirectory, fingerprint) {
   const incremental = !forceRebuild && fingerprintsEqual(
     buildConfiguration(readStamp(addonDir)), buildConfiguration(fingerprint),
@@ -351,7 +420,11 @@ function runOne(addonDir, relativeAddonDir, headersDirectory, fingerprint) {
         `--nodedir=${headersDirectory}`,
         '--jobs=2',
       ],
-      { cwd: appRoot, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] },
+      {
+        cwd: appRoot,
+        env: { ...process.env, npm_config_arch: targetArch },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
     )
     const chunks = []
     const progressTimer = setInterval(() => {
@@ -372,12 +445,21 @@ function runOne(addonDir, relativeAddonDir, headersDirectory, fingerprint) {
     })
     child.on('close', (code) => {
       clearInterval(progressTimer)
+      let status = code ?? 1
+      let output = Buffer.concat(chunks).toString('utf8')
+      if (status === 0 && fingerprint.targetName) {
+        const verificationError = verifyBuiltAddonOutputs(addonDir, fingerprint.targetName)
+        if (verificationError) {
+          status = 1
+          output = `${output}${output && !output.endsWith('\n') ? '\n' : ''}[native] ERROR: ${verificationError}\n`
+        }
+      }
       resolve({
         addonDir,
         relativeAddonDir,
-        status: code ?? 1,
+        status,
         durationMs: Date.now() - start,
-        output: Buffer.concat(chunks).toString('utf8'),
+        output,
       })
     })
   })
@@ -501,7 +583,7 @@ async function main() {
     distUrl: electronHeadersDistUrl,
     tarball: electronHeadersTarball,
     local: localHeaders,
-    arch: process.env.npm_config_arch || process.arch,
+    arch: targetArch,
   })
   if (configuredHeadersDir) {
     headersIdentity.configuredDirectory = path.resolve(configuredHeadersDir)

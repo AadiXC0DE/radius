@@ -134,7 +134,8 @@
           "action": [
             "/bin/zsh",
             "<(module_root_dir)/src/swift/build-for-node.sh",
-            "<(module_root_dir)/build/swift"
+            "<(module_root_dir)/build/swift",
+            "<(target_arch)"
           ]
         }
       ],

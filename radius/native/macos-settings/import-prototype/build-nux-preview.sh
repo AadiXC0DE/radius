@@ -7,8 +7,8 @@ settings_root="$(cd "$prototype_root/.." && pwd)"
 browser_sources="$settings_root/../macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs"
 pane_sources="$settings_root/../pane-kit/Sources/RadiusPaneKit"
 output_root="${1:-$settings_root/build/Release}"
-architecture="${2:-${npm_config_arch:-$(uname -m)}}"
-case "$architecture" in arm64|aarch64) architecture=arm64 ;; x64|x86_64) architecture=x86_64 ;; *) echo "Unsupported macOS architecture: $architecture" >&2; exit 1 ;; esac
+architecture="${2:-${RELEASE_KIT_ARCH:-${npm_config_arch:-$(uname -m)}}}"
+case "$architecture" in arm64|aarch64) architecture=arm64 ;; x64|x86_64|amd64) architecture=x86_64 ;; *) echo "Unsupported macOS architecture: $architecture" >&2; exit 1 ;; esac
 if [[ "$(uname -s)" != Darwin ]]; then echo 'NUX native preview requires macOS.' >&2; exit 1; fi
 mkdir -p "$output_root"
 output_root="$(cd "$output_root" && pwd)"

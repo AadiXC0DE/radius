@@ -220,9 +220,153 @@ function executablePathForApp(appPath) {
 
 function normalizeArch(value) {
   if (value === 'x64' || value === 'arm64') return value
-  if (value === 'amd64') return 'x64'
+  if (value === 'x86_64' || value === 'amd64') return 'x64'
   if (value === 'aarch64') return 'arm64'
   return ''
+}
+
+const MACHO_MAGIC_64_LE = 0xfeedfacf
+const MACHO_FAT_MAGIC = 0xcafebabe
+const MACHO_FAT_MAGIC_64 = 0xcafebabf
+const CPU_TYPE_X86_64 = 0x01000007
+const CPU_TYPE_ARM64 = 0x0100000c
+const DYLIB_LOAD_COMMANDS = new Set([0x0c, 0x80000018, 0x8000001f, 0x20])
+
+function archFromCpuType(cpuType) {
+  if (cpuType === CPU_TYPE_ARM64) return 'arm64'
+  if (cpuType === CPU_TYPE_X86_64) return 'x64'
+  return ''
+}
+
+function parseThinMachO64(buffer, offset, sliceSize) {
+  if (offset + 32 > buffer.length || sliceSize < 32) return null
+  if (buffer.readUInt32LE(offset) !== MACHO_MAGIC_64_LE) return null
+  const arch = archFromCpuType(buffer.readUInt32LE(offset + 4))
+  const ncmds = buffer.readUInt32LE(offset + 16)
+  const sizeofcmds = buffer.readUInt32LE(offset + 20)
+  const dylibs = []
+  let cmdOffset = offset + 32
+  const cmdEnd = Math.min(offset + 32 + sizeofcmds, offset + sliceSize, buffer.length)
+  for (let i = 0; i < ncmds && cmdOffset + 8 <= cmdEnd; i += 1) {
+    const cmd = buffer.readUInt32LE(cmdOffset)
+    const cmdsize = buffer.readUInt32LE(cmdOffset + 4)
+    if (cmdsize < 8 || cmdOffset + cmdsize > cmdEnd) break
+    if (DYLIB_LOAD_COMMANDS.has(cmd) && cmdsize >= 24) {
+      const nameOffset = buffer.readUInt32LE(cmdOffset + 8)
+      if (nameOffset >= 24 && nameOffset < cmdsize) {
+        const start = cmdOffset + nameOffset
+        const end = buffer.indexOf(0, start)
+        const limit = end === -1 || end > cmdOffset + cmdsize ? cmdOffset + cmdsize : end
+        dylibs.push(buffer.subarray(start, limit).toString('utf8'))
+      }
+    }
+    cmdOffset += cmdsize
+  }
+  return { arch, dylibs }
+}
+
+function inspectMachO(filePath) {
+  const buffer = readFileSync(filePath)
+  if (buffer.length < 32) return null
+  const magicLE = buffer.readUInt32LE(0)
+  if (magicLE === MACHO_MAGIC_64_LE) {
+    const parsed = parseThinMachO64(buffer, 0, buffer.length)
+    if (!parsed || !parsed.arch) return null
+    return {
+      arches: new Set([parsed.arch]),
+      dylibsByArch: new Map([[parsed.arch, parsed.dylibs]]),
+    }
+  }
+  const magicBE = buffer.readUInt32BE(0)
+  if (magicBE === MACHO_FAT_MAGIC || magicBE === MACHO_FAT_MAGIC_64) {
+    const isFat64 = magicBE === MACHO_FAT_MAGIC_64
+    const entrySize = isFat64 ? 32 : 20
+    const nfatArch = buffer.readUInt32BE(4)
+    const arches = new Set()
+    const dylibsByArch = new Map()
+    for (let i = 0; i < nfatArch; i += 1) {
+      const entryOffset = 8 + i * entrySize
+      if (entryOffset + entrySize > buffer.length) break
+      const sliceOffset = isFat64
+        ? Number(buffer.readBigUInt64BE(entryOffset + 8))
+        : buffer.readUInt32BE(entryOffset + 8)
+      const sliceSize = isFat64
+        ? Number(buffer.readBigUInt64BE(entryOffset + 16))
+        : buffer.readUInt32BE(entryOffset + 12)
+      const parsed = parseThinMachO64(buffer, sliceOffset, sliceSize)
+      if (parsed?.arch) {
+        arches.add(parsed.arch)
+        dylibsByArch.set(parsed.arch, parsed.dylibs)
+      }
+    }
+    return arches.size > 0 ? { arches, dylibsByArch } : null
+  }
+  return null
+}
+
+function walkFiles(rootDir) {
+  if (!existsSync(rootDir)) return []
+  const files = []
+  const stack = [rootDir]
+  while (stack.length > 0) {
+    const dir = stack.pop()
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        stack.push(full)
+      } else if (entry.isFile()) {
+        files.push(full)
+      }
+    }
+  }
+  return files.sort()
+}
+
+function assertPackagedNativeAddons(resourcesPath, arch) {
+  const nativeRoot = path.join(resourcesPath, 'native')
+  const requiredFiles = [
+    ['macos-dock/build/Release/dock_bridge.node', 'macOS Dock repair native binding'],
+    ['macos-native-browser-shell/build/Release/native_browser_shell_bridge.node', 'macOS native browser shell binding'],
+    ['macos-native-browser-shell/build/Release/libRadiusNativeTabs.dylib', 'macOS native browser shell Swift library'],
+    ['macos-settings/build/Release/macos_settings_bridge.node', 'macOS Settings native binding'],
+    ['macos-settings/build/Release/libradius-nux-preview.dylib', 'macOS NUX preview Swift library'],
+  ]
+  for (const [relativePath, label] of requiredFiles) {
+    assertFile(path.join(nativeRoot, relativePath), label, 32)
+  }
+
+  // macos-settings loads libradius-nux-preview.dylib via dlopen/dlsym, so only
+  // macos-native-browser-shell links its Swift dylib at build time.
+  const requiredDylibLinks = new Map([
+    ['macos-native-browser-shell/build/Release/native_browser_shell_bridge.node', '@rpath/libRadiusNativeTabs.dylib'],
+  ])
+
+  const binaries = walkFiles(nativeRoot).filter((filePath) => (
+    filePath.endsWith('.node') || filePath.endsWith('.dylib')
+  ))
+  for (const binaryPath of binaries) {
+    const relativePath = path.relative(nativeRoot, binaryPath).split(path.sep).join('/')
+    const info = inspectMachO(binaryPath)
+    if (!info) {
+      fail(`packaged native binary is not a valid 64-bit Mach-O file: native/${relativePath}`)
+    }
+    if (!info.arches.has(arch)) {
+      fail(
+        `packaged native binary native/${relativePath} has architecture(s) [${[...info.arches].join(', ')}], ` +
+          `expected ${arch}`,
+      )
+    }
+    const expectedDylib = requiredDylibLinks.get(relativePath)
+    if (expectedDylib) {
+      const dylibs = info.dylibsByArch.get(arch) ?? []
+      if (!dylibs.includes(expectedDylib)) {
+        fail(
+          `packaged native addon native/${relativePath} (${arch}) does not link ${expectedDylib} ` +
+            `(found: ${dylibs.join(', ') || 'none'})`,
+        )
+      }
+    }
+  }
 }
 
 function detectExecutableArch(executablePath) {
@@ -694,7 +838,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   const arch = expectedArch({ requestedArch, executablePath })
   const resourcesPath = path.join(appPath, 'Contents', 'Resources')
 
-  assertFile(path.join(resourcesPath, 'native', 'macos-dock', 'build', 'Release', 'dock_bridge.node'), 'macOS Dock repair native binding', 100)
+  assertPackagedNativeAddons(resourcesPath, arch)
   const radiusCli = assertPackagedRadiusCli(resourcesPath)
   assertPackagedSharpRuntime(resourcesPath, arch)
   assertPackagedRadiusCoreExtension(resourcesPath)
@@ -754,6 +898,28 @@ function writeFixtureAsar(asarPath, files) {
   ]))
 }
 
+function createFixtureMachO(arch, dylibs = []) {
+  const cpuType = arch === 'x64' ? CPU_TYPE_X86_64 : CPU_TYPE_ARM64
+  const commands = dylibs.map((installName) => {
+    const nameBytes = Buffer.from(`${installName}\0`, 'utf8')
+    const unaligned = 24 + nameBytes.length
+    const cmdsize = (unaligned + 7) & ~7
+    const cmd = Buffer.alloc(cmdsize)
+    cmd.writeUInt32LE(0x0c, 0) // LC_LOAD_DYLIB
+    cmd.writeUInt32LE(cmdsize, 4)
+    cmd.writeUInt32LE(24, 8) // dylib.name.offset
+    nameBytes.copy(cmd, 24)
+    return cmd
+  })
+  const commandsBuffer = Buffer.concat(commands)
+  const header = Buffer.alloc(32)
+  header.writeUInt32LE(MACHO_MAGIC_64_LE, 0)
+  header.writeUInt32LE(cpuType, 4)
+  header.writeUInt32LE(commands.length, 16)
+  header.writeUInt32LE(commandsBuffer.length, 20)
+  return Buffer.concat([header, commandsBuffer])
+}
+
 function makeFixture(root, arch, extraAsarFiles = []) {
   const runtime = sharpRuntimeByArch[arch]
   if (!runtime) fail(`unsupported fixture architecture: ${arch}`)
@@ -773,9 +939,17 @@ function makeFixture(root, arch, extraAsarFiles = []) {
   })
   writeFileSync(path.join(resourcesPath, 'Info.plist'), '<plist></plist>')
 
-  const dockBindingPath = path.join(resourcesPath, 'native', 'macos-dock', 'build', 'Release', 'dock_bridge.node')
-  mkdirSync(path.dirname(dockBindingPath), { recursive: true })
-  writeFileSync(dockBindingPath, 'fake Dock binding'.repeat(20))
+  for (const [relativePath, dylibs] of [
+    ['macos-dock/build/Release/dock_bridge.node', []],
+    ['macos-native-browser-shell/build/Release/native_browser_shell_bridge.node', ['@rpath/libRadiusNativeTabs.dylib']],
+    ['macos-native-browser-shell/build/Release/libRadiusNativeTabs.dylib', []],
+    ['macos-settings/build/Release/macos_settings_bridge.node', []],
+    ['macos-settings/build/Release/libradius-nux-preview.dylib', []],
+  ]) {
+    const filePath = path.join(resourcesPath, 'native', relativePath)
+    mkdirSync(path.dirname(filePath), { recursive: true })
+    writeFileSync(filePath, createFixtureMachO(arch, dylibs))
+  }
 
   for (const relativePath of [runtime.bindingPath, runtime.libvipsPath]) {
     const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)

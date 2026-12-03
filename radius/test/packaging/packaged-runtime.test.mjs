@@ -387,6 +387,58 @@ test('packaged runtime verifier rejects the legacy Sol auth callback protocol', 
   assert.match(result.stderr, /radius-workos-auth callback protocol is not baked/)
 })
 
+test('packaged runtime verifier rejects a wrong-architecture Swift dylib in an x64 app', (context) => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-arch-'))
+  context.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
+  const appPath = createFixture(fixtureRoot, 'x64')
+  const arm64FixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-arm64-'))
+  context.after(() => rmSync(arm64FixtureRoot, { recursive: true, force: true }))
+  const arm64AppPath = createFixture(arm64FixtureRoot, 'arm64')
+
+  const rel = path.join('Contents', 'Resources', 'native', 'macos-native-browser-shell', 'build', 'Release', 'libRadiusNativeTabs.dylib')
+  writeFileSync(path.join(appPath, rel), readFileSync(path.join(arm64AppPath, rel)))
+
+  const result = spawnSync(process.execPath, [
+    scriptPath, appPath, '--arch', 'x64', '--skip-execute',
+  ], { encoding: 'utf8' })
+
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /native\/macos-native-browser-shell\/build\/Release\/libRadiusNativeTabs\.dylib.*\[arm64\].*expected x64/)
+})
+
+test('packaged runtime verifier rejects native_browser_shell_bridge.node that dropped libRadiusNativeTabs.dylib', (context) => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'radius-packaged-dylib-'))
+  context.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
+  const appPath = createFixture(fixtureRoot, 'x64')
+
+  const relAddon = path.join('Contents', 'Resources', 'native', 'macos-native-browser-shell', 'build', 'Release', 'native_browser_shell_bridge.node')
+  const relPlain = path.join('Contents', 'Resources', 'native', 'macos-dock', 'build', 'Release', 'dock_bridge.node')
+  // Overwrite with an x64 Mach-O that has no LC_LOAD_DYLIB for libRadiusNativeTabs.dylib
+  writeFileSync(path.join(appPath, relAddon), readFileSync(path.join(appPath, relPlain)))
+
+  const result = spawnSync(process.execPath, [
+    scriptPath, appPath, '--arch', 'x64', '--skip-execute',
+  ], { encoding: 'utf8' })
+
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /native_browser_shell_bridge\.node.*does not link @rpath\/libRadiusNativeTabs\.dylib/)
+})
+
+test('macos-native-browser-shell forwards target_arch and cross-compiles SwiftPM with --triple', () => {
+  const bindingGyp = readFileSync(
+    path.join(radiusRoot, 'native', 'macos-native-browser-shell', 'binding.gyp'),
+    'utf8',
+  )
+  const buildScript = readFileSync(
+    path.join(radiusRoot, 'native', 'macos-native-browser-shell', 'src', 'swift', 'build-for-node.sh'),
+    'utf8',
+  )
+
+  assert.match(bindingGyp, /build-for-node\.sh",\s*"<\(module_root_dir\)\/build\/swift",\s*"<\(target_arch\)"/)
+  assert.match(buildScript, /--triple "\$target_triple"/)
+  assert.match(buildScript, /lipo -archs/)
+})
+
 function createFixture(root, arch, asarFiles = []) {
   return execFileSync(process.execPath, [
     scriptPath,
