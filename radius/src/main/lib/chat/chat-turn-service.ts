@@ -64,7 +64,7 @@ import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/codex/codex-bridg
 import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/claude-code/claude-code-runtime'
 import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID } from '@shared/cursor/cursor-agent-runtime'
 
-import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
+import { lookupMovedLocalCwdForChat, resolveCwdForChat } from '@main/lib/chat/chat-cwd'
 import {
   getProjectSettingsEnvironment,
   getProjectSettingsSnapshot,
@@ -482,6 +482,11 @@ function trackPendingPermissionEvent(active: ActiveTurn, event: CanonicalRadiusA
 }
 
 function resolveRuntimeCwd(request: Pick<BrowserShellChatTurnStartRequest, 'context' | 'sessionId' | 'chatTitle'>): string {
+  const movedLocalCwd = lookupMovedLocalCwdForChat(request.sessionId)
+    ?? (request.context.identity.conversationId
+      ? lookupMovedLocalCwdForChat(request.context.identity.conversationId)
+      : null)
+  if (movedLocalCwd) return movedLocalCwd
   const identity = request.context.identity
   const projectPath = identity.projectPath?.trim()
   if (projectPath) return projectPath

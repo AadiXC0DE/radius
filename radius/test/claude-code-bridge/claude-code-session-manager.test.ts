@@ -2148,11 +2148,15 @@ test('an open chat follows the Other Macs switch: the tool appears when it is tu
     await done
   }
 
-  // Off: no move tool at all.
+  // Off: local folder switching is still attached, but remote hosts are not advertised and remote moves are refused.
   await turn(0, 'hello')
-  assert.equal(workspace(0), undefined)
+  const localOnlyTool = workspace(0)?.instance._registeredTools.switch_workspace
+  assert.ok(localOnlyTool)
+  const offRefused = await localOnlyTool.handler({ machine: 'mini', path: '/Users/dev/app' }, {})
+  assert.equal(offRefused.isError, true)
+  assert.match(offRefused.content[0].text, /Working on other Macs is turned off/)
 
-  // Turned on in Settings: the next turn of the same chat resumes with the tool.
+  // Turned on in Settings: the next turn of the same chat resumes with the remote hosts advertised.
   otherMacs = true
   await turn(1, 'now move')
   assert.equal(clients[0].closed, true)
@@ -2167,9 +2171,11 @@ test('an open chat follows the Other Macs switch: the tool appears when it is tu
   assert.match(refused.content[0].text, /Working on other Macs is turned off/)
   assert.match((await tool.handler({ machine: 'local' }, {})).content[0].text, /already on this Mac/)
 
-  // And the turn after that runs without the tool again.
+  // And the turn after that runs without remote hosts again (local switching still works, remote moves refused).
   await turn(2, 'still here')
-  assert.equal(workspace(2), undefined)
+  const toolAfterOff = workspace(2)?.instance._registeredTools.switch_workspace
+  assert.ok(toolAfterOff)
+  assert.equal((await toolAfterOff.handler({ machine: 'mini', path: '/Users/dev/app' }, {})).isError, true)
   await manager.closeAll()
 })
 
@@ -2207,10 +2213,12 @@ test('the move tool is offered even with zero existing hosts when Cloud Macs are
   assert.ok(tool, 'switch_workspace is attached with 0 hosts when Cloud Macs are enabled')
   assert.match(tool.description ?? '', /"Cloud Mac" \(Radius Cloud Mac, spins up a new managed Cloud Mac on demand\)/)
 
-  // Turning Cloud Macs off removes the tool on the next turn when no other hosts exist.
+  // Turning Cloud Macs off keeps local folder switching attached, while removing Cloud Mac destinations.
   cloudEnabled = false
   await turn(1, 'local only now')
-  assert.equal(workspace(1), undefined)
+  const localOnlyTool = workspace(1)?.instance._registeredTools.switch_workspace
+  assert.ok(localOnlyTool, 'switch_workspace remains available for local folder moves')
+  assert.doesNotMatch(localOnlyTool.description ?? '', /Radius Cloud Mac, spins up a new managed Cloud Mac on demand/)
   await manager.closeAll()
 })
 

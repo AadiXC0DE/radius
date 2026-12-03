@@ -386,17 +386,26 @@ export class ClaudeCodeRemoteSessions {
     from: SessionLocation | null
     to: SessionLocation | null
     localCwd: string
+    /** Destination local folder when `to` is null and the session is re-rooting locally. */
+    toLocalCwd?: string
     claudeHome: string
   }): Promise<{ attachmentNote: string | null }> {
     const localRoot = (this.deps.attachmentRoot ?? attachmentScratchRoot)()
+    const targetLocalCwd = args.toLocalCwd ?? args.localCwd
+    if (args.from === null && args.to === null && args.localCwd === targetLocalCwd) {
+      return { attachmentNote: null }
+    }
     // Each Mac involved is checked now, on this connection: it is the Mac that was added, and it is ready.
-    const side = async (location: SessionLocation | null): Promise<{ place: ClaudePlace; attachments: string; host: RemoteHost | null }> => {
-      if (!location) return { place: { place: null, claudeHome: args.claudeHome, cwd: args.localCwd }, attachments: localRoot, host: null }
+    const side = async (
+      location: SessionLocation | null,
+      fallbackLocalCwd: string,
+    ): Promise<{ place: ClaudePlace; attachments: string; host: RemoteHost | null }> => {
+      if (!location) return { place: { place: null, claudeHome: args.claudeHome, cwd: fallbackLocalCwd }, attachments: localRoot, host: null }
       const host = this.host(location.host)
       const { prepared } = await this.prepare(host)
       return { place: { place: host, cwd: location.cwd }, attachments: `${remoteBase(prepared.home)}/attachments`, host }
     }
-    const [from, to] = await Promise.all([side(args.from), side(args.to)])
+    const [from, to] = await Promise.all([side(args.from, args.localCwd), side(args.to, targetLocalCwd)])
     await (this.deps.copyTranscript ?? copyTranscript)(args.sessionId, from.place, to.place)
 
     // Earlier turns name attached files where they were then: here, or in a copy on a Mac the session ran on.

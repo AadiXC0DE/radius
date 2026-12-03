@@ -6,9 +6,9 @@ import {
   CLAUDE_CODE_WORKSPACE_MCP_SERVER,
   LOCAL_MACHINE_NAME,
   SWITCH_WORKSPACE_MACHINE_DESCRIPTION,
-  SWITCH_WORKSPACE_PATH_DESCRIPTION,
   SWITCH_WORKSPACE_TOOL,
   switchWorkspaceDescription,
+  switchWorkspacePathDescription,
 } from '@main/lib/remote-macs/workspace-tool.ts'
 import type { MoveDestination, SessionLocation } from './remote-sessions.ts'
 
@@ -40,10 +40,13 @@ export async function createClaudeCodeWorkspaceMcpServer(args: {
   }
   const switchWorkspace: SdkMcpToolDefinition = {
     name: CLAUDE_CODE_SWITCH_WORKSPACE_TOOL,
-    description: switchWorkspaceDescription(args.hosts, args.current, { cloudMacsEnabled: args.cloudMacsEnabled }),
+    description: switchWorkspaceDescription(args.hosts, args.current, {
+      cloudMacsEnabled: args.cloudMacsEnabled,
+      localPathSupported: true,
+    }),
     inputSchema: {
       machine: z.string().describe(SWITCH_WORKSPACE_MACHINE_DESCRIPTION),
-      path: z.string().optional().describe(SWITCH_WORKSPACE_PATH_DESCRIPTION),
+      path: z.string().optional().describe(switchWorkspacePathDescription(true)),
     },
     handler: handler as SdkMcpToolDefinition['handler'],
     // The same as the server's `alwaysLoad` below, on the tool itself.

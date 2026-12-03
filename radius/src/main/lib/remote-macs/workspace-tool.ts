@@ -18,6 +18,8 @@ export interface WorkspaceLocation {
 export interface SwitchWorkspaceDescriptionOptions {
   /** True when Radius Cloud Macs are enabled and can be spun up on demand. */
   cloudMacsEnabled?: boolean
+  /** True when the harness supports re-rooting `"local"` sessions to another local folder. */
+  localPathSupported?: boolean
 }
 
 /** What the model is told the tool does, which Macs there are, and where the session is now. */
@@ -48,9 +50,15 @@ export function switchWorkspaceDescription(
       ? [`"${CLOUD_MAC_AUTO_NAME}" (Radius Cloud Mac, spins up a new managed Cloud Mac on demand)`]
       : []),
   ]
+  const localMoveLead = options?.localPathSupported
+    ? 'Move this session to another folder on this Mac, to a Radius Cloud Mac, to another of the user\'s Macs, or back to the Mac Radius runs on.'
+    : 'Move this session to a Radius Cloud Mac, to another of the user\'s Macs, or back to the Mac Radius runs on.'
   return [
-    'Move this session to a Radius Cloud Mac, to another of the user\'s Macs, or back to the Mac Radius runs on.',
+    localMoveLead,
     'After the move your file and shell tools run on that Mac, in that folder; browser tools keep using the browser on the Mac Radius runs on.',
+    ...(options?.localPathSupported
+      ? ['To switch into a different local repository or worktree on this Mac, call this tool with machine "local" and the folder path.']
+      : []),
     'Use a Radius Cloud Mac when the person asks for a cloud Mac, Mac VM, cloud VM, or remote sandbox; use a personal SSH Mac when they name one of their own machines or work that lives there. Files are not copied between Macs: the folder must already exist there.',
     'Each Mac has its own account and folders, so a path from one Mac is usually wrong on another.',
     'When the person names no folder, leave `path` out: the session starts in that Mac\'s home folder, and you can look for the project from there.',
@@ -90,8 +98,13 @@ export function otherMacsInstruction(toolName: string): string {
 }
 
 export const SWITCH_WORKSPACE_MACHINE_DESCRIPTION =`One of the machine names, or "${LOCAL_MACHINE_NAME}".`
-export const SWITCH_WORKSPACE_PATH_DESCRIPTION
-  = `Folder on that machine: an absolute path, or "~/…" for a folder in its home. Leave out to start in the home folder. Ignored for "${LOCAL_MACHINE_NAME}", which returns to the chat's own folder.`
+export function switchWorkspacePathDescription(localPathSupported = false): string {
+  return localPathSupported
+    ? `Folder on that machine: an absolute path, or "~/…" for a folder in its home. Leave out to start in the home folder (or return to the chat's current folder on "${LOCAL_MACHINE_NAME}"). Pass a local folder path with "${LOCAL_MACHINE_NAME}" to switch this session's working directory to another local repo or worktree.`
+    : `Folder on that machine: an absolute path, or "~/…" for a folder in its home. Leave out to start in the home folder. Ignored for "${LOCAL_MACHINE_NAME}", which returns to the chat's own folder.`
+}
+
+export const SWITCH_WORKSPACE_PATH_DESCRIPTION = switchWorkspacePathDescription(false)
 
 /** What the tool answers once a move has been checked and will happen when the reply ends. */
 export function moveScheduledMessage(destination: string): string {

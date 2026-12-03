@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { diagnosticErrorCategory, diagnosticExitCode, emitTurnDiagnostic } from '../observability/agent-turn-diagnostics'
 import { claudeMessageDiagnostic } from './turn-diagnostics'
 import { basename, join } from 'node:path'
+import { harnessWorkspaceForChat } from '@main/lib/chat/harness-workspace.ts'
 
 import type {
   ChatAttachment,
@@ -222,7 +224,7 @@ interface ClaudeCodeSession {
   /** Set while the process runs on another Mac. */
   remote?: RemoteSessionState
   /** Where the model asked to take the session; acted on when its turn ends. */
-  pendingMove?: { to: SessionLocation | null }
+  pendingMove?: { to: SessionLocation | null; toLocalCwd?: string }
   /** What the last turn started with, for the turn the harness starts itself after a move. */
   lastTurnExtras?: Pick<StartTurnOptions, 'chatId' | 'environment' | 'secretValues' | 'radiusProductSkillPluginPaths' | 'browserHarnessControlLease'>
 }
@@ -631,6 +633,7 @@ function claudeNormalizer(
 export class ClaudeCodeSessionManager {
   private readonly parentLeases = new Map<string, { count: number; release: () => void }>()
   private readonly sessions = new Map<string, ClaudeCodeSession>()
+  private readonly localCwdOverrides = new Map<string, string>()
   private readonly backgroundTaskListeners = new Set<(snapshot: BrowserShellChatBackgroundTasksSnapshot) => void>()
   private readonly prompts = new Map<string, ClaudeCodePromptRecord>()
   /** Changes on accepted input/turns, even when the native session is reused. */
@@ -907,7 +910,13 @@ export class ClaudeCodeSessionManager {
     const { requestId, cwd, request, sink } = opts
     const runId = opts.runId ?? `claude-run-${randomUUID()}`
 
-    if (blockedWorkspaceActivity(cwd)) {
+    // A session that is on its way to another Mac is resumed there, not restarted where it is leaving.
+    if (!opts.afterMove) await this.moves.get(request.conversationId)
+
+    // Honor a local working-directory override set by a previous `switch_workspace("local", path)` move.
+    const effectiveCwd = this.localCwdOverrides.get(request.conversationId) ?? cwd
+
+    if (blockedWorkspaceActivity(effectiveCwd)) {
       sink.end({
         ok: false,
         reason: 'error',
@@ -916,9 +925,6 @@ export class ClaudeCodeSessionManager {
       return
     }
 
-    // A session that is on its way to another Mac is resumed there, not restarted where it is leaving.
-    if (!opts.afterMove) await this.moves.get(request.conversationId)
-
     // Invalidate a pending retry before the first await, including inputs still
     // resolving configuration or waiting to attach behind an existing turn.
     this.recordConversationActivity(request.conversationId)
@@ -926,7 +932,7 @@ export class ClaudeCodeSessionManager {
     let nativeConfig: Awaited<ReturnType<typeof resolveClaudeCodeNativeConfigForRequest>>
     try {
       nativeConfig = await resolveNativeConfig(request, {
-        cwd,
+        cwd: effectiveCwd,
         environment: opts.environment,
         secretValues: opts.secretValues,
       })
@@ -974,13 +980,21 @@ export class ClaudeCodeSessionManager {
       : runtimePermissionMode === 'bypass'
         ? 'bypassPermissions'
         : 'default'
-    // Options are fixed at session creation and later turns reuse the session,
-    // so grant the stable attachment scratch root rather than per-file dirs:
-    // it covers attachments materialized on any turn of this conversation.
+    // Standalone chats outside any project get a scratch folder under ~/Documents/Radius,
+    // which would otherwise cause Claude Code's Bash tool to reset `cd` back out of any
+    // repo or worktree. Including `homedir()` in `additionalDirectories` gives CLI parity
+    // while keeping scratch files tidy and leaving eval-harness workspaces isolated.
+    const isStandaloneChat =
+      !request.context.identity.projectPath?.trim()
+      && !request.context.identity.workspaceRootPath?.trim()
+      && !request.context.identity.cwdPath?.trim()
+      && !harnessWorkspaceForChat(request.conversationId)
+      && !harnessWorkspaceForChat(request.sessionId)
     const configuration = createClaudeCodeRuntimeConfiguration({
       request,
-      cwd,
+      cwd: effectiveCwd,
       extraWorkspaceRoots: [
+        ...(isStandaloneChat ? [homedir()] : []),
         attachmentScratchRoot(),
         ...selectedSkillDirectories(request.request.mentionContexts),
       ],
@@ -1000,7 +1014,7 @@ export class ClaudeCodeSessionManager {
     if (userMessage?.id) {
       this.savePrompt({
         conversationId: request.conversationId, messageId: userMessage.id,
-        messageIndex, uuid: input.uuid, cwd,
+        messageIndex, uuid: input.uuid, cwd: effectiveCwd,
         homePath: nativeConfig.homePath ?? getUserClaudeCodeHome(nativeConfig.env), refused: false,
       })
     }
@@ -1022,7 +1036,7 @@ export class ClaudeCodeSessionManager {
     try {
       const ensured = await this.ensureSession({
         conversationId: request.conversationId,
-        cwd,
+        cwd: effectiveCwd,
         env: nativeConfig.env,
         options: configuration.options,
         modelId,
@@ -1448,6 +1462,7 @@ export class ClaudeCodeSessionManager {
     session: ClaudeCodeSession | undefined,
     sessionEnv: NodeJS.ProcessEnv | undefined,
     asked: MoveDestination | null,
+    localPath: string | null = null,
   ): Promise<{ ok: boolean; message: string }> {
     if (!session || session.closed) return { ok: false, message: 'This session is no longer running.' }
     if (this.moves.has(session.conversationId)) return { ok: false, message: 'This session is already moving.' }
@@ -1465,6 +1480,7 @@ export class ClaudeCodeSessionManager {
       )], turn.modelId)
     }
     let to: SessionLocation | null = null
+    let toLocalCwd: string | undefined
     if (asked) {
       // The switch may have been turned off since this session got the tool. Coming home stays possible.
       const preferences = await (this.hooks.remotePreferences ?? remoteClaudePreferences)()
@@ -1476,12 +1492,43 @@ export class ClaudeCodeSessionManager {
       const resolved = await this.remoteSessions().resolveDestination(asked, sessionEnv ?? process.env, emitStage)
       if (!resolved.ok) return { ok: false, message: resolved.message }
       to = resolved.location
+    } else if (localPath) {
+      const trimmed = localPath.trim()
+      const home = homedir()
+      const expanded = trimmed === '~'
+        ? home
+        : trimmed.startsWith('~/')
+          ? join(home, trimmed.slice(2))
+          : trimmed
+      if (!expanded.startsWith('/')) {
+        return { ok: false, message: `Write the whole path of "${trimmed}" on this Mac, starting with / or ~.` }
+      }
+      let resolvedLocal: string
+      try {
+        if (!statSync(expanded).isDirectory()) {
+          return { ok: false, message: `"${trimmed}" on this Mac is not a folder.` }
+        }
+        resolvedLocal = realpathSync(expanded)
+      } catch {
+        return { ok: false, message: `There is no folder "${trimmed}" on this Mac.` }
+      }
+      let currentReal = session.cwd
+      try {
+        currentReal = realpathSync(session.cwd)
+      } catch {
+        // Keep session.cwd as-is when unresolvable (e.g. virtual test paths)
+      }
+      if (blockedWorkspaceActivity(resolvedLocal)) {
+        return { ok: false, message: `"${trimmed}" is being deleted and cannot be used.` }
+      }
+      if (!from && resolvedLocal === currentReal) return alreadyThere(null)
+      toLocalCwd = resolvedLocal
     }
-    if (sameLocation(from, to)) return alreadyThere(to)
-    session.pendingMove = { to }
+    if (sameLocation(from, to) && (!toLocalCwd || toLocalCwd === session.cwd)) return alreadyThere(to)
+    session.pendingMove = { to, ...(toLocalCwd ? { toLocalCwd } : {}) }
     return {
       ok: true,
-      message: moveScheduledMessage(describeLocation(to, session.cwd)),
+      message: moveScheduledMessage(describeLocation(to, toLocalCwd ?? session.cwd)),
     }
   }
 
@@ -1492,15 +1539,24 @@ export class ClaudeCodeSessionManager {
    * including the process not starting at the destination, leaves the session
    * where it was and tells the model why.
    */
-  private async performMove(session: ClaudeCodeSession, to: SessionLocation | null, carried?: AttachedTurn): Promise<void> {
+  private async performMove(
+    session: ClaudeCodeSession,
+    to: SessionLocation | null,
+    carried?: AttachedTurn,
+    toLocalCwd?: string,
+  ): Promise<void> {
     const conversationId = session.conversationId
     const startedAt = Date.now()
     const from = session.remote?.location ?? null
     const base = session.lastStartRequest
     const extras = session.lastTurnExtras
-    const localCwd = session.cwd
-    const destination = describeLocation(to, localCwd)
-    const origin = describeLocation(from, localCwd)
+    const prevLocalCwd = session.cwd
+    const nextLocalCwd = to === null && toLocalCwd ? toLocalCwd : prevLocalCwd
+    const prevLocalOverride = this.localCwdOverrides.get(conversationId)
+    let prevPersistedChatMoved: string | null = null
+    let prevPersistedConversationMoved: string | null = null
+    const destination = describeLocation(to, nextLocalCwd)
+    const origin = describeLocation(from, prevLocalCwd)
     const failed = (reason: string): { note: string; notice: string; reason: string } => ({
       notice: `Could not move the Claude Code session to ${destination}.`,
       note: `[Radius] The move to ${destination} failed: ${reason} This session is still on ${origin}. Tell the user.`,
@@ -1533,11 +1589,40 @@ export class ClaudeCodeSessionManager {
         const sessionId = this.store().getClaudeSessionId(conversationId)
         if (sessionId) emitMoveStage('Copying session')
         const moved = sessionId
-          ? await this.remoteSessions().moveSession({ sessionId, from, to, localCwd, claudeHome: session.claudeHome })
+          ? await this.remoteSessions().moveSession({
+              sessionId,
+              from,
+              to,
+              localCwd: prevLocalCwd,
+              toLocalCwd: nextLocalCwd,
+              claudeHome: session.claudeHome,
+            })
           : { attachmentNote: null }
         // Stopped while the copy ran (its chat was deleted, say): it stays where it was and nothing continues.
         if (this.cancelledMoves.has(conversationId)) return
         this.setLocation(conversationId, to)
+        if (to === null && toLocalCwd) {
+          this.localCwdOverrides.set(conversationId, nextLocalCwd)
+          if (process.versions.electron) {
+            try {
+              const {
+                lookupMovedLocalCwdForChat,
+                setCwdForChat,
+                setMovedLocalCwdForChat,
+              } = await import('@main/lib/chat/chat-cwd.ts')
+              const chatKey = extras?.chatId ?? base.sessionId
+              prevPersistedChatMoved = lookupMovedLocalCwdForChat(chatKey)
+              prevPersistedConversationMoved = conversationId !== chatKey
+                ? lookupMovedLocalCwdForChat(conversationId)
+                : prevPersistedChatMoved
+              setCwdForChat(chatKey, nextLocalCwd)
+              setMovedLocalCwdForChat(chatKey, nextLocalCwd)
+              if (conversationId !== chatKey) setMovedLocalCwdForChat(conversationId, nextLocalCwd)
+            } catch {
+              // ignore when chat-cwd persistence is unavailable
+            }
+          }
+        }
         emitMoveStage(to ? `Starting on ${to.host}` : 'Resuming on this Mac')
         outcome = {
           notice: `Moved the Claude Code session to ${destination}.`,
@@ -1574,14 +1659,29 @@ export class ClaudeCodeSessionManager {
           { __adapter: 'claude-code', reason: 'workspace-move' },
         )], carried.modelId)
       }
+      const arrivedLocalCwd = this.localCwdOverrides.get(conversationId) ?? prevLocalCwd
       const arrived = sameLocation(this.locationOf(conversationId), to)
+        && (to !== null || arrivedLocalCwd === nextLocalCwd)
       // The row opens to why, in the words the model is given: what to fix is the person's to see too.
       if (!arrived) {
         const why = result.reason ? ` ${/[.!?]$/u.test(result.reason) ? result.reason : `${result.reason}.`}` : ''
         report({ state: 'failed', text: `${result.notice}${why} This session is still on ${origin}.` })
       }
       await this.continueAfterMove({
-        session, from, to, base, extras, localCwd, outcome: result, failed, release, carried,
+        session,
+        from,
+        to,
+        base,
+        extras,
+        localCwd: arrived ? nextLocalCwd : prevLocalCwd,
+        prevLocalCwd,
+        prevLocalOverride,
+        prevPersistedChatMoved,
+        prevPersistedConversationMoved,
+        outcome: result,
+        failed,
+        release,
+        carried,
         onSessionReady: () => {
           if (!arrived || !this.sessions.has(conversationId)) return
           const seconds = Math.max(0.1, (Date.now() - startedAt) / 1000).toFixed(1)
@@ -1638,6 +1738,10 @@ export class ClaudeCodeSessionManager {
     base: BrowserShellChatStartRequest
     extras: ClaudeCodeSession['lastTurnExtras']
     localCwd: string
+    prevLocalCwd: string
+    prevLocalOverride: string | undefined
+    prevPersistedChatMoved: string | null
+    prevPersistedConversationMoved: string | null
     outcome: { note: string; notice: string }
     failed: (reason: string) => { note: string; notice: string }
     release: () => void
@@ -1646,7 +1750,21 @@ export class ClaudeCodeSessionManager {
     /** Called when the turn that follows the move has, or has failed to get, a session. */
     onSessionReady?: () => void
   }): Promise<void> {
-    const { session, from, to, base, extras, localCwd, outcome, failed, release } = args
+    const {
+      session,
+      from,
+      to,
+      base,
+      extras,
+      localCwd,
+      prevLocalCwd,
+      prevLocalOverride,
+      prevPersistedChatMoved,
+      prevPersistedConversationMoved,
+      outcome,
+      failed,
+      release,
+    } = args
     const conversationId = session.conversationId
     const movedTo = this.locationOf(conversationId)
     // The turn that asked was stopped while its session was on the way: nothing is started in its place.
@@ -1739,11 +1857,29 @@ export class ClaudeCodeSessionManager {
     // died and its session is gone: the conversation's newest history is there.
     const startedThere = (this.processStarts.get(conversationId) ?? 0) > startsBefore
     const endedBadly = (ended as BrowserShellChatEndPayload | null)?.ok === false
-    if (endedBadly && !startedThere && sameLocation(movedTo, to) && !sameLocation(from, to)) {
+    const localCwdChanged = to === null && localCwd !== prevLocalCwd
+    if (endedBadly && !startedThere && sameLocation(movedTo, to) && (!sameLocation(from, to) || localCwdChanged)) {
       // Nothing ran at the destination, so the copy left where the session came from is still the whole conversation.
       warnHarnessRuntime('claude-code:workspace-move-reverted', { failureStage: 'workspace-move-start', conversationId })
       await this.stopSession(conversationId, 'workspace-move-reverted')
       this.setLocation(conversationId, from)
+      if (localCwdChanged) {
+        if (prevLocalOverride !== undefined) this.localCwdOverrides.set(conversationId, prevLocalOverride)
+        else this.localCwdOverrides.delete(conversationId)
+        if (process.versions.electron) {
+          try {
+            const { setCwdForChat, setMovedLocalCwdForChat } = await import('@main/lib/chat/chat-cwd.ts')
+            const chatKey = extras?.chatId ?? base.sessionId
+            setCwdForChat(chatKey, prevLocalCwd)
+            setMovedLocalCwdForChat(chatKey, prevLocalOverride ?? prevPersistedChatMoved)
+            if (conversationId !== chatKey) {
+              setMovedLocalCwdForChat(conversationId, prevLocalOverride ?? prevPersistedConversationMoved)
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
       const reason = redactHarnessLogText((ended as BrowserShellChatEndPayload | null)?.message ?? 'Claude Code did not start there.')
       this.moveNotes.set(conversationId, failed(reason).note)
     }
@@ -2151,17 +2287,17 @@ export class ClaudeCodeSessionManager {
         pinnedVersion: remote.pinned?.version,
       })
     }
-    // The model can move its own session between Macs only when that is switched on.
+    // Always attach the workspace MCP server so local folder moves (`machine: "local", path`)
+    // work even when Other Macs is off or no remote hosts exist; remote destinations still
+    // check the Other Macs preference inside `requestMove`.
     const remoteHosts = this.offeredHosts
     const cloudMacsEnabled = this.offeredOtherMacs && this.remoteSessions().isCloudMacsEnabled()
-    const workspaceMcpServer = remoteHosts.length > 0 || cloudMacsEnabled || location
-      ? await createClaudeCodeWorkspaceMcpServer({
-          hosts: remoteHosts,
-          current: location,
-          cloudMacsEnabled,
-          requestMove: (to) => this.requestMove(session, args.env, to),
-        })
-      : null
+    const workspaceMcpServer = await createClaudeCodeWorkspaceMcpServer({
+      hosts: remoteHosts,
+      current: location,
+      cloudMacsEnabled,
+      requestMove: (to, localPath) => this.requestMove(session, args.env, to, localPath),
+    })
     const client = createClient({
       cwd: args.cwd,
       env: args.env,
@@ -2531,7 +2667,7 @@ export class ClaudeCodeSessionManager {
         // The turn does not end here: the move is part of it, and it goes on where the session lands.
         session.pendingMove = undefined
         this.carryTurn(session, turn, move.to)
-        void this.performMove(session, move.to, turn)
+        void this.performMove(session, move.to, turn, move.toLocalCwd)
         return
       }
       this.finishTurn(session, turn, {
