@@ -821,6 +821,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   const partial = failure ? describePartialCell(progressOperations, failure, reviewSnapshot.progress.completedActionCount) : null
   return {
     ok: !failure,
+    observedAt: new Date().toISOString(),
     ...(failure ? {
       error: partial ? `${partial.message} Failure: ${failure}` : failure,
       // What the model needs to avoid redoing work, and nothing else: which
