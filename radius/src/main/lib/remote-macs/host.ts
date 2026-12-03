@@ -63,7 +63,7 @@ export interface CloudHostBridge {
   ensureCloudHost?(options?: EnsureCloudHostOptions): Promise<RemoteHost>
   spawnCloudScript(vmId: string, script: string, name: string, args: readonly string[]): ScriptChildHandle
   cloudHostCommand(vmId: string, commandLine: string): { program: string; args: string[] }
-  onConversationHostChanged?(conversationId: string, host: RemoteHost | null): void
+  onConversationHostChanged?(conversationId: string, host: RemoteHost | null, localCwd?: string | null): void
   syncWorkspaceBeforeTurn?(args: { cwd: string; claudeHome?: string }): Promise<void>
   syncWorkspaceAfterTurn?(args: {
     cwd: string
@@ -86,8 +86,12 @@ export function hasCloudHostBridge(): boolean {
   return activeCloudHostBridge !== null
 }
 
-export function notifyCloudHostConversationChanged(conversationId: string, host: RemoteHost | null): void {
-  activeCloudHostBridge?.onConversationHostChanged?.(conversationId, host)
+export function notifyCloudHostConversationChanged(
+  conversationId: string,
+  host: RemoteHost | null,
+  localCwd?: string | null,
+): void {
+  activeCloudHostBridge?.onConversationHostChanged?.(conversationId, host, localCwd)
 }
 
 export async function syncCloudWorkspaceBeforeTurn(args: { cwd: string; claudeHome?: string }): Promise<void> {

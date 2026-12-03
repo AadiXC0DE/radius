@@ -788,11 +788,18 @@ export class ClaudeCodeSessionManager {
     return this.store().getLocation?.(conversationId) ?? null
   }
 
-  private setLocation(conversationId: string, location: SessionLocation | null): void {
+  private setLocation(
+    conversationId: string,
+    location: SessionLocation | null,
+    localCwd?: string | null,
+  ): void {
     this.locations.set(conversationId, location)
     this.store().setLocation?.(conversationId, location)
     const host = location ? matchRemoteHost(this.remoteSessions().hosts(), location.host) : null
-    notifyCloudHostConversationChanged(conversationId, host)
+    const resolvedLocalCwd = location
+      ? undefined
+      : (localCwd !== undefined ? localCwd : this.localCwdOverrides.get(conversationId))
+    notifyCloudHostConversationChanged(conversationId, host, resolvedLocalCwd)
   }
 
   /**
@@ -1044,6 +1051,7 @@ export class ClaudeCodeSessionManager {
         planMode,
         sdkPermissionMode,
         request,
+        suppressSessionStartResumeHooks: Boolean(opts.afterMove),
       })
       session = ensured.session
       restarted = ensured.restarted
@@ -1078,6 +1086,7 @@ export class ClaudeCodeSessionManager {
       return
     }
     opts.onSessionReady?.()
+    session.normalizer.setSuppressSessionStartResumeHooks(Boolean(opts.afterMove))
     // Refresh the per-turn mutable context the session's tool closures read.
     session.harnessContext.current = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
     session.harnessContext.planMode = planMode
@@ -1584,7 +1593,8 @@ export class ClaudeCodeSessionManager {
     let outcome: { note: string; notice: string; reason?: string } | undefined
     const moving = (async (): Promise<void> => {
       try {
-        emitMoveStage('Stopping local session')
+        const isLocalToLocal = from === null && to === null && Boolean(toLocalCwd)
+        emitMoveStage(isLocalToLocal ? 'Switching folder' : 'Stopping local session')
         await this.stopSession(conversationId, 'workspace-move')
         const sessionId = this.store().getClaudeSessionId(conversationId)
         if (sessionId) emitMoveStage('Copying session')
@@ -1600,7 +1610,6 @@ export class ClaudeCodeSessionManager {
           : { attachmentNote: null }
         // Stopped while the copy ran (its chat was deleted, say): it stays where it was and nothing continues.
         if (this.cancelledMoves.has(conversationId)) return
-        this.setLocation(conversationId, to)
         if (to === null && toLocalCwd) {
           this.localCwdOverrides.set(conversationId, nextLocalCwd)
           if (process.versions.electron) {
@@ -1622,8 +1631,18 @@ export class ClaudeCodeSessionManager {
               // ignore when chat-cwd persistence is unavailable
             }
           }
+          this.setLocation(conversationId, to, nextLocalCwd)
+        } else {
+          this.setLocation(conversationId, to)
         }
-        emitMoveStage(to ? `Starting on ${to.host}` : 'Resuming on this Mac')
+        const targetFolderName = basename(nextLocalCwd) || nextLocalCwd
+        emitMoveStage(
+          to
+            ? `Starting on ${to.host.replace(/\s+\([0-9a-f]{4}\)$/iu, '')}`
+            : isLocalToLocal
+              ? `Resuming in ${targetFolderName}`
+              : 'Resuming on this Mac',
+        )
         outcome = {
           notice: `Moved the Claude Code session to ${destination}.`,
           note: [
@@ -1685,7 +1704,10 @@ export class ClaudeCodeSessionManager {
         onSessionReady: () => {
           if (!arrived || !this.sessions.has(conversationId)) return
           const seconds = Math.max(0.1, (Date.now() - startedAt) / 1000).toFixed(1)
-          report({ state: 'moved', text: [`From ${origin}`, `To ${destination}`, `Took ${seconds} s`].join('\n') })
+          const isLocalToLocal = from === null && to === null && Boolean(toLocalCwd)
+          const fromLabel = isLocalToLocal ? prevLocalCwd : origin.replace(/\s+\([0-9a-f]{4}\)(?=:)/iu, '')
+          const toLabel = isLocalToLocal ? nextLocalCwd : destination.replace(/\s+\([0-9a-f]{4}\)(?=:)/iu, '')
+          report({ state: 'moved', text: [`From ${fromLabel}`, `To ${toLabel}`, `Took ${seconds} s`].join('\n') })
         },
       })
     } finally {
@@ -1862,7 +1884,6 @@ export class ClaudeCodeSessionManager {
       // Nothing ran at the destination, so the copy left where the session came from is still the whole conversation.
       warnHarnessRuntime('claude-code:workspace-move-reverted', { failureStage: 'workspace-move-start', conversationId })
       await this.stopSession(conversationId, 'workspace-move-reverted')
-      this.setLocation(conversationId, from)
       if (localCwdChanged) {
         if (prevLocalOverride !== undefined) this.localCwdOverrides.set(conversationId, prevLocalOverride)
         else this.localCwdOverrides.delete(conversationId)
@@ -1880,6 +1901,10 @@ export class ClaudeCodeSessionManager {
           }
         }
       }
+      const restoredLocalCwd = from === null && localCwdChanged
+        ? (prevLocalOverride ?? prevPersistedConversationMoved ?? prevPersistedChatMoved ?? null)
+        : undefined
+      this.setLocation(conversationId, from, restoredLocalCwd)
       const reason = redactHarnessLogText((ended as BrowserShellChatEndPayload | null)?.message ?? 'Claude Code did not start there.')
       this.moveNotes.set(conversationId, failed(reason).note)
     }
@@ -2050,6 +2075,7 @@ export class ClaudeCodeSessionManager {
     planMode: boolean
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
+    suppressSessionStartResumeHooks?: boolean
   }): Promise<{ session: ClaudeCodeSession; restarted: boolean; restartReason?: string }> {
     await this.refreshOfferedHosts()
     const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env, this.locationOf(args.conversationId))
@@ -2141,6 +2167,7 @@ export class ClaudeCodeSessionManager {
     planMode: boolean
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
+    suppressSessionStartResumeHooks?: boolean
   }, fingerprint: string): Promise<ClaudeCodeSession> {
     const existingSessionId = this.store().getClaudeSessionId(args.conversationId)
     debugHarnessRuntime('claude-code:session-create', {
@@ -2331,12 +2358,16 @@ export class ClaudeCodeSessionManager {
     })
 
     const fastMode = (args.options.settings as { fastMode?: boolean } | undefined)?.fastMode === true
+    const normalizer = claudeNormalizer(args.conversationId, [`claude-run-${randomUUID()}`, true, args.cwd])
+    if (args.suppressSessionStartResumeHooks) {
+      normalizer.setSuppressSessionStartResumeHooks(true)
+    }
     const created: ClaudeCodeSession = {
       conversationId: args.conversationId,
       cwd: args.cwd,
       fingerprint,
       client,
-      normalizer: claudeNormalizer(args.conversationId, [`claude-run-${randomUUID()}`, true, args.cwd]),
+      normalizer,
       subagents: new ClaudeSubagentTracker(args.conversationId, args.cwd, this.hooks.subagentStore),
       taskRuns: new ClaudeTaskRuns(),
       pump: Promise.resolve(),

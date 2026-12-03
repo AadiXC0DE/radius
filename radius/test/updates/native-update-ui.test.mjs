@@ -232,6 +232,7 @@ function controllerHarness(initial = state(), runtime = { enabled: false, idleSe
     '@main/lib/install-id': { getInstallId: () => 'test-install' },
     '@main/lib/observability/operation': { observeOperation: (_name, operation) => operation() },
     '@main/lib/observability/sentry-runtime': { withSentryMain() {} },
+    '@main/lib/workos-auth/scoped-vm-session': { resolveActiveScopedVmClaims: () => null },
     './release-kit-product': { radiusReleaseKitProduct: {} },
     './update-progress-window': { syncUpdateProgressWindow() {} },
   })

@@ -1,5 +1,6 @@
 import { observeOperation } from '@main/lib/observability/operation'
 import { withSentryMain } from '@main/lib/observability/sentry-runtime'
+import { resolveActiveScopedVmClaims } from '@main/lib/workos-auth/scoped-vm-session'
 import { mayInstallAutomatically, AUTOMATIC_UPDATE_IDLE_SECONDS } from '@main/features/settings/general-runtime-policy'
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor } from 'electron'
 import electronUpdater from 'electron-updater'
@@ -307,6 +308,8 @@ function maybeShowNativeUpdatePrompt(
   options: ReleaseKitElectronUpdatePromptOptions = {},
 ): void {
   if (!app.isReady()) return
+  // Ephemeral Cloud Mac VMs are managed by golden images; never pop passive update dialogs there.
+  if (!options.manual && resolveActiveScopedVmClaims()) return
 
   const forced = nextState.status === 'forced-update-required' || nextState.forced === true
   if (!forced && !options.manual && getNativeSettingsPreferences().updateAutomatically) return

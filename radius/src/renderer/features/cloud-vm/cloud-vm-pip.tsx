@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Maximize2, Minimize2, Monitor, MousePointerClick, RotateCw, Search, X } from 'lucide-react'
+import { Cloud, LoaderCircle, Maximize2, Minimize2, MousePointerClick, RotateCw, X } from 'lucide-react'
 
 import { RADIUS_INTERACTION_DURATION_MS } from '@shared/ui-motion'
 import {
@@ -108,6 +108,8 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   const [readyVmKey, setReadyVmKey] = React.useState<string | null>(null)
   const [connState, setConnState] = React.useState<CloudVmConnectionState>('connecting')
   const [connError, setConnError] = React.useState<string | null>(null)
+  const [hasFirstFrame, setHasFirstFrame] = React.useState(false)
+  const [springReady, setSpringReady] = React.useState(false)
   const [stats, setStats] = React.useState<CloudVmStreamStats>({
     fps: null,
     rttMs: null,
@@ -173,24 +175,102 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   // switching between PiP and Takeover keeps the same `<video>` and peer alive.
   React.useEffect(() => {
     const videoEl = videoRef.current
-    if (!activeVmId || !videoEl || !desktopReady) return undefined
+    if (!activeVmId || !videoEl || !desktopReady) {
+      setHasFirstFrame(false)
+      return undefined
+    }
     setConnState('connecting')
     setConnError(null)
+    setHasFirstFrame(false)
+    let cancelled = false
+    const markFrame = () => {
+      if (!cancelled && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+        setHasFirstFrame(true)
+      }
+    }
+    const videoWithRvfc = videoEl as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number
+      cancelVideoFrameCallback?: (id: number) => void
+    }
+    let rvfcId: number | null = null
+    const cancelRvfc = () => {
+      if (rvfcId !== null) {
+        videoWithRvfc.cancelVideoFrameCallback?.(rvfcId)
+        rvfcId = null
+      }
+    }
+    const scheduleRvfc = () => {
+      if (cancelled || rvfcId !== null) return
+      if (typeof videoWithRvfc.requestVideoFrameCallback === 'function') {
+        rvfcId = videoWithRvfc.requestVideoFrameCallback(() => {
+          rvfcId = null
+          if (cancelled) return
+          if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+            setHasFirstFrame(true)
+          } else {
+            scheduleRvfc()
+          }
+        })
+      }
+    }
+    const onLoadedData = () => {
+      markFrame()
+      if (!cancelled && (videoEl.videoWidth <= 0 || videoEl.videoHeight <= 0)) {
+        scheduleRvfc()
+      }
+    }
+    videoEl.addEventListener('loadeddata', onLoadedData)
+    videoEl.addEventListener('playing', onLoadedData)
+    scheduleRvfc()
     const handle = connectCloudVmWebRtc({
       vmId: activeVmId,
       videoElement: videoEl,
       onStateChange: (nextState, err) => {
         setConnState(nextState)
         if (err) setConnError(err)
+        if (nextState === 'failed' || nextState === 'disconnected') {
+          cancelRvfc()
+          setHasFirstFrame(false)
+        } else if (nextState === 'connected') {
+          if (typeof videoWithRvfc.requestVideoFrameCallback === 'function') {
+            scheduleRvfc()
+          } else {
+            markFrame()
+          }
+        }
       },
       onStats: (nextStats) => setStats(nextStats),
     })
     rtcRef.current = handle
     return () => {
+      cancelled = true
+      videoEl.removeEventListener('loadeddata', onLoadedData)
+      videoEl.removeEventListener('playing', onLoadedData)
+      cancelRvfc()
       rtcRef.current = null
       handle.close()
     }
   }, [activeVmId, connectAttempt, desktopReady])
+
+  const hasMeasuredLayer = layer.width > 0 && layer.height > 0
+  const showLivePip = hasFirstFrame && hasMeasuredLayer && connState === 'connected'
+
+  // Enable spring transitions only AFTER the PiP has painted once at its resting corner
+  // so it never flies across the screen from (0, 0) on initial appearance.
+  React.useEffect(() => {
+    if (!showLivePip) {
+      setSpringReady(false)
+      return undefined
+    }
+    let raf2: number | null = null
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setSpringReady(true))
+    })
+    return () => {
+      cancelAnimationFrame(raf1)
+      if (raf2 !== null) cancelAnimationFrame(raf2)
+    }
+  }, [showLivePip])
 
   const sendSpotlightToVm = React.useCallback(() => {
     for (const msg of encodeSpotlightShortcut()) {
@@ -360,6 +440,7 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   }
 
   if (hidden) {
+    const displayVmName = session.vmName.replace(/\s+\([0-9a-f]{4}\)$/iu, '')
     return (
       <div ref={layerRef} className="pointer-events-none absolute inset-0" data-cloud-vm-pip-layer="">
         <button
@@ -368,13 +449,14 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
           onClick={() => setHidden(false)}
           className={`pointer-events-auto absolute bottom-3 right-3 flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-transform duration-[var(--interaction-duration,80ms)] hover:scale-[1.02] ${GLASS_ISLAND}`}
         >
-          <Monitor className="h-3.5 w-3.5 text-white/80" strokeWidth={2} aria-hidden />
-          <span>Show {session.vmName}</span>
+          <Cloud className="h-3.5 w-3.5 text-white/80" strokeWidth={2} aria-hidden />
+          <span>Show {displayVmName}</span>
         </button>
       </div>
     )
   }
 
+  const displayVmName = session.vmName.replace(/\s+\([0-9a-f]{4}\)$/iu, '')
   const aspect = stats.width > 0 && stats.height > 0 ? stats.height / stats.width : 10 / 16
   const width = clampPipWidth(liveWidth ?? placement.width, layer, aspect)
   const pipSize: PipSize = { width, height: Math.round(width * aspect) }
@@ -383,7 +465,7 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   const expandedPip = width >= PIP_LARGE_WIDTH_PX - 1
   const handleCorner = interiorCorner(placement.corner)
   const dragging = gesture?.kind === 'drag' && gesture.moved
-  const springing = gesture === null
+  const springing = springReady && gesture === null
   const leadSpring = `${PIP_LEAD_SPRING.durationMs}ms ${PIP_LEAD_SPRING.easing}`
   const quick = `${RADIUS_INTERACTION_DURATION_MS}ms ease-out`
 
@@ -468,7 +550,11 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
     }
     heldPointerRef.current = { pointerId: event.pointerId, button: event.button }
     const pt = videoPointOf(event)
-    rtcRef.current?.sendInput(encodePointerButton(pt.x, pt.y, event.button, true, modifierMask(event)))
+    const mods = modifierMask(event)
+    // Always position the guest pointer immediately before button-down so macOS
+    // WindowServer / XnuInput never ignores a click without preceding motion.
+    rtcRef.current?.sendInput(encodePointerMove(pt.x, pt.y, mods))
+    rtcRef.current?.sendInput(encodePointerButton(pt.x, pt.y, event.button, true, mods))
   }
 
   const releaseCapturedPointer = (event: React.PointerEvent<HTMLVideoElement>, sendPoint: boolean) => {
@@ -507,6 +593,7 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
   }
 
   const isTakeover = mode === 'takeover'
+  const isBootingOrConnecting = !desktopReady || connState !== 'connected' || !hasFirstFrame
   const connectionMessage = !desktopReady
     ? 'Starting macOS…'
     : connState === 'failed'
@@ -514,16 +601,64 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
       : connState === 'disconnected'
         ? 'Disconnected'
         : 'Connecting…'
-  const visorLabel = (!desktopReady || connState !== 'connected')
+  const visorLabel = isBootingOrConnecting
     ? connectionMessage
     : isTakeover
       ? controlling
-        ? 'You’re in control'
-        : `Watching ${session.vmName}`
-      : session.vmName
+        ? stats.dataChannelOpen
+          ? 'You’re in control'
+          : 'Connecting input…'
+        : `Watching ${displayVmName}`
+      : displayVmName
+
+  const cornerPillPositionClass =
+    placement.corner === 'top-left'
+      ? 'left-3 top-3'
+      : placement.corner === 'top-right'
+        ? 'right-3 top-3'
+        : placement.corner === 'bottom-left'
+          ? 'bottom-3 left-3'
+          : 'bottom-3 right-3'
+
+  const hidePipCardUntilReady = !isTakeover && !showLivePip
 
   return (
     <div ref={layerRef} className="pointer-events-none absolute inset-0" data-cloud-vm-pip-layer="" data-mode={mode}>
+      {/* Compact status pill in the resting corner while macOS boots and the first video frame decodes */}
+      {hidePipCardUntilReady ? (
+        <div
+          data-cloud-vm-boot-pill=""
+          className={`pointer-events-auto absolute ${cornerPillPositionClass} z-20 flex items-center gap-2 rounded-full py-1.5 pl-3 pr-2 text-xs ${GLASS_ISLAND}`}
+        >
+          {connState === 'failed' || connState === 'disconnected' ? (
+            <Cloud className="h-3.5 w-3.5 shrink-0 text-white/75" strokeWidth={1.9} aria-hidden />
+          ) : (
+            <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin text-white/80" strokeWidth={2} aria-hidden />
+          )}
+          <span className="font-medium text-white/95">{displayVmName}</span>
+          <span className="text-white/60">·</span>
+          <span className="text-white/75">{connectionMessage}</span>
+          {connState === 'failed' || connState === 'disconnected' ? (
+            <button
+              type="button"
+              onClick={() => setConnectAttempt((n) => n + 1)}
+              className="ml-0.5 flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-medium text-white transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-white/25"
+            >
+              <RotateCw className="h-3 w-3" strokeWidth={2.2} aria-hidden />
+              <span>Retry</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setHidden(true)}
+            aria-label="Hide Cloud Mac status"
+            className="flex h-5 w-5 items-center justify-center rounded-full text-white/65 transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-white/15 hover:text-white"
+          >
+            <X className="h-3 w-3" strokeWidth={2.2} aria-hidden />
+          </button>
+        </div>
+      ) : null}
+
       {/* Soft backdrop scrim only in expanded Takeover mode */}
       {isTakeover ? (
         <div
@@ -537,11 +672,14 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
       <div
         ref={viewerRef}
         role="group"
-        aria-label={`Cloud Mac live stream: ${session.vmName}`}
+        aria-label={`Cloud Mac live stream: ${displayVmName}`}
+        aria-hidden={hidePipCardUntilReady || undefined}
         data-cloud-vm-pip=""
         data-corner={placement.corner}
         data-controlling={controlling ? 'true' : 'false'}
-        className={`group pointer-events-auto absolute select-none overflow-hidden bg-neutral-950 outline-none motion-reduce:!transition-none ${
+        className={`group absolute select-none overflow-hidden bg-neutral-950 outline-none motion-reduce:!transition-none ${
+          hidePipCardUntilReady ? 'pointer-events-none opacity-0' : 'pointer-events-auto opacity-100'
+        } ${
           isTakeover
             ? controlling
               ? 'inset-4 rounded-xl ring-2 ring-blue-500/80'
@@ -557,15 +695,17 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
             }
           : {
               borderRadius: TILE_RADIUS_PX,
-              transform: `translate3d(${origin.x}px, ${origin.y}px, 0) scale(${dragging ? 1.025 : 1})`,
+              transform: hasMeasuredLayer
+                ? `translate3d(${origin.x}px, ${origin.y}px, 0) scale(${dragging ? 1.025 : 1})`
+                : undefined,
               transformOrigin: placement.corner.replace('-', ' '),
               width: pipSize.width,
               height: pipSize.height,
               cursor: dragging ? 'grabbing' : 'pointer',
               boxShadow: dragging ? TILE_SHADOW_LIFTED : TILE_SHADOW,
               transition: springing
-                ? `transform ${leadSpring}, width ${leadSpring}, height ${leadSpring}, box-shadow ${quick}`
-                : 'none',
+                ? `transform ${leadSpring}, width ${leadSpring}, height ${leadSpring}, box-shadow ${quick}, opacity 180ms ease-out`
+                : 'opacity 180ms ease-out',
             }}
         onPointerDown={onPipPointerDown}
         onPointerMove={onPipPointerMove}
@@ -590,11 +730,11 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
           onWheel={onVideoWheel}
         />
 
-        {/* Subtle connecting/offline placeholder */}
-        {(!desktopReady || connState !== 'connected') ? (
+        {/* Subtle connecting/offline placeholder (shown only in Takeover if stream drops) */}
+        {isTakeover && isBootingOrConnecting ? (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-neutral-950/70 text-white/85">
-            <Monitor className="h-6 w-6 text-white/70" strokeWidth={1.75} aria-hidden />
-            <span className="text-xs font-medium">{session.vmName}</span>
+            <Cloud className="h-6 w-6 text-white/70" strokeWidth={1.75} aria-hidden />
+            <span className="text-xs font-medium">{displayVmName}</span>
             <span className="text-[11px] text-white/55">{connectionMessage}</span>
             {connState === 'failed' || connState === 'disconnected' ? (
               <button
@@ -636,16 +776,6 @@ export function CloudVmPip({ conversationId }: { conversationId: string | null |
                 className={`flex max-w-full items-center gap-1.5 rounded-full py-1 pl-3 pr-1.5 text-xs ${GLASS_ISLAND}`}
               >
                 <span className="truncate font-medium text-white/90">{visorLabel}</span>
-                <button
-                  type="button"
-                  onClick={sendSpotlightToVm}
-                  title="Open Spotlight inside Cloud Mac (⌥Space)"
-                  aria-label="Open Spotlight inside Cloud Mac (Option+Space)"
-                  className="flex h-6 items-center gap-1 rounded-full bg-white/10 px-2 text-[11px] font-medium text-white/90 transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-white/20"
-                >
-                  <Search className="h-3 w-3" strokeWidth={2.2} aria-hidden />
-                  <span>⌥Space</span>
-                </button>
                 <button
                   type="button"
                   aria-pressed={controlling}

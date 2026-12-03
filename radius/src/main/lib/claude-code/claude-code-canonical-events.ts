@@ -783,6 +783,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
   private readonly subagentActivityByParentId = new Map<string, ClaudeSubagentActivity>()
   /** Hook rows keyed by `hook_id` (hook_started → hook_response). */
   private readonly hookInfoById = new Map<string, { name: string; event: string }>()
+  /** Suppresses noisy `SessionStart:resume` hook rows during post-move auto-continuation turns. */
+  private suppressSessionStartResumeHooks = false
+  private readonly suppressedHookIds = new Set<string>()
   /** The newest call of the tool a session moves itself with: the row a move reports into. */
   private workspaceMoveCall: { toolId: string; args: Record<string, unknown> } | undefined
   /**
@@ -1738,14 +1741,26 @@ export class ClaudeCodeCanonicalEventNormalizer {
    * `hook_started` frame opens a running row, `hook_response` completes it with
    * the outcome. `hook_progress` keeps the row live without repainting.
    */
+  setSuppressSessionStartResumeHooks(enabled: boolean): void {
+    this.suppressSessionStartResumeHooks = enabled
+    if (!enabled) this.suppressedHookIds.clear()
+  }
+
   private normalizeHookMessage(evt: ClaudeSystemInfoMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
     const hookId = typeof evt.hook_id === 'string' && evt.hook_id.trim() ? evt.hook_id : undefined
     if (!hookId) return []
     const toolId = `claude-hook-${hookId}`
     const eventName = evt.hook_event?.trim() ?? ''
     const name = evt.hook_name?.trim() || eventName || 'hook'
+    const isSessionStartResume =
+      eventName === 'SessionStart'
+      && (name === 'SessionStart:resume' || name === 'resume')
 
     if (evt.subtype === 'hook_started') {
+      if (this.suppressSessionStartResumeHooks && isSessionStartResume) {
+        this.suppressedHookIds.add(hookId)
+        return []
+      }
       this.hookInfoById.set(hookId, { name, event: eventName })
       return [this.buildToolUpdate({
         toolName: 'Hook',
@@ -1758,6 +1773,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
     if (evt.subtype === 'hook_progress') return []
 
     // hook_response — complete the row (creating it if hook_started was missed).
+    const wasSuppressed = this.suppressedHookIds.delete(hookId)
     const info = this.hookInfoById.get(hookId)
     this.hookInfoById.delete(hookId)
     const displayName = info?.name ?? name
@@ -1765,6 +1781,12 @@ export class ClaudeCodeCanonicalEventNormalizer {
     const outcome = evt.outcome === 'error' ? 'failed' as const
       : evt.outcome === 'cancelled' ? 'cancelled' as const
         : 'completed' as const
+    if (
+      outcome !== 'failed'
+      && (wasSuppressed || (this.suppressSessionStartResumeHooks && displayEvent === 'SessionStart' && (displayName === 'SessionStart:resume' || displayName === 'resume')))
+    ) {
+      return []
+    }
     const output = (evt.output ?? evt.stdout ?? '').trim()
     const errorText = (evt.stderr ?? evt.output ?? '').trim()
     const label = outcome === 'failed'

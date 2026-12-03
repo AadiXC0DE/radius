@@ -230,12 +230,25 @@ function workspaceMoveDetail(item) {
     const payload = item.payload && typeof item.payload === 'object' ? item.payload : {};
     const errorText = typeof payload.result?.error === 'string' ? payload.result.error.trim() : '';
     const machine = typeof args.machine === 'string' ? args.machine.trim() : '';
+    const rawPath = typeof args.path === 'string' ? args.path.trim() : '';
     const running = item.status === 'started' || item.status === 'streaming';
     const text = (value) => (typeof value === 'string' ? value.trim() : '');
     const move = success.move && typeof success.move === 'object' ? success.move : {};
     const refusal = text(error.message) || errorText;
     const stage = text(payload.result?.progress?.stage);
-    const targetLabel = !machine ? 'to another Mac' : machine === WORKSPACE_MOVE_LOCAL ? 'to this Mac' : `to ${machine}`;
+    const folderName = (value) => {
+        const trimmed = value.replace(/\/+$/u, '');
+        if (!trimmed)
+            return value;
+        const segments = trimmed.split('/');
+        return segments[segments.length - 1] || trimmed;
+    };
+    const cleanMachine = machine.replace(/\s+\([0-9a-f]{4}\)$/iu, '');
+    const targetLabel = !machine
+        ? 'to another Mac'
+        : machine === WORKSPACE_MOVE_LOCAL
+            ? (rawPath ? `to ${folderName(rawPath)}` : 'to this Mac')
+            : `to ${cleanMachine}`;
     const base = {
         key: item.key,
         verb: 'called',

@@ -515,6 +515,14 @@ describe('SharedInterleavedExploreView', () => {
             // Codex names the tool plainly, and reports a refusal as the error text itself.
             { ...moveTool('move-9', 'shed', { error: 'There is no folder /Users/me on shed.' }), toolName: 'switch_workspace', tool: { kind: 'unknown', protocol: 'native', isExploreLike: false } },
             { ...moveTool('move-10', 'barn', { success: { text: 'From this Mac:/x\nTo barn:/Users/m6\nTook 1.0 s', move: { state: 'moved' } } }), toolName: 'switch_workspace', tool: { kind: 'unknown', protocol: 'native', isExploreLike: false } },
+            {
+              ...moveTool('move-11', 'local', { success: { text: 'From /tmp/a\nTo /Users/dev/worktrees/xnulinux-ci-spike\nTook 1.2 s', move: { state: 'moved' } } }),
+              payload: {
+                ...moveTool('move-11', 'local', { success: { text: 'From /tmp/a\nTo /Users/dev/worktrees/xnulinux-ci-spike\nTook 1.2 s', move: { state: 'moved' } } }).payload,
+                args: { machine: 'local', path: '/Users/dev/worktrees/xnulinux-ci-spike' },
+              },
+            },
+            moveTool('move-12', 'Cloud Mac (6536)', { success: { text: 'From this Mac:/x\nTo Cloud Mac:/Users/xnu\nTook 2.0 s', move: { state: 'moved' } } }),
           ])}
           isStreaming={false}
         />,
@@ -522,7 +530,7 @@ describe('SharedInterleavedExploreView', () => {
     })
     const header = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="interleaved-button"]')
     // Hooks are not commands the model ran.
-    expect(header?.textContent).toContain('Ran 2 hooks, called 8 tools, calling 2 tools')
+    expect(header?.textContent).toContain('Ran 2 hooks, called 10 tools, calling 2 tools')
     await act(async () => { header?.click() })
     const text = container.textContent ?? ''
     expect(text).toContain('Ran Stop hook: notify-team')
@@ -535,6 +543,9 @@ describe('SharedInterleavedExploreView', () => {
     expect(text).toContain('Movingto loft')
     expect(text).toContain('Could not move to shed')
     expect(text).toContain('Moved to barn')
+    expect(text).toContain('Moved to xnulinux-ci-spike')
+    expect(text).toContain('Moved to Cloud Mac')
+    expect(text).not.toContain('Cloud Mac (6536)')
     expect(text).toContain('Started moveto mini')
     expect(text).toContain('Started moveto this Mac')
     expect(text).toContain('Did not moveto studio')

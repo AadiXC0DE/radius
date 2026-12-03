@@ -188,6 +188,7 @@ function harness(t, { ready = false, install = 'accepted', beforeFlush, flushAcc
     '@main/lib/install-id': { getInstallId: () => 'test' },
     '@main/lib/observability/operation': { observeOperation: (_name, operation) => operation() },
     '@main/lib/observability/sentry-runtime': { withSentryMain() {} },
+    '@main/lib/workos-auth/scoped-vm-session': { resolveActiveScopedVmClaims: () => null },
     './release-kit-product': { radiusReleaseKitProduct: {} },
     './update-progress-window': { syncUpdateProgressWindow() {} },
   })

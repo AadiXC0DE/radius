@@ -455,18 +455,22 @@ describe('Radius Phase 2 & Phase 3 integration', () => {
     const leftEdge = normalizedVideoPoint(100, 0, { left: 0, top: 0, width: 1000, height: 500 }, 1280, 800)
     assert.deepEqual(leftEdge, { x: 0, y: 0 })
 
+    assert.equal(modifierMask({ metaKey: true }), 1)
+    assert.equal(modifierMask({ ctrlKey: true }), 2)
+    assert.equal(modifierMask({ altKey: true }), 4)
+    assert.equal(modifierMask({ shiftKey: true }), 8)
     assert.equal(modifierMask({ shiftKey: true, metaKey: true }), 9)
-    assert.deepEqual(encodePointerButton(0.25, 0.75, 0, true, 8), { t: 'b', x: 0.25, y: 0.75, b: 0, d: 1, mods: 8 })
-    assert.deepEqual(encodeWheelScroll(12.4, -40.6, 0), { t: 's', dx: 12, dy: -41, mods: 0 })
+    assert.deepEqual(encodePointerButton(0.25, 0.75, 0, true, 1), { t: 'b', x: 0.25, y: 0.75, b: 0, d: 1, mods: 1 })
+    assert.deepEqual(encodeWheelScroll(12.4, -40.6, 0), { t: 's', x: 12, y: -41, mods: 0 })
     assert.deepEqual(encodeKeyEvent('KeyA', true, 1), { t: 'k', c: 'KeyA', d: 1, mods: 1 })
 
     const { encodeSpotlightShortcut } = await import('@renderer/features/cloud-vm/cloud-vm-input.ts')
     assert.deepEqual(encodeSpotlightShortcut(), [
       { t: 'k', c: 'AltLeft', d: 0, mods: 0 },
       { t: 'k', c: 'AltRight', d: 0, mods: 0 },
-      { t: 'k', c: 'MetaLeft', d: 1, mods: 8 },
-      { t: 'k', c: 'Space', d: 1, mods: 8 },
-      { t: 'k', c: 'Space', d: 0, mods: 8 },
+      { t: 'k', c: 'MetaLeft', d: 1, mods: 1 },
+      { t: 'k', c: 'Space', d: 1, mods: 1 },
+      { t: 'k', c: 'Space', d: 0, mods: 1 },
       { t: 'k', c: 'MetaLeft', d: 0, mods: 0 },
     ])
 

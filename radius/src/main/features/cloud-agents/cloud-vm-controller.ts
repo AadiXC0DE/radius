@@ -12,6 +12,7 @@ import { setTabSwitcherCloudVmKeyboardCapture } from '@main/features/tabs/tab-sw
 import { setApplicationMenuAcceleratorsSuspended } from '@main/lib/application-menu'
 import { setCloudVmKeyboardCapture } from '@main/lib/browser-shortcuts'
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
+import { lookupMovedLocalCwdForChat } from '@main/lib/chat/chat-cwd'
 import type { CloudEnvironmentMaterializedBundle } from '@inspector/contracts/cloud-agents'
 import { createCloudAgentsClient, cloudAgentsBaseUrl, type CloudAgentsClient } from '@main/lib/cloud-agents/client'
 import {
@@ -938,20 +939,34 @@ class CloudVmController {
         vmId: viewer.vmId,
       }
     }
-    return { conversationId, kind: 'local', name: 'This Mac' }
+    const movedCwd = lookupMovedLocalCwdForChat(conversationId)
+    return {
+      conversationId,
+      kind: 'local',
+      name: 'This Mac',
+      ...(movedCwd ? { cwd: movedCwd } : {}),
+    }
   }
 
-  updateConversationMachine(conversationId: string, host: RemoteHost | null): ConversationMachineState {
+  updateConversationMachine(
+    conversationId: string,
+    host: RemoteHost | null,
+    localCwd?: string | null,
+  ): ConversationMachineState {
     const vmId = host?.cloudVmId ?? (host ? parseCloudVmTarget(host.target) : null)
+    const displayName = host ? (host.displayName ?? host.name) : 'This Mac'
+    const resolvedLocalCwd = !host
+      ? (localCwd === undefined ? lookupMovedLocalCwdForChat(conversationId) : localCwd)
+      : null
     const state: ConversationMachineState = !host
-      ? { conversationId, kind: 'local', name: 'This Mac' }
+      ? { conversationId, kind: 'local', name: 'This Mac', ...(resolvedLocalCwd ? { cwd: resolvedLocalCwd } : {}) }
       : vmId
-        ? { conversationId, kind: 'cloud-mac', name: host.name, target: host.target, vmId }
-        : { conversationId, kind: 'other-mac', name: host.name, target: host.target }
+        ? { conversationId, kind: 'cloud-mac', name: displayName, target: host.target, vmId }
+        : { conversationId, kind: 'other-mac', name: displayName, target: host.target }
     this.conversationMachines.set(conversationId, state)
     broadcastEvent(CLOUD_VM_MACHINE_CHANGED_EVENT, state)
     if (vmId && host) {
-      this.attachConversation({ conversationId, vmId, vmName: host.name })
+      this.attachConversation({ conversationId, vmId, vmName: displayName })
     } else {
       this.detachConversation(conversationId)
     }
@@ -1456,8 +1471,8 @@ export function registerCloudVmHandlers(): void {
     ensureCloudHost: (options) => cloudVmController.ensureCloudHost(options),
     spawnCloudScript: (vmId, script, name, args) => cloudVmController.spawnCloudScript(vmId, script, name, args),
     cloudHostCommand: (vmId, commandLine) => cloudVmController.cloudHostCommand(vmId, commandLine),
-    onConversationHostChanged: (conversationId, host) => {
-      cloudVmController.updateConversationMachine(conversationId, host)
+    onConversationHostChanged: (conversationId, host, localCwd) => {
+      cloudVmController.updateConversationMachine(conversationId, host, localCwd)
     },
     syncWorkspaceBeforeTurn: (args) => cloudVmController.syncWorkspaceBeforeTurn(args),
     syncWorkspaceAfterTurn: (args) => cloudVmController.syncWorkspaceAfterTurn(args),

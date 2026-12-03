@@ -20,6 +20,8 @@ export interface ChatMachineDropdownProps {
   onRequestAgentSwitch?: (prompt: string) => void
   /** Notifies the composer while initial machine selection is resolving so the first send waits. */
   onBusyChange?: (busy: boolean) => void
+  /** Notifies the composer when a local `switch_workspace("local", path)` updates the chat's local folder. */
+  onLocalCwdChange?: (cwd: string | null) => void
 }
 
 function stateHint(state: CloudMachineOption['state']): string | null {
@@ -45,6 +47,7 @@ export function ChatMachineDropdown({
   hasMessages,
   onRequestAgentSwitch,
   onBusyChange,
+  onLocalCwdChange,
 }: ChatMachineDropdownProps) {
   const rootRef = React.useRef<HTMLDivElement | null>(null)
   const [isOpen, setIsOpen] = React.useState(false)
@@ -112,6 +115,7 @@ export function ChatMachineDropdown({
   React.useEffect(() => {
     if (!conversationId) {
       setCurrentMachine(null)
+      onLocalCwdChange?.(null)
       return undefined
     }
     const api = window.browserShell?.cloudVms
@@ -119,19 +123,23 @@ export function ChatMachineDropdown({
     let cancelled = false
     void api.getConversationMachine?.(conversationId)
       .then((state) => {
-        if (!cancelled && state) setCurrentMachine(state)
+        if (!cancelled && state) {
+          setCurrentMachine(state)
+          onLocalCwdChange?.(state.kind === 'local' ? (state.cwd ?? null) : null)
+        }
       })
       .catch(() => {})
     const unsub = api.onMachineChanged?.((event) => {
       if (event.conversationId === conversationId) {
         setCurrentMachine(event)
+        onLocalCwdChange?.(event.kind === 'local' ? (event.cwd ?? null) : null)
       }
     })
     return () => {
       cancelled = true
       unsub?.()
     }
-  }, [conversationId])
+  }, [conversationId, onLocalCwdChange])
 
   React.useEffect(() => {
     if (!isOpen) return undefined

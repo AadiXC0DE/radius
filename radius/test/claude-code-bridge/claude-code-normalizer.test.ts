@@ -1268,3 +1268,45 @@ test('browser tool rows fall back to the executor ledger when the stream carries
   const completedResult = completed.payload.result as { success?: { details?: { tab?: { url?: string } } } }
   assert.equal(completedResult.success?.details?.tab?.url, 'https://www.reddit.com/r/memes/')
 })
+
+test('suppresses successful SessionStart:resume hook noise during post-move continuation while keeping failures', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-move-hooks', true)
+  normalizer.setSuppressSessionStartResumeHooks(true)
+
+  assert.deepEqual(
+    normalizer.normalize({
+      type: 'system',
+      subtype: 'hook_started',
+      hook_id: 'h-resume-ok',
+      hook_event: 'SessionStart',
+      hook_name: 'SessionStart:resume',
+    } as unknown as SDKMessage),
+    [],
+  )
+  assert.deepEqual(
+    normalizer.normalize({
+      type: 'system',
+      subtype: 'hook_response',
+      hook_id: 'h-resume-ok',
+      hook_event: 'SessionStart',
+      hook_name: 'SessionStart:resume',
+      outcome: 'success',
+      output: 'You are running in a Rex terminal',
+    } as unknown as SDKMessage),
+    [],
+  )
+
+  // Failed resume hooks still surface so real breakage is never hidden.
+  const failed = normalizer.normalize({
+    type: 'system',
+    subtype: 'hook_response',
+    hook_id: 'h-resume-err',
+    hook_event: 'SessionStart',
+    hook_name: 'SessionStart:resume',
+    outcome: 'error',
+    stderr: 'hook crashed',
+  } as unknown as SDKMessage)
+  assert.equal(failed.length, 1)
+  assert.equal(failed[0]?.kind, 'tool.completed')
+  assert.equal(failed[0]?.status, 'failed')
+})

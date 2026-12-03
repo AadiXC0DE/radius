@@ -2773,8 +2773,14 @@ function ShellChatComposerControllerHost({
 export const ChatComposerCore = React.memo(function ChatComposerCore({
   controller,
 }: ChatComposerCoreProps) {
-  const showBranchDropdown = controller.showBranchDropdown
-    && Boolean(controller.branchProjectPath || controller.branchLifecycleStatus)
+  const [movedLocalCwd, setMovedLocalCwd] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    setMovedLocalCwd(null)
+  }, [controller.machineConversationId])
+
+  const effectiveBranchProjectPath = movedLocalCwd ?? controller.branchProjectPath ?? null
+  const showBranchDropdown = (controller.showBranchDropdown || Boolean(movedLocalCwd))
+    && Boolean(effectiveBranchProjectPath || controller.branchLifecycleStatus)
 
   return (
     <div className="browser-shell-chat-composer-stack">
@@ -2786,15 +2792,16 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
             fallbackBranchName={controller.branchFallbackName}
             lifecycleStatus={showBranchDropdown ? controller.branchLifecycleStatus : undefined}
             projectGit={controller.branchProjectGit}
-            projectPath={showBranchDropdown ? controller.branchProjectPath : null}
+            projectPath={showBranchDropdown ? effectiveBranchProjectPath : null}
           />
           {controller.machineConversationId ? (
             <ChatMachineDropdown
               conversationId={controller.machineConversationId}
-              projectPath={controller.branchProjectPath}
+              projectPath={effectiveBranchProjectPath}
               hasMessages={Boolean(controller.machineHasMessages)}
               onRequestAgentSwitch={controller.onRequestMachineSwitch}
               onBusyChange={controller.onMachineBusyChange}
+              onLocalCwdChange={setMovedLocalCwd}
             />
           ) : null}
         </div>

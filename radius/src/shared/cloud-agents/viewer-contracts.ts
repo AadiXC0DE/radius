@@ -67,6 +67,8 @@ export type ConversationMachineState = {
   name: string
   target?: string
   vmId?: string
+  /** Current local working directory when moved locally via `switch_workspace("local", path)`. */
+  cwd?: string
 }
 
 export type CloudEnvPlacement = 'on_machine' | 'on_proxy' | 'omit'
