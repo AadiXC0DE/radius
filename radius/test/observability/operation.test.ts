@@ -102,3 +102,28 @@ test('rejected SDK cleanup does not replace a successful operation', async () =>
   assert.equal(await adapter.observeOperation('test', async () => 42), 42)
   await new Promise(resolve => setImmediate(resolve))
 })
+
+test('expected control-flow errors rethrow without capturing a Sentry exception', async () => {
+  const captured: unknown[] = []
+  const logs: Array<{ level: string; event: string }> = []
+  const metrics: Array<{ name: string; outcome?: unknown }> = []
+  const retrySignal = new Error('WorkOS retry signal')
+  const adapter = load({
+    startSpan(_options: unknown, callback: Function) { return callback({ setStatus() {} }) },
+    logger: {
+      info(event: string) { logs.push({ level: 'info', event }) },
+      error(event: string) { logs.push({ level: 'error', event }) },
+    },
+    metrics: { count(name: string, _n: number, opts?: { attributes?: Record<string, unknown> }) { metrics.push({ name, outcome: opts?.attributes?.outcome }) } },
+    captureException(error: unknown) { captured.push(error) },
+  })
+  await assert.rejects(
+    adapter.observeOperation('auth.callback', async () => { throw retrySignal }, {}, {
+      isExpectedError: (error) => error === retrySignal,
+    }),
+    (error) => error === retrySignal,
+  )
+  assert.equal(captured.length, 0)
+  assert.deepEqual(logs.filter(l => l.level === 'error'), [])
+  assert.deepEqual(metrics, [{ name: 'operation.completed', outcome: 'expected' }])
+})

@@ -5184,11 +5184,25 @@ function sendOpenChatFromHistory(
 }
 
 function openRecentChatFromApplicationMenu(entry: ChatConversationOpenFromHistoryRequest): void {
-  const profileId = entry.profileId && profileRegistry.getProfile(entry.profileId)
+  const requestedProfileId = entry.profileId && profileRegistry.getProfile(entry.profileId)
     ? entry.profileId
     : undefined
-  const window = (profileId ? profileWindowManager.getWindowForProfile(profileId) : findHostBrowserShellWindow())
-    ?? createAndRegisterManagedWindow({ profileId })
+  const existingProfileWindow = requestedProfileId
+    ? profileWindowManager.getWindowForProfile(requestedProfileId)
+    : undefined
+  const hasSpaceForProfile = requestedProfileId
+    ? spaceRegistry.list().some((candidate) => candidate.profileId === requestedProfileId)
+    : false
+  const profileId = existingProfileWindow || hasSpaceForProfile ? requestedProfileId : undefined
+  let window: BrowserWindow
+  try {
+    window = existingProfileWindow
+      ?? (profileId ? undefined : findHostBrowserShellWindow())
+      ?? createAndRegisterManagedWindow({ profileId })
+  } catch (error) {
+    console.error('[browser-shell] Could not open recent chat window', error)
+    return
+  }
 
   // Like incoming URLs, menu intents target a retained runtime but reveal its
   // physical surface. Serialize selection and delivery on that surface so a

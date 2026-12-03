@@ -15,6 +15,7 @@ import {
 import {
   parseCSV,
   parsePasswordFile,
+  parsePasswordFileWithWarnings,
   parseBookmarkFile,
   parseHistoryFile,
   bookmarksHTML,
@@ -378,6 +379,25 @@ test('CSV preserves quotes, BOM and multiline secrets; malformed exports fail', 
       '\uFEFFurl,username,password\nhttps://example.com,user,"a,b\nline"',
     )[0].password,
     'a,b\nline',
+  )
+  // Safari Passwords.csv exports include passkey rows (blank password) and
+  // app/Wi-Fi rows (blank or non-web URL). Skip unimportable rows when valid
+  // web passwords exist, reporting skipped count and warning so partial
+  // exports are not offered for cleanup; still reject exports with zero valid rows.
+  const mixed = parsePasswordFileWithWarnings(
+    'Title,URL,Username,Password,Notes,OTPAuth\n'
+    + 'Example,https://example.com,alice,secret123,,\n'
+    + 'Passkey Only,https://passkey.example,bob,,,\n'
+    + 'Home Wi-Fi,,wifi-user,wifi-pass,,\n',
+  )
+  assert.deepEqual(mixed, {
+    entries: [{ origin: 'https://example.com', username: 'alice', password: 'secret123' }],
+    skipped: 2,
+    warnings: ['2 password rows had no web URL or password and were skipped.'],
+  })
+  assert.throws(
+    () => parsePasswordFile('URL,Username,Password\n,user,pass\nhttps://example.com,user,\n'),
+    /invalid URL or no password/,
   )
   assert.throws(() => parsePasswordFile('name,value\na,b'))
   assert.throws(() => parseCSV('a,"unfinished'))

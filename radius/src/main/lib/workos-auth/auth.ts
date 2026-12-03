@@ -603,7 +603,14 @@ function shouldRetryProviderAfterAuthenticationMethodMismatch(
 }
 
 export function handleCallback(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {
-  return observeOperation('auth.callback', () => handleCallbackImpl(code, state))
+  return observeOperation('auth.callback', () => handleCallbackImpl(code, state), {}, {
+    // Provider-mismatch retries and email-verification prompts are normal
+    // control-flow handoffs caught by handleCallbackUrl, not runtime errors.
+    isExpectedError: (error) => (
+      error instanceof WorkOSAuthProviderMismatchRetryError
+      || error instanceof WorkOSAuthEmailVerificationRequiredError
+    ),
+  })
 }
 
 async function handleCallbackImpl(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {

@@ -4,7 +4,11 @@ import type {
   NativeBrowserShellState,
 } from '@shared/native-shell/contracts'
 import type { NativeBrowserShellIntentDispatchOutcome } from './native-browser-shell-intents'
-import { nativeCommandFailureEvent, type NativeCommandFailureEvent } from './native-command-failure'
+import {
+  isExpectedNativeCommandRejection,
+  nativeCommandFailureEvent,
+  type NativeCommandFailureEvent,
+} from './native-command-failure'
 import {
   closeDiagnosticError,
   readNativeCloseDiagnostics,
@@ -248,8 +252,9 @@ export class NativeBrowserShellSession {
       // the richer existing close report without sending a duplicate event.
       if (!acknowledged) return
       if (failure) this.transport.reportCloseFailure?.(failure)
-      else if (status !== 'accepted') {
-        this.transport.reportCommandFailure?.(nativeCommandFailureEvent(intent, result))
+      else if (status !== 'accepted' && !isExpectedNativeCommandRejection(intent, result)) {
+        const state = this.active ? this.currentState() : undefined
+        this.transport.reportCommandFailure?.(nativeCommandFailureEvent(intent, result, state))
       }
     }).catch((error: unknown) => {
       console.warn('[native-shell] command acknowledgement/reporting failed', error)

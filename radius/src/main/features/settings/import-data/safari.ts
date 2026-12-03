@@ -4,7 +4,7 @@ import { readImportZIP, listImportZIP } from './zip'
 import {
   parseBookmarkFile,
   parseHistoryFile,
-  parsePasswordFile,
+  parsePasswordFileWithWarnings,
 } from './file-parsers'
 import type { ImportBatch, ImportCard, ImportStore } from './models'
 
@@ -23,9 +23,14 @@ export function parseSafariArchive(bytes: Buffer, selectedStores?: readonly Impo
       if (wants('bookmarks') && /\.html?$/i.test(name) && /NETSCAPE-BOOKMARK|<DL/i.test(text))
         batches.push({ kind: 'bookmarks', entries: parseBookmarkFile(text) })
       else if (/\.csv$/i.test(name)) {
-        if (/password/i.test(text.split(/\r?\n/, 1)[0]) && wants('passwords'))
-          batches.push({ kind: 'passwords', entries: parsePasswordFile(text) })
-        else if (/history/i.test(name) && wants('history'))
+        if (/password/i.test(text.split(/\r?\n/, 1)[0]) && wants('passwords')) {
+          const parsed = parsePasswordFileWithWarnings(text)
+          batches.push({
+            kind: 'passwords',
+            entries: parsed.entries,
+            ...(parsed.skipped ? { skipped: parsed.skipped, warnings: parsed.warnings, retryable: false } : {}),
+          })
+        } else if (/history/i.test(name) && wants('history'))
           batches.push({
             kind: 'history',
             entries: parseHistoryFile(text, 'csv'),

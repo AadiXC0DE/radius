@@ -22,7 +22,7 @@ export function observeOperation<T>(
   name: string,
   operation: () => Promise<T>,
   attributes: Attributes = {},
-  options: { isSuccess?: (result: T) => boolean } = {},
+  options: { isSuccess?: (result: T) => boolean; isExpectedError?: (error: unknown) => boolean } = {},
 ): Promise<T> {
   let pending: Promise<T> | undefined
   const run = (Sentry?: SentryMainSdk, span?: ReturnType<SentryMainSdk['startInactiveSpan']>) => {
@@ -38,6 +38,12 @@ export function observeOperation<T>(
       return result
     }, error => {
       report(() => {
+        if (options.isExpectedError?.(error)) {
+          span?.setStatus({ code: 1 })
+          Sentry?.logger.info(`${name}.expected`, { ...attributes, elapsedMs: performance.now() - startedAt, ...safeErrorAttributes(error) })
+          Sentry?.metrics.count('operation.completed', 1, { attributes: { operation: name, outcome: 'expected' } })
+          return
+        }
         span?.setStatus({ code: 2, message: 'internal_error' })
         Sentry?.logger.error(`${name}.failed`, { ...attributes, elapsedMs: performance.now() - startedAt, ...safeErrorAttributes(error) })
         Sentry?.metrics.count('operation.completed', 1, { attributes: { operation: name, outcome: 'failure' } })

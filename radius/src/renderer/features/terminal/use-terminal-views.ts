@@ -125,6 +125,8 @@ export function useTerminalViews({
     if (view.snapshot && view.lastSize) {
       void window.browserShell.terminal.resize({ terminalId: view.snapshot.id, ownerId: view.ownerId, claimControl: true, ...view.lastSize }).then(result => {
         if (result.success && result.snapshot) applyRetainedViewSnapshot(view, result.snapshot)
+      }).catch((err) => {
+        console.warn('[terminal] focus resize failed', err)
       })
     }
     return true
@@ -146,6 +148,8 @@ export function useTerminalViews({
     focusTerminalInstance(instanceId)
     void window.browserShell.terminal.write({ terminalId, data: '\u0003' }).then((response) => {
       if (!response.success) view.terminal.writeln(`\r\n${response.error}`)
+    }).catch((err) => {
+      console.warn('[terminal] interrupt write failed', err)
     })
   }, [attachedViewFor, focusTerminalInstance])
 
@@ -205,6 +209,8 @@ export function useTerminalViews({
       void window.browserShell.terminal.resize({ terminalId, ownerId: view.ownerId, claimControl, ...size }).then((response) => {
         if (!response.success) view.terminal.writeln(`\r\n${response.error}`)
         else if (response.snapshot) applyRetainedViewSnapshot(view, response.snapshot)
+      }).catch((err) => {
+        console.warn('[terminal] resize failed', err)
       })
     }
 
@@ -274,7 +280,9 @@ export function useTerminalViews({
         }
 
         if (!setTerminalSessionTerminalId(sessionKey, response.snapshot.id, view.ownerId)) {
-          void window.browserShell.terminal.stop({ terminalId: response.snapshot.id, ownerId: view.ownerId })
+          void window.browserShell.terminal.stop({ terminalId: response.snapshot.id, ownerId: view.ownerId }).catch((err) => {
+            console.warn('[terminal] superseded stop failed', err)
+          })
           return
         }
 
@@ -307,6 +315,8 @@ export function useTerminalViews({
           ownerId: view.ownerId,
           cols: size.cols,
           rows: size.rows,
+        }).catch((err) => {
+          console.warn('[terminal] initial resize failed', err)
         })
       })
       .catch((err) => {

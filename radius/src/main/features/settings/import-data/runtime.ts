@@ -57,7 +57,7 @@ import {
   parseBookmarkFile,
   parseChromiumBookmarks,
   parseHistoryFile,
-  parsePasswordFile,
+  parsePasswordFileWithWarnings,
   bookmarksHTML,
 } from './file-parsers'
 
@@ -373,22 +373,25 @@ async function runImportJob(job: ImportJob): Promise<ImportOutcome> {
   const write = async (
     batch: ImportBatch,
     skipped = 0,
+    extra: { warnings?: string[]; retryable?: boolean } = {},
   ): Promise<ImportOutcome> => {
     const result = await writer.write(batch)
+    const extraWarnings = extra.warnings?.length
+      ? extra.warnings
+      : skipped
+        ? [`${skipped} ${batch.kind} could not be read from ${importSourceName(source)}.`]
+        : []
+    const hasWriteWarning = result.warnings.length > 0 && result.retryable !== false
+    const hasExtraWarning = extraWarnings.length > 0
     return {
       label: batch.kind,
       count: result.count,
       skipped: result.skipped + skipped,
       notes: result.notes,
-      retryable: result.retryable,
-      warnings: [
-        ...result.warnings,
-        ...(skipped
-          ? [
-              `${skipped} ${batch.kind} could not be read from ${importSourceName(source)}.`,
-            ]
-          : []),
-      ],
+      retryable: hasExtraWarning && !hasWriteWarning && extra.retryable === false
+        ? false
+        : result.retryable,
+      warnings: [...result.warnings, ...extraWarnings],
     }
   }
   try {
@@ -411,7 +414,11 @@ async function runImportJob(job: ImportJob): Promise<ImportOutcome> {
               retryable: false,
             }
           for (const [i, batch] of batches.entries())
-            await progress.stage(`${batch.kind}:${i}`, () => write(batch))
+            await progress.stage(`${batch.kind}:${i}`, () => (
+              batch.kind === 'passwords'
+                ? write(batch, batch.skipped ?? 0, { warnings: batch.warnings, retryable: batch.retryable })
+                : write(batch)
+            ))
           return progress.result(candidate.name)
         } finally {
           bytes.fill(0)
@@ -420,15 +427,21 @@ async function runImportJob(job: ImportJob): Promise<ImportOutcome> {
       const file = job.file
       await progress.stage('file', async () => {
         const text = await fileText(file)
+        if (job.kind === 'passwords') {
+          const parsed = parsePasswordFileWithWarnings(text)
+          return write(
+            { kind: 'passwords', entries: parsed.entries },
+            parsed.skipped,
+            parsed.skipped ? { warnings: parsed.warnings, retryable: false } : undefined,
+          )
+        }
         return write(
-          job.kind === 'passwords'
-            ? { kind: 'passwords', entries: parsePasswordFile(text) }
-            : job.kind === 'bookmarks'
-              ? { kind: 'bookmarks', entries: parseBookmarkFile(text) }
-              : {
-                  kind: 'history',
-                  entries: parseHistoryFile(text, file.toLowerCase().endsWith('.json') ? 'json' : 'csv'),
-                },
+          job.kind === 'bookmarks'
+            ? { kind: 'bookmarks', entries: parseBookmarkFile(text) }
+            : {
+                kind: 'history',
+                entries: parseHistoryFile(text, file.toLowerCase().endsWith('.json') ? 'json' : 'csv'),
+              },
         )
       })
       return progress.result(candidate.name)

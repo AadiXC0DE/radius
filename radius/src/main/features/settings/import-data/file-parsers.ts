@@ -43,7 +43,13 @@ function webURL(value: unknown): value is string {
     return false
   }
 }
-export function parsePasswordFile(text: string): ImportedPassword[] {
+export type ParsedPasswordFile = {
+  entries: ImportedPassword[]
+  skipped: number
+  warnings: string[]
+}
+
+export function parsePasswordFileWithWarnings(text: string): ParsedPasswordFile {
   const [header, ...rows] = parseCSV(text)
   const index = new Map(
     (header ?? []).map((v, i) => [v.trim().toLowerCase(), i]),
@@ -60,11 +66,25 @@ export function parsePasswordFile(text: string): ImportedPassword[] {
       password: row[password] ?? '',
     }))
     .filter((p) => webURL(p.origin) && p.password.length > 0)
-  if (entries.length !== rows.length)
+  // Real browser exports (especially Safari's Passwords.csv) legitimately
+  // include passkey-only rows (blank password) and app/Wi-Fi entries (blank or
+  // non-http URL). Import all valid web passwords and warn about skipped rows
+  // so partial exports are not offered for cleanup; only fail if none exist.
+  if (rows.length > 0 && entries.length === 0)
     throw new Error(
       'Some password rows have an invalid URL or no password. Fix the export and try again.',
     )
-  return entries
+  const skipped = rows.length - entries.length
+  const warnings = skipped > 0
+    ? [
+        `${skipped} ${skipped === 1 ? 'password row had' : 'password rows had'} no web URL or password and ${skipped === 1 ? 'was' : 'were'} skipped.`,
+      ]
+    : []
+  return { entries, skipped, warnings }
+}
+
+export function parsePasswordFile(text: string): ImportedPassword[] {
+  return parsePasswordFileWithWarnings(text).entries
 }
 const entities = (s: string): string =>
   s.replace(

@@ -547,9 +547,22 @@ test('command failures report once after acknowledgement without payload data or
   await flushPromises()
   assert.equal(transport.acknowledgements.length, 1)
   assert.equal(transport.commandFailures.length, 1)
-  assert.deepEqual(transport.commandFailures[0]?.tags, { component: 'native-shell', action: 'reorder-tab', status: 'rejected' })
+  assert.deepEqual(transport.commandFailures[0]?.tags, {
+    component: 'native-shell',
+    action: 'reorder-tab',
+    status: 'rejected',
+    rejectionReason: 'other',
+    revisionStale: 'false',
+  })
   assert.deepEqual(transport.commandFailures[0]?.contexts.nativeCommand, {
-    sourceRevision: 1, sourceNativeRevision: 2, sourceNativeLayoutRevision: 3,
+    sourceRevision: 1,
+    sourceNativeRevision: 2,
+    sourceNativeLayoutRevision: 3,
+    currentRevision: 1,
+    currentNativeRevision: 2,
+    currentNativeLayoutRevision: 3,
+    revisionStale: false,
+    rejectionReason: 'other',
   })
   assert.doesNotMatch(JSON.stringify(transport.commandFailures), /private|secret|title|tabId|commandId|shellId/)
   transport.acknowledgeResult = false
@@ -588,6 +601,7 @@ test('privacy-minimal command events reach a real Sentry SDK test transport and 
     const intent = makeIntent('private-command-id')
     const event = nativeCommandFailureEvent(intent, { ...intent, status: 'failed',
       acceptedRevision: null, acceptedLayoutRevision: null, message: 'private page title https://private.test' })
+    assert.equal(event.tags.rejectionReason, 'other')
     Sentry.captureEvent(event)
     Sentry.captureEvent(event)
     await Sentry.flush(1000)
@@ -596,6 +610,78 @@ test('privacy-minimal command events reach a real Sentry SDK test transport and 
     assert.match(receipt, /radius-native-command-failure/)
     assert.doesNotMatch(receipt, /private-command-id|private page|private.test/)
   } finally { await client.close() }
+})
+
+test('command failure reports classify known rejections and stale revisions while ignoring vanished permission pills', async () => {
+  const transport = new FakeNativeBrowserShellTransport()
+  const state = makeState()
+  state.revision = 12
+  state.nativeRevision = 9
+  state.nativeLayoutRevision = 4
+  const session = new NativeBrowserShellSession(transport, {
+    shellId: state.shellId,
+    getState: () => state,
+    onIntent: async (intent) => {
+      if (intent.action === 'open-permission-prompt') {
+        return {
+          status: 'rejected',
+          message: 'The permission prompt is no longer available.',
+          acceptedRevision: null,
+          acceptedLayoutRevision: null,
+        }
+      }
+      return {
+        status: 'rejected',
+        message: 'The tab move was not committed.',
+        acceptedRevision: null,
+        acceptedLayoutRevision: null,
+      }
+    },
+    onUnavailable: () => assert.fail('unexpected unavailable'),
+  })
+  session.start()
+
+  transport.emit({
+    protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
+    shellId: state.shellId,
+    commandId: 'cmd-perm-vanished',
+    sourceRevision: 12,
+    sourceNativeRevision: 9,
+    sourceNativeLayoutRevision: 4,
+    action: 'open-permission-prompt',
+    tabId: 1,
+    cellId: 'cell-1',
+    promptId: 'prompt-1',
+    anchorRect: { x: 0, y: 0, width: 10, height: 10 },
+  })
+  await flushPromises()
+  assert.equal(transport.commandFailures.length, 0, 'vanished permission prompt race is not a Sentry error')
+
+  transport.emit({
+    protocolVersion: NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
+    shellId: state.shellId,
+    commandId: 'cmd-reorder-stale',
+    sourceRevision: 10,
+    sourceNativeRevision: 7,
+    sourceNativeLayoutRevision: 4,
+    action: 'reorder-tab',
+    tabId: 1,
+    tabIds: [1],
+    index: 0,
+    targetTabId: 2,
+    targetPosition: 'before',
+    targetGroupId: null,
+    targetGroupTabIndex: null,
+    targetPinned: false,
+    targetPinnedIndex: null,
+  })
+  await flushPromises()
+  assert.equal(transport.commandFailures.length, 1)
+  assert.equal(transport.commandFailures[0].tags.action, 'reorder-tab')
+  assert.equal(transport.commandFailures[0].tags.rejectionReason, 'move-not-committed')
+  assert.equal(transport.commandFailures[0].tags.revisionStale, 'true')
+  assert.equal(transport.commandFailures[0].contexts.nativeCommand.currentNativeRevision, 9)
+  session.stop()
 })
 
 test('native shell session publishes the latest authoritative snapshot after attachment', async () => {

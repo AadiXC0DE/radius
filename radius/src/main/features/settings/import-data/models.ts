@@ -32,7 +32,7 @@ export type ImportCard = {
   nickname?: string
 }
 export type ImportBatch =
-  | { kind: 'passwords'; entries: ImportedPassword[] }
+  | { kind: 'passwords'; entries: ImportedPassword[]; skipped?: number; warnings?: string[]; retryable?: boolean }
   | { kind: 'cookies'; entries: ImportCookie[] }
   | { kind: 'bookmarks'; entries: ImportedBookmarkNode[] }
   | { kind: 'history'; entries: ImportedHistoryEntry[] }

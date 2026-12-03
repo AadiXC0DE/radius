@@ -8,7 +8,7 @@ const source = ts.createSourceFile('index.ts', readFileSync(new URL('../../src/m
 const declaration = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'openRecentChatFromApplicationMenu')!
 const code = ts.transpileModule(declaration.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
 
-function fixture({ inactive = false, suppressed = false, created = false, closeWhilePreparing = false } = {}) {
+function fixture({ inactive = false, suppressed = false, created = false, closeWhilePreparing = false, profileHasSpaces = true } = {}) {
   const calls: string[] = []
   const host = { id: 100, isDestroyed: () => false, isMinimized: () => true,
     restore: () => calls.push('restore-host'), focus: () => calls.push('focus-host') }
@@ -22,8 +22,9 @@ function fixture({ inactive = false, suppressed = false, created = false, closeW
     console: { error: () => calls.push('error') },
     profileRegistry: { getProfile: () => ({ id: 'profile' }) },
     profileWindowManager: { getWindowForProfile: () => created ? null : runtime },
-    findHostBrowserShellWindow: () => runtime,
-    createAndRegisterManagedWindow: () => { calls.push('create'); return runtime },
+    spaceRegistry: { list: () => profileHasSpaces ? [{ profileId: 'profile' }] : [{ profileId: 'other' }] },
+    findHostBrowserShellWindow: () => { calls.push('find-host'); return runtime },
+    createAndRegisterManagedWindow: (options: { profileId?: string }) => { calls.push(`create-${options.profileId ?? 'default'}`); return runtime },
     profileSpaceHost: () => host, activeProfileSpaceWindow: () => active,
     waitForSpaceWindow: async () => { calls.push('document-ready') },
     waitForNativeBrowserShell: async () => { calls.push('chrome-ready') },
@@ -62,7 +63,7 @@ test('activation suppression still reveals the host without stealing focus', asy
 
 test('a cold Recent Chat waits for the complete collection instead of showing an empty host', async () => {
   const f = fixture({ created: true }); f.open(); await f.settle()
-  assert.deepEqual(f.calls.slice(0, 5), ['create', 'document-ready', 'chrome-ready', 'collection-ready', 'restore-host'])
+  assert.deepEqual(f.calls.slice(0, 5), ['create-profile', 'document-ready', 'chrome-ready', 'collection-ready', 'restore-host'])
 })
 
 test('closing during preparation never shows a hidden runtime or delivers a chat', async () => {
@@ -76,4 +77,11 @@ test('multiple Recent Chat intents serialize presentation and preserve every del
   assert.deepEqual(f.calls.filter(value => value.startsWith('deliver-')), ['deliver-one', 'deliver-two'])
   assert.equal(f.calls.filter(value => value === 'select').length, 1)
   assert(!f.calls.includes('show-runtime'))
+})
+
+test('a Profile with zero Spaces falls back to the active Space instead of creating a window', async () => {
+  const f = fixture({ created: true, profileHasSpaces: false }); f.open(); await f.settle()
+  assert.equal(f.calls[0], 'find-host')
+  assert(!f.calls.some(value => value.startsWith('create-')))
+  assert.equal(f.calls.at(-1), 'deliver-chat')
 })

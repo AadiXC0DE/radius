@@ -100,6 +100,8 @@ export function writeToRetainedTerminalSession(
   }
   void window.browserShell.terminal.write({ terminalId, data, ownerId: view.ownerId, response }).then((result) => {
     if (!result.success && getRetainedTerminalView(view.retainKey) === view) view.terminal.writeln(`\r\n${result.error}`)
+  }).catch((err) => {
+    console.warn('[terminal] write failed', err)
   })
 }
 

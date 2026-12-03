@@ -46,3 +46,27 @@ test('live setting changes, new PDF loads, repeated geometry, and unsplit are sc
   api.syncPdfSplitView('shell', null); await flush()
   assert.equal(calls.at(-1), false)
 })
+
+test('disposed or crashed mainFrame during did-stop-loading or sync does not throw', async () => {
+  const app = new EventEmitter()
+  const disposedError = new Error('Render frame was disposed before WebFrameMain could be accessed')
+  const page = Object.assign(new EventEmitter(), {
+    id: 7,
+    isDestroyed: () => false,
+    isCrashed: () => false,
+  })
+  Object.defineProperty(page, 'mainFrame', { get() { throw disposedError } })
+  const source = readFileSync(new URL('../../src/main/features/pdf/pdf-split-view.ts', import.meta.url), 'utf8')
+  const executable = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const module = { exports: {} as typeof import('../../src/main/features/pdf/pdf-split-view') }
+  new Function('require', 'module', 'exports', executable)((id: string) => id === 'electron'
+    ? { app, webContents: { fromId: (id: number) => id === 7 ? page : null, getAllWebContents: () => [page] } } : policy, module, module.exports)
+  const api = module.exports
+  const flush = () => new Promise(resolve => setImmediate(resolve))
+  api.initializePdfSplitView(true)
+  // Reproduces RADIUS-C1: renderer crashes and emits did-stop-loading with disposed mainFrame.
+  assert.doesNotThrow(() => page.emit('did-stop-loading'))
+  assert.doesNotThrow(() => page.emit('did-frame-finish-load'))
+  api.syncPdfSplitView('shell', [{ root: { kind: 'split' as const, children: [{ kind: 'leaf' as const, tabId: 7 }, { kind: 'leaf' as const, tabId: 8 }] } }])
+  await flush()
+})
