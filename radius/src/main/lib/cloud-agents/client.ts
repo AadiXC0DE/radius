@@ -55,13 +55,16 @@ export const DEFAULT_CLOUD_AGENTS_URL = 'https://cloud-agents.radiusbrowser.com'
 
 export function cloudAgentsBaseUrl(
   env: NodeJS.ProcessEnv = process.env,
-  options: { isPackaged?: boolean } = {},
+  options: { isPackaged?: boolean; releaseChannel?: string | null } = {},
 ): string | null {
   if (env.RADIUS_CLOUD_AGENTS_ENABLED === '0') return null
   const raw = env.RADIUS_CLOUD_AGENTS_URL?.trim()
   if (raw) return raw.replace(/\/$/, '')
   if (env.RADIUS_CLOUD_AGENTS_ENABLED === '1') return DEFAULT_CLOUD_AGENTS_URL
-  if (options.isPackaged === true) return DEFAULT_CLOUD_AGENTS_URL
+  // Pre-GA: enable by default only on packaged Nightly builds, never packaged Stable builds.
+  if (options.isPackaged === true && options.releaseChannel === 'nightly') {
+    return DEFAULT_CLOUD_AGENTS_URL
+  }
   return null
 }
 

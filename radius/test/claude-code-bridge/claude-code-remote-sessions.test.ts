@@ -272,10 +272,12 @@ test('Cloud Mac aliases, system instructions, packaged defaults, and tool descri
   assert.equal(parseCloudMacAlias('mini'), null)
   assert.equal(parseCloudMacAlias('Cloud Mac (ab12)'), null)
 
-  // Packaged builds enable Radius Cloud Macs by default unless explicitly disabled with =0.
-  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: true }), DEFAULT_CLOUD_AGENTS_URL)
-  assert.equal(cloudAgentsBaseUrl({ RADIUS_CLOUD_AGENTS_ENABLED: '0' }, { isPackaged: true }), null)
-  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: false }), null)
+  // Pre-GA: packaged Nightly builds enable Radius Cloud Macs by default, while packaged Stable stays off.
+  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: true, releaseChannel: 'nightly' }), DEFAULT_CLOUD_AGENTS_URL)
+  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: true, releaseChannel: 'stable' }), null)
+  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: true }), null)
+  assert.equal(cloudAgentsBaseUrl({ RADIUS_CLOUD_AGENTS_ENABLED: '0' }, { isPackaged: true, releaseChannel: 'nightly' }), null)
+  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: false, releaseChannel: 'nightly' }), null)
   assert.equal(cloudAgentsBaseUrl({ RADIUS_CLOUD_AGENTS_ENABLED: '1' }, { isPackaged: false }), DEFAULT_CLOUD_AGENTS_URL)
   assert.equal(cloudAgentsBaseUrl({ RADIUS_CLOUD_AGENTS_URL: 'https://cloud-agents-stg.example.com/' }, { isPackaged: false }), 'https://cloud-agents-stg.example.com')
 

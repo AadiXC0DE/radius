@@ -1626,7 +1626,7 @@ export async function buildNativeSettingsSnapshot(
                     ),
                   ])
                 : [],
-              cloudMacsEnabled: cloudVmController.isEnabled(),
+              cloudMacsEnabled: cloudVmController.isAccountEnabled(),
             }),
           ],
         }

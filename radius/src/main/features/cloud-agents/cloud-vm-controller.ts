@@ -10,6 +10,7 @@ import { app, BrowserWindow, ipcMain, net, webContents as allWebContents, type W
 import { claudeOtherMacsSignIn } from '@main/features/settings/claude-other-macs-sign-in'
 import { setTabSwitcherCloudVmKeyboardCapture } from '@main/features/tabs/tab-switcher'
 import { setApplicationMenuAcceleratorsSuspended } from '@main/lib/application-menu'
+import { getRadiusBrowserBuildMetadata } from '@main/lib/build-metadata'
 import { setCloudVmKeyboardCapture } from '@main/lib/browser-shortcuts'
 import { claudeCodeSessionManager } from '@main/lib/claude-code/session-manager'
 import { lookupMovedLocalCwdForChat } from '@main/lib/chat/chat-cwd'
@@ -90,7 +91,10 @@ import {
 export const DEFAULT_CLOUD_AGENTS_URL = 'https://cloud-agents.radiusbrowser.com'
 
 function resolveControlPlaneBaseUrl(env: NodeJS.ProcessEnv = process.env): string | null {
-  return cloudAgentsBaseUrl(env, { isPackaged: app.isPackaged })
+  return cloudAgentsBaseUrl(env, {
+    isPackaged: app.isPackaged,
+    releaseChannel: getRadiusBrowserBuildMetadata().releaseChannel,
+  })
 }
 
 function deriveRelayWsUrl(controlPlaneUrl: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -234,9 +238,18 @@ class CloudVmController {
   private readonly keyboardCapturedWebContents = new Map<number, () => void>()
   private syncCoordinator: CloudSyncCoordinator | null = null
   private peerMeshConnectPromise: Promise<void> | null = null
+  private serverEnabled: boolean | null = null
 
   isEnabled(): boolean {
     return resolveControlPlaneBaseUrl() !== null
+  }
+
+  /**
+   * True when Cloud Macs are enabled for this build AND the control plane has not
+   * reported `enabled: false` for the signed-in account.
+   */
+  isAccountEnabled(): boolean {
+    return this.isEnabled() && this.serverEnabled !== false
   }
 
   /**
@@ -246,7 +259,7 @@ class CloudVmController {
    * users who have never created a Cloud Mac).
    */
   private isCloudSyncOptedIn(): boolean {
-    if (!this.isEnabled()) return false
+    if (!this.isAccountEnabled()) return false
     if (process.env.RADIUS_CLOUD_AGENTS_ENABLED === '1' || Boolean(process.env.RADIUS_CLOUD_AGENTS_URL?.trim())) {
       return true
     }
@@ -255,6 +268,7 @@ class CloudVmController {
 
   private clearAccountState(): void {
     this.cachedVms = []
+    this.serverEnabled = null
     this.client = null
     this.relayWsUrl = null
     this.lastAccountSub = null
@@ -647,22 +661,25 @@ class CloudVmController {
     this.lastAccountSub = sub
     const { client } = this.ensureClient()
     const status = await client.status()
+    this.serverEnabled = status.enabled !== false
     if (status.relayWsUrl) this.relayWsUrl = status.relayWsUrl.replace(/\/$/, '')
-    this.cachedVms = status.vms.map((v) => ({
-      id: v.id,
-      name: v.name,
-      state: v.state,
-      identityTier: v.identityTier,
-      gceZone: v.gceZone,
-      createdAt: v.createdAt,
-      lastActiveAt: v.lastActiveAt,
-    }))
+    this.cachedVms = this.serverEnabled
+      ? status.vms.map((v) => ({
+          id: v.id,
+          name: v.name,
+          state: v.state,
+          identityTier: v.identityTier,
+          gceZone: v.gceZone,
+          createdAt: v.createdAt,
+          lastActiveAt: v.lastActiveAt,
+        }))
+      : []
     return this.cachedVms
   }
 
   async listMachines(): Promise<CloudMachinesSnapshot> {
-    const enabled = this.isEnabled()
     const vms = await this.listVms().catch(() => this.cachedVms)
+    const enabled = this.isAccountEnabled()
     const otherMacs: CloudMachineOption[] = listRemoteHosts()
       .filter((host) => !host.cloudVmId && !parseCloudVmTarget(host.target))
       .map((host) => ({
@@ -670,9 +687,11 @@ class CloudVmController {
         name: host.name,
         target: host.target,
       }))
-    const activeCloud = vms.filter(
-      (vm) => vm.state !== 'pruned' && vm.state !== 'deleting' && vm.state !== 'creating_failed',
-    )
+    const activeCloud = enabled
+      ? vms.filter(
+          (vm) => vm.state !== 'pruned' && vm.state !== 'deleting' && vm.state !== 'creating_failed',
+        )
+      : []
     const cloudMacs: CloudMachineOption[] = activeCloud.map((vm) => ({
       kind: 'cloud-mac' as const,
       name: formatCloudVmDisplayName(vm, activeCloud),
@@ -1033,8 +1052,8 @@ class CloudVmController {
    * commands (`prepareHost`, `resolveFolderOnHost`, agent spawn) succeed immediately.
    */
   async ensureCloudHost(options: EnsureCloudHostOptions = {}): Promise<RemoteHost> {
-    if (!this.isEnabled()) {
-      throw new Error('Cloud Macs are not configured (set RADIUS_CLOUD_AGENTS_URL or RADIUS_CLOUD_AGENTS_ENABLED=1).')
+    if (!this.isAccountEnabled()) {
+      throw new Error('Cloud Macs are not enabled for this account.')
     }
     await this.ensureClaudeCredentialSynced()
     const isActive = (vm: CloudVmSummary): boolean =>
@@ -1467,7 +1486,7 @@ export function registerCloudVmHandlers(): void {
 
   registerCloudHostBridge({
     listCloudHosts: () => cloudVmController.getCachedCloudHosts(),
-    isCloudMacsEnabled: () => cloudVmController.isEnabled(),
+    isCloudMacsEnabled: () => cloudVmController.isAccountEnabled(),
     ensureCloudHost: (options) => cloudVmController.ensureCloudHost(options),
     spawnCloudScript: (vmId, script, name, args) => cloudVmController.spawnCloudScript(vmId, script, name, args),
     cloudHostCommand: (vmId, commandLine) => cloudVmController.cloudHostCommand(vmId, commandLine),

@@ -1,5 +1,6 @@
 import { app, shell } from 'electron'
 
+import { getRadiusBrowserBuildMetadata } from '@main/lib/build-metadata'
 import { createCredentialCloudSync } from '@main/lib/cloud-agents/credential-sync'
 import { CodexOtherMacsSignIn } from '@main/lib/codex/other-macs-sign-in'
 import { getWorkOSAuthAccessToken, signInToWorkOSAuth } from '@main/lib/workos-auth'
@@ -16,6 +17,7 @@ export function codexOtherMacsSignIn(): CodexOtherMacsSignIn {
   if (!signIn) {
     const cloudSync = createCredentialCloudSync({
       isPackaged: app.isPackaged,
+      releaseChannel: getRadiusBrowserBuildMetadata().releaseChannel,
       getWorkOSAccessToken: getWorkOSAuthAccessToken,
       onStepUpAuthRequired: async (signal) => {
         const res = await signInToWorkOSAuth({}, { surface: 'settings', signal })

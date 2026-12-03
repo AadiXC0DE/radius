@@ -1,5 +1,6 @@
 import { app, shell } from 'electron'
 
+import { getRadiusBrowserBuildMetadata } from '@main/lib/build-metadata'
 import { RemoteClaudeSignIn } from '@main/lib/claude-code/remote-sign-in'
 import { createCredentialCloudSync } from '@main/lib/cloud-agents/credential-sync'
 import { requestClaudeCodeLongLivedToken } from '@main/lib/pi/pi-auth'
@@ -12,6 +13,7 @@ export function claudeOtherMacsSignIn(): RemoteClaudeSignIn {
   if (!signIn) {
     const cloudSync = createCredentialCloudSync({
       isPackaged: app.isPackaged,
+      releaseChannel: getRadiusBrowserBuildMetadata().releaseChannel,
       getWorkOSAccessToken: getWorkOSAuthAccessToken,
       onStepUpAuthRequired: async (signal) => {
         const res = await signInToWorkOSAuth({}, { surface: 'settings', signal })

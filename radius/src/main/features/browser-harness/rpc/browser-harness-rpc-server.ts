@@ -19,7 +19,7 @@ async function handleCloudMacRpc(method: string, params: unknown): Promise<unkno
     : params
   const record = unwrapped && typeof unwrapped === 'object' ? (unwrapped as Record<string, unknown>) : {}
   if (method === 'cloud_mac.snapshot') {
-    const enabled = cloudVmController.isEnabled()
+    const enabled = cloudVmController.isAccountEnabled()
     return {
       enabled,
       hosts: enabled ? cloudVmController.getCachedCloudHosts() : [],

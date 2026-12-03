@@ -205,6 +205,8 @@ export type CloudAgentsControlRequest =
 
 export type CloudAgentsStatusResponse = {
   version: 1
+  /** True when the authenticated user is allowed to use Cloud Macs; false when gated out pre-GA. */
+  enabled?: boolean
   egressBaseUrl: string
   relayWsUrl: string
   devices: RegisteredDeviceKey[]

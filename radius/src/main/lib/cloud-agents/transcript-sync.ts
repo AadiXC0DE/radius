@@ -92,6 +92,7 @@ export class CloudTranscriptSyncEngine {
     }
 
     let uploadedBytes = 0
+    let didResetOffset = false
     while (offset < totalSize) {
       const sliceLen = Math.min(MAX_CHUNK_BYTES, totalSize - offset)
       const rawBuf = readByteRange(args.transcriptPath, offset, sliceLen)
@@ -103,19 +104,32 @@ export class CloudTranscriptSyncEngine {
         chunkBuf = lastNl > 0 ? rawBuf.subarray(0, lastNl + 1) : trimIncompleteUtf8Tail(rawBuf)
       }
       if (chunkBuf.length === 0) break
-      const res = await this.transport.appendTranscriptChunk({
-        version: 1,
-        sessionId: args.sessionId,
-        projectKey: args.projectKey,
-        machineId: args.machineId,
-        machineName: args.machineName,
-        slugName: args.slugName,
-        cwd: args.cwd,
-        status: args.status,
-        lastTurnSummary: args.lastTurnSummary,
-        byteStart: offset,
-        chunkUtf8: chunkBuf.toString('utf8'),
-      })
+      let res: CloudTranscriptAppendResponse
+      try {
+        res = await this.transport.appendTranscriptChunk({
+          version: 1,
+          sessionId: args.sessionId,
+          projectKey: args.projectKey,
+          machineId: args.machineId,
+          machineName: args.machineName,
+          slugName: args.slugName,
+          cwd: args.cwd,
+          status: args.status,
+          lastTurnSummary: args.lastTurnSummary,
+          byteStart: offset,
+          chunkUtf8: chunkBuf.toString('utf8'),
+        })
+      } catch (error) {
+        const code = (error as { code?: unknown } | null)?.code
+        const msg = error instanceof Error ? error.message : String(error)
+        if (!didResetOffset && offset > 0 && (code === 'transcript_offset_reset' || msg.includes('transcript_offset_reset'))) {
+          didResetOffset = true
+          offset = 0
+          this.uploadedOffsets.set(args.sessionId, 0)
+          continue
+        }
+        throw error
+      }
       // Strictly advance by the server-confirmed offset (never assuming submitted bytes
       // were stored if an earlier shorter chunk already occupied `byteStart`).
       const confirmedOffset = res.byteOffset

@@ -51,7 +51,7 @@ const computerKindsAsked = new Set<string>()
 /** Lists both manually paired SSH Macs and active Radius Cloud Macs for the Add Project dialog. */
 function listDialogMachines(): RemoteMachine[] {
   const sshMachines = listRemoteMachines()
-  if (!cloudVmController.isEnabled()) return sshMachines
+  if (!cloudVmController.isAccountEnabled()) return sshMachines
   const cloudHosts = cloudVmController.getCachedCloudHosts()
   const cloudMachines: RemoteMachine[] = cloudHosts.map((host) => ({
     name: host.displayName ?? host.name,
