@@ -1086,6 +1086,7 @@ import {
   requestNativeBrowserShellSplitMenu,
   transitionNativeBrowserShellSpace,
   waitForNativeBrowserShell,
+  waitForNativeBrowserSpace,
 } from '@main/features/native-shell/native-browser-shell'
 import { registerSplitWithTabHandlers } from '@main/features/tabs/split-with-tab'
 import { registerTabHoverCardHandlers } from '@main/features/tabs/tab-hover-card'
@@ -1239,6 +1240,7 @@ import { duringNativeModal } from '@main/lib/observability/native-modal-interval
 import type { SpaceSessionReference } from '@main/features/profiles/window-manager/space-session-router'
 import { ProfileSpaceReadinessDeferredError, ProfileSpaceSwitchCancelledError } from '@main/features/profiles/window-manager/profile-spaces-controller'
 import { createProfileSpaces, readLastActiveSpace, waitForSpaceWindow } from '@main/features/profiles/window-manager/profile-spaces'
+import { BrowserSurfaceRegistry } from '@main/features/profiles/window-manager/browser-surface-registry'
 import {
   activeProfileSpaceWindow, attachProfileSpacePresentation, configureProfileSpacePresentation,
   forgetProfileSpacePresentation, presentProfileSpace, profileSpaceHost, stableProfileWindowEnabled,
@@ -1713,6 +1715,7 @@ function spaceSessionReference(window: BrowserWindow): SpaceSessionReference | n
   return space && sessionId ? { profileId: space.profileId, spaceId: space.id, sessionId } : null
 }
 function claimSpaceSession(window: BrowserWindow): void {
+  profileSpaces.claim(window)
   speculativeSpaceWindows.delete(window.id)
   const wasUnpersisted = unpersistedSpaceWindows.delete(window.id)
   const reference = spaceSessionReference(window)
@@ -1720,6 +1723,7 @@ function claimSpaceSession(window: BrowserWindow): void {
   if (wasUnpersisted) void flushTabSessionForWindow(window)
 }
 function didPersistWindowTabSession(window: BrowserWindow): void {
+  profileSpaces.claim(window)
   if (unpersistedSpaceWindows.delete(window.id)) speculativeSpaceWindows.delete(window.id)
   const reference = spaceSessionReference(window)
   if (reference) getSpaceSessionRouter().remember(reference, { durable: true })
@@ -1763,7 +1767,7 @@ function createSpaceRuntime(spaceId: string, source: BrowserWindow, prewarmSpace
     throw error
   }
 }
-
+const browserSurfaces = new BrowserSurfaceRegistry<BrowserWindow>()
 configureProfileSpacePresentation({
   present: (source, target) => {
     refreshNativeProfileSpaces()
@@ -1801,16 +1805,17 @@ configureProfileSpacePresentation({
     reportSpaceWindowAnomaly('close-stalled', { ...stall,
       quitting: appQuitRequested, updateRestart: updateRestartWindowCloseGuarded })
   },
-})
+}, browserSurfaces)
 const profileSpaces = createProfileSpaces({
   beginOperation: beginSpaceOperation,
-  diagnostic: (phase, window, source) => recordStartupReadiness(phase, { windowId: window.id, webContentsId: window.webContents.id, sourceWindowId: source?.id }),
+  diagnostic: (phase, window, source) => recordStartupReadiness(phase, { windowId: window.id, webContentsId: window.webContents.id, sourceWindowId: source?.id,
+    surface: browserSurfaces.snapshot(window) }),
   ...(stableProfileWindowEnabled ? { present: async (source: BrowserWindow, target: BrowserWindow) => {
     presentProfileSpace(source, target)
   } } : {}),
   spaceId: window => spaceForWindow(window)?.id ?? null,
   hasSpace: id => Boolean(spaceRegistry.get(id)),
-  ready: window => waitForNativeBrowserShell(window.webContents),
+  ready: window => waitForNativeBrowserSpace(window.webContents),
   prepareTransition: (source, target) => {
     refreshNativeProfileSpaces()
     const spaces = spaceRegistry.list()
@@ -1829,13 +1834,17 @@ const profileSpaces = createProfileSpaces({
     claimed: claimSpaceSession,
     discard: window => { window.destroy() },
     changed: () => publishNativeProfileSpaces(),
+    schedule: work => {
+      const pending = setImmediate(work)
+      return () => clearImmediate(pending)
+    },
   },
   selected: spaceId => {
     const space = spaceRegistry.get(spaceId)
     if (space) profileRegistry.markOpened(space.profileId)
     refreshApplicationMenu()
   },
-})
+}, browserSurfaces)
 
 async function selectBrowserSpace(source: BrowserWindow, spaceId: string, signal?: AbortSignal): Promise<OpenProfileWindowResult> {
   if (deletingSpaceIds.size || profileSpaceIsClosing(source)) throw new Error('The browser surface is closing.')
@@ -1877,7 +1886,7 @@ async function createBrowserSpace(source: BrowserWindow, input: CreateSpaceInput
     const wait = <T>(operation: Promise<T>): Promise<T> => cancelled ? Promise.race([operation, cancelled]) : operation
     try {
       signal?.throwIfAborted()
-      await wait(profileSpaces.prepareCollection(source))
+      await wait(profileSpaces.prepareSurface(source))
       signal?.throwIfAborted()
       await wait(selectBrowserSpace(source, draft.space.id, signal))
       draft.completed = true
@@ -2771,8 +2780,8 @@ function refreshNativeProfileSpaces(): void {
     .map(window => profileSpaces.activeWindowFor(window)))
   for (const source of surfaces) {
     if (profileSpaceIsClosing(source)) continue
-    void profileSpaces.prepareCollection(source).catch(error => {
-      console.error('[spaces] Could not prepare the complete Space collection', error)
+    void profileSpaces.prepareAllSpaces(source).catch(error => {
+      console.error('[spaces] Could not prepare the Space catalog', error)
     })
   }
 }
@@ -4333,7 +4342,7 @@ function prepareStartupNativeNuxBrowser(): Promise<BrowserWindow | null> {
     await previous?.promise.catch(() => null)
     if (!isCurrent()) return null
     let target = activeProfileSpaceWindow(host)
-    await profileSpaces.prepareCollection(target)
+    await profileSpaces.prepareAllSpaces(target)
     if (!isCurrent()) return null
     if (selectedSpace && spaceForWindow(target)?.id !== selectedSpace.id) {
       if (!stableProfileWindowEnabled) throw new Error('Same-window NUX requires the native Space host.')
@@ -4345,7 +4354,7 @@ function prepareStartupNativeNuxBrowser(): Promise<BrowserWindow | null> {
     if (!isCurrent()) return null
     await waitForNativeBrowserShell(target.webContents)
     if (!isCurrent()) return null
-    await profileSpaces.prepareCollection(target)
+    await profileSpaces.prepareAllSpaces(target)
     if (!isCurrent()) return null
     if (profileSpaceHost(target) !== host) throw new Error('The browser no longer belongs to the NUX window.')
     return target
@@ -4829,7 +4838,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
     partition: profile?.partition,
     profileId,
     show: options.show,
-    beforeShow: options.prewarmSpace ? undefined : window => profileSpaces.prepareCollection(window),
+    beforeShow: options.prewarmSpace ? undefined : window => profileSpaces.prepareAllSpaces(window),
     presentationWindow: profileSpaceHost,
     tabSessionWindowId: options.tabSessionWindowId,
     beforeLoad: (createdWindow) => {
@@ -4981,14 +4990,14 @@ function createAndRegisterManagedWindow(options: CreateManagedWindowOptions = {}
     profileSpaces.schedulePrewarm(window)
   })
   if (!options.prewarmSpace) {
-    void profileSpaces.prepareCollection(window).catch(error => {
+    void profileSpaces.prepareSurface(window).catch(error => {
       // A page still on the sign-in or first-run screen has no browser shell
       // to prepare yet. pageReadinessChanged prepares it when it attaches.
       if (error instanceof ProfileSpaceReadinessDeferredError) return
       // Not a tab-session failure: the Space lifecycle operation already reports
       // this rejection with its stage and attach reason (failed), or logs it
       // (cancelled). Reporting it here too duplicated it under the wrong component.
-      console.error('[spaces] Could not initialize the complete Space collection', error)
+      console.error('[spaces] Could not initialize the browser surface', error)
     })
   }
   return window
@@ -5210,7 +5219,7 @@ function openRecentChatFromApplicationMenu(entry: ChatConversationOpenFromHistor
   void externalLinkDeliveryQueue.enqueue(profileSpaceHost(window).id, async () => {
     await waitForSpaceWindow(window)
     await waitForNativeBrowserShell(window.webContents)
-    await profileSpaces.prepareCollection(window)
+    await profileSpaces.prepareAllSpaces(window)
     const source = activeProfileSpaceWindow(profileSpaceHost(window))
     if (source !== window) {
       const space = spaceForWindow(window)
@@ -6078,7 +6087,7 @@ function openUrlInProfile(profileId: string, url: string): Promise<void> {
     return externalLinkDeliveryQueue.enqueue(profileSpaceHost(target).id, async () => {
       await waitForSpaceWindow(target)
       await waitForNativeBrowserShell(target.webContents)
-      await profileSpaces.prepareCollection(target)
+      await profileSpaces.prepareAllSpaces(target)
       const source = activeProfileSpaceWindow(profileSpaceHost(target))
       if (source !== target) {
         const space = spaceForWindow(target)
@@ -7543,7 +7552,7 @@ app.whenReady().then(async () => {
             if (source && reference) {
               if (restored) getSpaceSessionRouter().remember({ profileId: currentProfileId, spaceId, sessionId: restored.id }, { source: reference, durable: true })
               if (entry.active) await profileSpaces.switchTo(source, spaceId)
-              else await profileSpaces.prepareCollection(source)
+              else await profileSpaces.prepareSpace(source, spaceId)
             } else {
               // No peer, or a peer without a tab session yet (a window that was
               // just created): open a window of its own with the saved tabs.
@@ -7705,7 +7714,7 @@ app.whenReady().then(async () => {
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
     (profileId) => profileWindowManager.getWindowsForProfile(profileId),
     window => {
-      void profileSpaces.prepareCollection(window).catch(error => {
+      void profileSpaces.prepareSurface(window).catch(error => {
         console.error('[spaces] Could not prepare Spaces after tab handoff', error)
       })
     },
@@ -7848,7 +7857,7 @@ app.whenReady().then(async () => {
     pageReadinessChanged: (window, ready) => {
       if (!ready) profileSpaces.invalidatePage(window)
       else if (!appQuitRequested && !profileSpaceIsClosing(window)) {
-        void profileSpaces.prepareCollection(window).catch(error => {
+        void profileSpaces.prepareSurface(window).catch(error => {
           console.error('[spaces] Could not prepare reattached Space pages', error)
         })
       }
@@ -7865,13 +7874,11 @@ app.whenReady().then(async () => {
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
       const activeId = window ? spaceForWindow(window)?.id ?? null : null
-      const published = window ? profileSpaces.publishedSpaceIds(window) : new Set<string>()
-      // Hidden shells need their own identity while constructing native pages.
-      // Every other exposed dot must belong to the prepared collection.
+      // Catalog membership is independent of native page readiness.
       const keybindings = getBrowserKeybindingsSnapshot()
       return spaceRegistry.project(activeId).map((space, index) => ({ ...space,
-        shortcut: keybindings.commands.find(command => command.id === `profiles.switch-${index+1}`)?.display,
-      })).filter(space => space.id === activeId || published.has(space.id))
+        shortcut: keybindings.commands.find(command => command.id === `profiles.switch-${index+1}`)?.display ?? undefined,
+      }))
     },
     spaceCreationForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)

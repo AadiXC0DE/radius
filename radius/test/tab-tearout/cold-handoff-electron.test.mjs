@@ -47,7 +47,7 @@ test('cold tear-out prioritizes its real native transfer over seven-Space startu
     NODE_PATH: join(root, 'node_modules') }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_OVERRIDE_DIST_PATH
-  const child = spawn(require('electron'), [bundle, '--use-mock-keychain', '--disable-background-networking'], {
+  const child = spawn(process.env.RADIUS_ELECTRON_EXEC_PATH ?? require('electron'), [bundle, '--use-mock-keychain', '--disable-background-networking'], {
     env, stdio: ['ignore', 'pipe', 'pipe'],
   })
   let output = ''

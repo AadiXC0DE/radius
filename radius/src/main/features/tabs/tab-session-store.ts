@@ -66,15 +66,18 @@ function boundsSnapshot(bounds: Rectangle): BrowserShellPersistedWindowBounds {
 }
 
 function captureWindowState(window: BrowserWindow): BrowserShellPersistedWindowState {
-  const windowWithNormalBounds = window as BrowserWindowWithNormalBounds
+  // Persist the physical surface geometry, not the stale hidden backing
+  // window. Tab/session identity still belongs to the supplied runtime.
+  const host = profileSpaceHost(window)
+  const windowWithNormalBounds = host as BrowserWindowWithNormalBounds
   const normalBounds =
-    window.isMinimized() || window.isMaximized() || window.isFullScreen()
-      ? windowWithNormalBounds.getNormalBounds?.() ?? window.getBounds()
-      : window.getBounds()
+    host.isMinimized() || host.isMaximized() || host.isFullScreen()
+      ? windowWithNormalBounds.getNormalBounds?.() ?? host.getBounds()
+      : host.getBounds()
   return {
     bounds: boundsSnapshot(normalBounds),
-    ...(window.isMaximized() ? { maximized: true } : {}),
-    ...(window.isFullScreen() ? { fullscreen: true } : {}),
+    ...(host.isMaximized() ? { maximized: true } : {}),
+    ...(host.isFullScreen() ? { fullscreen: true } : {}),
   }
 }
 

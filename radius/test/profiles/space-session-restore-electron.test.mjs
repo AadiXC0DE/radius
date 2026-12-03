@@ -41,7 +41,7 @@ test('every saved inactive Space session stays reachable through startup, update
     } }],
   })
   const electron = process.env.RADIUS_ELECTRON_EXEC_PATH || dependencyRequire('electron')
-  const version = require(join(radiusRoot, 'package.json')).devDependencies['@sandbox-technologies/electron']
+  const version = process.env.RADIUS_EXPECTED_ELECTRON_VERSION ?? require(join(radiusRoot, 'package.json')).devDependencies['@sandbox-technologies/electron']
   for (const phase of ['seed', 'update', 'ordinary']) {
     const env = { ...process.env, RADIUS_SESSION_TEST_ROOT: radiusRoot, RADIUS_SESSION_TEST_DIR: dir,
       RADIUS_SESSION_TEST_PHASE: phase, RADIUS_EXPECTED_ELECTRON_VERSION: version, NODE_PATH: join(radiusRoot, 'node_modules') }

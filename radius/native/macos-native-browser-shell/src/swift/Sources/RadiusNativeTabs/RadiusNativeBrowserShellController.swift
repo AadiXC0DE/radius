@@ -3724,7 +3724,17 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarPageView.onInputEligibilityChanged = { [weak self] enabled in
       guard let self else { return }
       for view in self.chromeViews.values { view.setSpaceInputEnabled(enabled) }
-      if enabled { self.reconcileTabPointerHover() }
+      if enabled {
+        // AppKit may last have refreshed a retained row while its page was
+        // parked outside the viewport, leaving an empty tracking rectangle.
+        // Restore visible rows after the pager commits real view geometry;
+        // don't walk their descendants or rebuild offscreen rows each frame.
+        for row in self.rowViews.values where !row.isHiddenOrHasHiddenAncestor
+          && !row.visiblePointerHitRect.isEmpty {
+          row.updateTrackingAreas()
+        }
+        self.reconcileTabPointerHover()
+      }
       else {
         self.clearTabPointerHover()
         self.onNativeHoverInvalidated?()

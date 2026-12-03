@@ -500,6 +500,48 @@ export function waitForNativeBrowserShell(sender: WebContents): Promise<void> {
   return getNativeBrowserShellBridge().isAvailable() ? shellReadiness.wait(sender) : Promise.resolve()
 }
 
+/** Startup needs both chrome and its restored content viewports. Shell attach
+ * can precede the renderer's first native-tab projection. Wait on geometry
+ * events, not first paint (which an inactive Space cannot produce). */
+export async function waitForNativeBrowserSpace(sender: WebContents): Promise<void> {
+  if (!getNativeBrowserShellBridge().isAvailable()) {
+    if (stableProfileWindowEnabled) throw new Error('Same-window Spaces require the native browser shell.')
+    return
+  }
+  await shellReadiness.wait(sender)
+  const window = ownerForSender(sender)?.sourceWindow
+  if (sender.isDestroyed() || !window || window.isDestroyed()) {
+    throw new Error('Space was closed before its content viewports were ready.')
+  }
+  // Retained sessions defer all content at construction. Release that native
+  // gate only after the authenticated shell attaches, otherwise its selected
+  // tab cannot acquire the viewport this readiness barrier is waiting for.
+  // This does not present/focus the Space; unselected tabs stay native-lazy.
+  if (!window.activateBrowserTabSession()) {
+    throw new Error('The Space could not prepare its saved tabs.')
+  }
+  await new Promise<void>((resolve, reject) => {
+    const finish = (error?: Error) => {
+      clearTimeout(timer)
+      unsubscribe()
+      sender.removeListener('destroyed', destroyed)
+      if (error) reject(error); else resolve()
+    }
+    const destroyed = () => finish(new Error('Space was closed before its content viewports were ready.'))
+    const check = () => {
+      if (sender.isDestroyed()) { destroyed(); return }
+      const owner = ownerForSender(sender)
+      if (!owner || owner.sourceWindow.isDestroyed() || !shellReadiness.isAttached(sender)) return
+      if (owner.viewportGeometry.hasReadyViewports
+        || (owner.state.tabs.length === 0 && owner.sourceWindow.getBrowserTabs().length === 0)) finish()
+    }
+    const timer = setTimeout(() => finish(new Error('The Space content viewports did not finish opening. Try again.')), 30_000)
+    const unsubscribe = subscribeNativeBrowserShellPresentation(sender, check)
+    sender.once('destroyed', destroyed)
+    check()
+  })
+}
+
 export function transitionNativeBrowserShellSpace(source: WebContents, target: WebContents, direction: -1 | 1): boolean {
   const sourceId = getNativeBrowserShellIdForWebContents(source)
   const targetId = getNativeBrowserShellIdForWebContents(target)

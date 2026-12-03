@@ -1,13 +1,30 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import console from 'node:console'
-import { access, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import process from 'node:process'
 import test from 'node:test'
 import { clearTimeout, setTimeout } from 'node:timers'
-import { SpacePaintBaselines, spacePaintSwitchSchedule } from './fixtures/space-page-paint-assertions.mjs'
+import { SpacePaintBaselines, spacePaintStartupSnapshot, spacePaintSwitchSchedule } from './fixtures/space-page-paint-assertions.mjs'
+
+test('startup receipt counts registered runtimes separately from their neutral host', () => {
+  const make = (id, tabs, viewports) => ({ id, isDestroyed: () => false,
+    getBrowserTabs: () => Array(tabs), getBrowserViewportPresentation: () => ({ viewportCount: viewports }) })
+  const host = make(1, 0, 0), a = make(2, 6, 1), b = make(3, 6, 1), utility = make(4, 0, 0)
+  const all = [host, a, b, utility]
+  const registration = { runtimeIds: () => [a.id, b.id], host: () => host }
+  const receipt = spacePaintStartupSnapshot(registration, host, id => all.find(window => window.id === id))
+  assert.deepEqual(receipt.host, { id: host.id, registered: false, tabs: 0 })
+  assert.deepEqual(receipt.runtimes, [{ id: a.id, tabs: 6, viewports: 1 }, { id: b.id, tabs: 6, viewports: 1 }])
+  // An allocated but incomplete registered Space must not disappear from the
+  // receipt merely because its tabs or viewports have not finished restoring.
+  b.getBrowserTabs = () => []
+  b.getBrowserViewportPresentation = () => ({ viewportCount: 0 })
+  const incomplete = spacePaintStartupSnapshot(registration, a, id => all.find(window => window.id === id))
+  assert.deepEqual(incomplete.runtimes[1], { id: b.id, tabs: 0, viewports: 0 })
+})
 
 for (let count = 3; count <= 12; count++) {
   test(`paint schedule makes real switches across all ${count} Spaces`, () => {
@@ -43,18 +60,27 @@ test('retained Space pages paint without reloads or lost drafts', {
   skip: process.platform !== 'darwin' || !process.env.RADIUS_ELECTRON_EXEC_PATH
     || !process.env.RADIUS_SPACE_PAINT_BUILD || !process.env.CODEX_VIRTUAL_DISPLAY_ID,
   timeout: 180_000,
-}, async () => {
+}, async t => {
   const radius = resolve(import.meta.dirname, '../..')
   const dir = await mkdtemp(join(tmpdir(), 'radius-space-page-paint-'))
   const build = resolve(process.env.RADIUS_SPACE_PAINT_BUILD)
   await access(join(build, 'main/main.js'))
+  // Instrument only a test-owned sibling of the bundle, so relative imports
+  // keep working without changing production code or adding a debug IPC API.
+  const compiled = await readFile(join(build, 'main/main.js'), 'utf8')
+  assert(compiled.includes('spaceIdsByWindow'), 'Build Radius with its Space registration map')
+  const instrumented = join(build, 'main', `.${basename(dir)}.mjs`)
+  await writeFile(instrumented, compiled + `\nglobalThis.__radiusSpacePaint = {
+    runtimeIds: () => [...spaceIdsByWindow.keys()], host: profileSpaceHost, active: activeProfileSpaceWindow,
+  };\n`, { flag: 'wx' })
+  t.after(() => unlink(instrumented))
   const headers = process.env.RADIUS_NODE_HEADERS
     ?? join(homedir(), 'Library/Caches/node-gyp/44.2.0/include/node')
   execFileSync('/usr/bin/clang++', ['-std=c++17', '-shared', '-fPIC', '-undefined', 'dynamic_lookup', '-fobjc-arc',
     '-framework', 'AppKit', '-I', headers, join(import.meta.dirname, 'fixtures/space-activation-guard.mm'),
     '-o', join(dir, 'activation-guard.node')])
   const env = { ...process.env, RADIUS_SPACES_TEST_DIR: dir,
-    RADIUS_SPACE_PAINT_ROOT: radius, RADIUS_SPACE_PAINT_BUILD: build,
+    RADIUS_SPACE_PAINT_ROOT: radius, RADIUS_SPACE_PAINT_BUILD: build, RADIUS_SPACE_PAINT_MAIN: instrumented,
     // This test runs an SDK executable, not a packaged Radius app.
     ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify([{ scheme: 'radius', privileges: {
       standard: true, secure: true, supportFetchAPI: true, corsEnabled: true,
@@ -80,6 +106,8 @@ test('retained Space pages paint without reloads or lost drafts', {
   }))
   assert.equal(code, 0, report.error)
   assert.equal(report.passed, true)
+  assert.equal(report.startupRuntimeCount, report.spaceCount)
+  assert.equal(report.firstShow.runtimes.length, report.spaceCount)
   assert.equal(report.crashes.length, 0)
   assert(report.samples.length >= report.spaceCount * 2)
   assert(report.samples.every(sample => sample.paintedFraction > 0.2))

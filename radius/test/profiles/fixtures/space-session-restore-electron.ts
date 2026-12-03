@@ -8,7 +8,7 @@ import { ProfileSpacesController } from '../../../src/main/features/profiles/win
 import { preparedSpaceHasContent } from '../../../src/main/features/profiles/window-manager/prepared-space-session'
 import * as store from '../../../src/main/features/tabs/tab-session-store'
 import * as update from '../../../src/main/features/tabs/update-restart-restore'
-import { reportTabSessionFailure } from '../../../src/main/features/tabs/tab-session-monitor'
+import { reportTabSessionFailure, reportTabSessionFlushResult } from '../../../src/main/features/tabs/tab-session-monitor'
 import { TAB_SESSION_FLUSH_COMPLETE_CHANNEL, TAB_SESSION_FLUSH_REQUEST_EVENT } from '../../../src/shared/tabs/tab-session'
 import type { BrowserShellTabSessionSnapshot } from '../../../src/shared/tabs/tab-session'
 import { flushBrowserSessionsBeforeQuit } from '../../../src/main/windows/browser-session-quit'
@@ -75,12 +75,20 @@ app.whenReady().then(async () => {
   const windows: BrowserWindow[] = [], loads = new Map<number, Promise<void>>(), windowProfiles = new Map<number, string>()
   const hosts = new Map<number, BrowserWindow>(), spaceIds = new Map<number, string>(), unpersisted = new Set<number>()
   const renderer = readFileSync(join(dir, 'renderer.cjs'), 'utf8')
-  const context: Record<string, unknown> = { ...store, ...update, console, startupDebug() {}, spaceRegistry: registry, reportTabSessionFailure,
+  const context: Record<string, unknown> = { ...store, ...update, console, performance, process, startupDebug() {},
+    recordUpdateRestartReadiness() {}, spaceRegistry: registry, reportTabSessionFailure, reportTabSessionFlushResult,
+    hasNativeBrowserShellMounted: () => true,
+    quitDiagnostics: { setPhase() {}, record() {}, step: (_name: string, work: () => unknown) => work() },
+    externalLinkWindowHistory: { observe() {} },
     ipcMain, setTimeout, clearTimeout, TAB_SESSION_FLUSH_COMPLETE_CHANNEL, TAB_SESSION_FLUSH_REQUEST_EVENT,
     flushBrowserSessionsBeforeQuit, flushSessionsStorage, liveWindowSessions,
     getSpaceSessionRouter: () => router, profileRegistry,
     profileWindowManager: { getWindowProfileId: (id: number) => windowProfiles.get(id), registerWindow: (profile: string, window: BrowserWindow) => windowProfiles.set(window.id, profile) },
     BrowserWindow, resolveProfileId: (id?: string) => id ?? 'default',
+    deletingProfileId: null,
+    // This hidden persistence fixture supplies its own presentation boundary;
+    // the stable-host and full-app fixtures cover neutral physical hosts.
+    ensureBrowserPresentationSurface() {},
     readLastActiveSpace: () => JSON.parse(readFileSync(join(dir, 'selection.json'), 'utf8')),
     waitForRestoredBrowserWindowExtensions: async () => {}, profileIdShouldPersistBrowserState: () => true,
     spaceIdsByWindow: spaceIds, speculativeSpaceWindows: new Set(), unpersistedSpaceWindows: unpersisted,
@@ -107,7 +115,7 @@ app.whenReady().then(async () => {
       return window
     },
   }
-  const api = loadSpaceSessionRouting(context, join(root, 'src/main/index.ts'), ['flushTabSessionForWindow'])
+  const api = loadSpaceSessionRouting(context, join(root, 'src/main/index.ts'), ['requestTabSessionFlush', 'flushTabSessionForWindow'])
   if (phase === 'seed' && process.env.RADIUS_SESSION_TEST_INITIAL_UPDATE_INTENT === '1') {
     context.consumeUpdateRestartRestoreIntent = () => ({ createdAt: Date.now(), windows: store.readTabSessionWindows('work').slice(1).map(saved => ({
       profileId: 'work', tabSessionWindowId: saved.id, snapshot: { version: 3, ...saved },
@@ -132,7 +140,10 @@ app.whenReady().then(async () => {
   })
   const savedSelectedBeforeRestore = store.readTabSessionProfile('work')!.windows
   await api.restoreInitialBrowserWindows()
-  await Promise.all(windows.filter(window => !hosts.has(window.id)).map(window => controller.prepareCollection(window)))
+  const roots = windows.filter(window => !hosts.has(window.id))
+  // Match the first-show barrier: prepare every catalog Space on every surface.
+  await Promise.all(roots.map(window => controller.prepareAllSpaces(window)))
+  assert.equal(windows.length, roots.length * registry.list().length, 'Every surface retains all catalog Spaces')
   await Promise.all(loads.values())
   assert(windows.every(window => !window.isVisible()), 'All runtime verification must remain hidden')
   const savedInactive = store.readTabSessionProfile('default')!.windows.map(saved => saved.id).sort()

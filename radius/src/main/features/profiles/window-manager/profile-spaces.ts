@@ -5,6 +5,7 @@ import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import { showWindowRespectingActivationMode, testWindowsMustRemainHidden } from '@main/windows/agent-window-mode'
 import { NativeShellAttachTimeoutError, NativeShellNotRequestedError } from '@main/features/native-shell/native-shell-readiness'
 import { ProfileSpaceReadinessDeferredError, ProfileSpacesController, type ProfileSpacesHost } from './profile-spaces-controller'
+import type { BrowserSurfaceRegistry } from './browser-surface-registry'
 
 const statePath = () => join(app.getPath('userData'), 'browser-shell-spaces.json')
 
@@ -130,7 +131,7 @@ export function createProfileSpaces(deps: {
   prewarm?: ProfileSpacesHost<BrowserWindow>['prewarm']
   prepareTransition?: (source: BrowserWindow, target: BrowserWindow) => void
   present?: (source: BrowserWindow, target: BrowserWindow) => Promise<void>
-}): ProfileSpacesController<BrowserWindow> {
+}, surfaces?: BrowserSurfaceRegistry<BrowserWindow>): ProfileSpacesController<BrowserWindow> {
   return new ProfileSpacesController({ ...deps,
     ready: async window => {
       const operation = deps.beginOperation?.('runtime-ready', { windowId: window.id })
@@ -169,5 +170,5 @@ export function createProfileSpaces(deps: {
       catch (error) { console.warn('[spaces] Could not save active Space', error) }
       deps.selected(id)
     },
-  })
+  }, surfaces)
 }

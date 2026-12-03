@@ -58,7 +58,7 @@ for (const afterImport of [false, true]) {
   for (const minimized of [false, true]) {
     test(`reactivation preserves native/controller agreement (imported=${afterImport}, minimized=${minimized})`, async () => {
       const f = fixture()
-      await f.controller.prepareCollection(f.host)
+      await f.controller.prepareAllSpaces(f.host)
       if (afterImport) await f.controller.switchTo(f.host, 'imported')
       const active = afterImport ? f.imported : f.host
       const selected = [...f.selected]
@@ -87,7 +87,7 @@ for (const afterImport of [false, true]) {
 
 test('separate-window mode retains its explicit activation and sibling hiding', async () => {
   const f = fixture(false)
-  await f.controller.prepareCollection(f.host)
+  await f.controller.prepareAllSpaces(f.host)
   f.reveal(f.imported)
   assert.equal(f.controller.activeWindowFor(f.host), f.imported)
   assert.equal(f.imported.shown, 1)

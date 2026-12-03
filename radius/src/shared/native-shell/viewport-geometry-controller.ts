@@ -226,6 +226,10 @@ export class NativeBrowserShellViewportGeometryController {
     return this.reconcile(state)
   }
 
+  /** Accepted matching native geometry, independent of compositor visibility.
+   * Hidden Spaces cannot acknowledge first paint until they are presented. */
+  get hasReadyViewports(): boolean { return this.lastReadyIdentity !== null }
+
   receive(
     geometry: NativeBrowserShellGeometry,
     state: NativeBrowserShellState,

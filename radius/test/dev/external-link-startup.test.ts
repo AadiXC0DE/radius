@@ -87,7 +87,7 @@ function harness() {
     isProfileSpacePresentationHost: (window: TestWindow) => window.mode === 'presentation',
     waitForSpaceWindow: async () => {},
     waitForNativeBrowserShell: async () => {},
-    profileSpaces: { prepareCollection: async () => {} },
+    profileSpaces: { prepareAllSpaces: async () => {} },
     showWindowRespectingActivationMode: (window: TestWindow) => window.showInactive(),
     selectBrowserSpace: async (source: TestWindow, spaceId: string): Promise<void> => {
       throw new Error(`Unexpected Space switch from ${source.id} to ${spaceId}`)
@@ -206,7 +206,7 @@ test('a cold link waits for Space preparation before showing or delivering to it
   const h = harness()
   const window = h.register(new TestWindow(1, 'research'))
   let prepared!: () => void
-  h.context.profileSpaces.prepareCollection = () => new Promise<void>(resolve => { prepared = resolve })
+  h.context.profileSpaces.prepareAllSpaces = () => new Promise<void>(resolve => { prepared = resolve })
   const pending = h.route().openUrlInProfile('work', 'https://example.test/cold')
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(window.visible, false)

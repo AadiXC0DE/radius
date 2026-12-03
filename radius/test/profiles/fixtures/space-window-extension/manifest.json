@@ -1,0 +1,6 @@
+{
+  "manifest_version": 3,
+  "name": "Space window routing regression",
+  "version": "1.0",
+  "permissions": ["tabs"]
+}

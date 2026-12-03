@@ -74,7 +74,7 @@ app.whenReady().then(async () => {
     },
   })
   const prepare = (window: BrowserWindow) => {
-    void spaces.prepareCollection(window).catch(error => errors.push(error))
+    void spaces.prepareSurface(window).catch(error => errors.push(error))
   }
   registerTabTearOutHandlers(options => {
     const target = makeWindow()
@@ -108,7 +108,7 @@ app.whenReady().then(async () => {
   const baselineClosedListeners = target.listenerCount('closed') - 1 // handoff watcher
   const started = Date.now()
   await delay(6_000) // Deliberately exceed the old dom-ready ACK deadline.
-  await spaces.prepareCollection(target) // Simulate a concurrent refresh.
+  await spaces.prepareSurface(target) // Simulate a concurrent refresh.
   assert.equal(target.isDestroyed(), false, 'Cold startup must not be mistaken for a rejected transfer')
   assert.equal(companions.length, 0, 'No other Spaces may start before acceptance')
   assert.equal(source.getBrowserTabs()[0].id, tab.id, 'Source retains ownership while startup is delayed')
@@ -123,10 +123,10 @@ app.whenReady().then(async () => {
     await ipc.invoke(${JSON.stringify(channels.TEAROUT_TARGET_ADOPTED_CHANNEL)}, pending);
   })()`)
   assert.deepEqual(await commit, { ok: true })
-  await spaces.prepareCollection(target)
+  await spaces.prepareSurface(target)
   assert.equal(source.getBrowserTabs().length, 0)
   assert.equal(target.getBrowserTabs()[0].id, tab.id)
-  assert.equal(companions.length, 6)
+  assert.equal(companions.length, 0, 'Acceptance prepares only this surface, not the entire Space catalog')
   assert.equal(target.listenerCount('closed'), baselineClosedListeners)
   assert.equal(hasPendingTabTearOut(target.id), false)
   assert.deepEqual(errors, [])

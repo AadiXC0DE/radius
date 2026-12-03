@@ -70,6 +70,8 @@ export class NativeShellReadiness {
    * shell for a moment, but the page still owns tab and layout state. */
   hasEverAttached(sender: WebContents): boolean { return this.everAttached.has(sender) }
 
+  isAttached(sender: WebContents): boolean { return this.attached.has(sender) }
+
   wait(sender: WebContents): Promise<void> {
     if (sender.isDestroyed()) return Promise.reject(new Error('Space was closed before its sidebar was ready.'))
     if (this.attached.has(sender)) return Promise.resolve()

@@ -50,6 +50,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const rehosted: Buffer[] = []
   let resumeCount = 0
   let spacePresentationAccepted = true
+  let bridgeAvailable = true
   let retained = stableHost
   const hostHandle = Buffer.alloc(8, 7)
   const timers = new Set<() => void>()
@@ -63,6 +64,10 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   let previewsBlocked = false
   let updateListener: ((state: BrowserShellUpdateState) => void) | undefined
   let intentListener: ((intent: contracts.NativeBrowserShellIntent) => void) | undefined
+  let geometryListener: ((value: contracts.NativeBrowserShellGeometry) => void) | undefined
+  let nativeTabs: Array<{ id: number }> = []
+  let tabSessionActivations = 0
+  let tabSessionActivationAccepted = true
   let updateState: BrowserShellUpdateState = {
     status: 'idle', currentVersion: '0.1.90-nightly.4', buildMetadata: {} as BrowserShellUpdateState['buildMetadata'],
     updateChecksEnabled: true, channel: 'nightly', requestedChannel: 'nightly',
@@ -74,7 +79,8 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     webContents: sender,
     getContentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
     getNativeWindowHandle: () => Buffer.alloc(8),
-    getBrowserTabs: () => [],
+    getBrowserTabs: () => nativeTabs,
+    activateBrowserTabSession: () => { tabSessionActivations++; return tabSessionActivationAccepted },
     setBrowserTabHighlighted: () => null,
     setMainWebContentsViewBoundsOverride: (rect: contracts.NativeBrowserShellRect | null) => {
       if (destroyed) throw new TypeError('Object has been destroyed')
@@ -89,10 +95,10 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   const bridge = {
     setPaneColorCaptureAllowed: (...args: unknown[]) => { paneColorPolicies.push(args); return true },
     updatePanePreview: (...args: unknown[]) => { panePreviewUpdates.push(args); return true },
-    isAvailable: () => true,
+    isAvailable: () => bridgeAvailable,
     show: (_id: string, _handle: Buffer, state: contracts.NativeBrowserShellState, onIntent: typeof intentListener,
-      _geometry: unknown, _preview: unknown, modelHandle?: Buffer) => {
-      handles.push(_handle); modelHandles.push(modelHandle); published.push(state); intentListener = onIntent; return showSucceeds
+      onGeometry: typeof geometryListener, _preview: unknown, modelHandle?: Buffer) => {
+      handles.push(_handle); modelHandles.push(modelHandle); published.push(state); intentListener = onIntent; geometryListener = onGeometry; return showSucceeds
     },
     update: (_id: string, state: contracts.NativeBrowserShellState) => { published.push(state); return true },
     updateAppUpdate: (_id: string, presentation: updatePresentation.NativeSidebarUpdatePresentation) => { updatePresentations.push(presentation); return true },
@@ -123,6 +129,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     '@shared/appearance/chat-bubble': chatBubble,
     electron: {
       BrowserWindow: { fromWebContents: () => window },
+      webContents: { fromId: () => undefined },
       ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
     },
     './native-browser-shell-bridge': { getNativeBrowserShellBridge: () => bridge },
@@ -205,6 +212,14 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     hide: () => handlers.get(contracts.NATIVE_BROWSER_SHELL_HIDE_CHANNEL)!({ sender }, 'lifecycle-test'),
     owner: () => exports.getNativeBrowserShellIdForWebContents(sender as unknown as Electron.WebContents),
     ready: () => exports.waitForNativeBrowserShell(sender as unknown as Electron.WebContents),
+    spaceReady: () => exports.waitForNativeBrowserSpace(sender as unknown as Electron.WebContents),
+    setBridgeAvailable: (available: boolean) => { bridgeAvailable = available },
+    setNativeTabs: (ids: number[]) => { nativeTabs = ids.map(id => ({ id })) },
+    tabSessionActivations: () => tabSessionActivations,
+    setTabSessionActivationAccepted: (accepted: boolean) => { tabSessionActivationAccepted = accepted },
+    updateState: (state: Partial<contracts.NativeBrowserShellState>) => handlers.get(contracts.NATIVE_BROWSER_SHELL_UPDATE_CHANNEL)!({ sender },
+      { shellId: 'lifecycle-test', ...state }),
+    geometry: (value: contracts.NativeBrowserShellGeometry) => geometryListener?.(value),
     destroy: () => { destroyed = true; sender.emit('destroyed') },
   }
 }
@@ -332,6 +347,69 @@ test('native Space readiness follows successful shell attachment and teardown', 
   runtime.destroy()
   await closed
   assertReleased(runtime)
+})
+
+test('a missing native bridge cannot report stable Spaces ready', async () => {
+  const runtime = setup(true, undefined, false, true)
+  runtime.setBridgeAvailable(false)
+  await assert.rejects(runtime.spaceReady(), /require the native browser shell/)
+  assert.equal(runtime.timers.size, 0)
+})
+
+test('startup waits for restored hidden content viewports, not just sidebar attachment', async () => {
+  const runtime = setup(true, undefined, false, true)
+  runtime.setNativeTabs([1])
+  let ready = false
+  const pending = runtime.spaceReady().then(() => { ready = true })
+  assert.equal(runtime.tabSessionActivations(), 0, 'Do not load saved pages before the authenticated shell attaches')
+  runtime.show()
+  await runtime.ready()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(ready, false, 'an empty renderer projection cannot hide restored native tabs')
+  assert.equal(runtime.tabSessionActivations(), 1, 'Release deferred selected content before waiting for its viewport')
+  const state = sanitize.sanitizeNativeBrowserShellState({ shellId: 'lifecycle-test', nativeLayoutRevision: 7, activeTabId: 1,
+    tabs: [{ tabId: 1, title: 'Restored', url: 'about:blank', active: true }],
+    singlePaneLayout: { enabled: true, layoutRevision: 7, targetWebContentsId: 1 } })
+  runtime.updateState(state)
+  await Promise.resolve()
+  assert.equal(ready, false, 'tab projection alone does not attach its viewport')
+  const frame = { x: 260, y: 0, width: 940, height: 800 }
+  runtime.geometry({ protocolVersion: contracts.NATIVE_BROWSER_SHELL_PROTOCOL_VERSION, shellId: state.shellId,
+    layoutRevision: 7, nativeLayoutRevision: 7, sequence: 1, enabled: true, targetWebContentsId: 1,
+    windowContentBounds: { x: 0, y: 0, width: 1200, height: 800 }, mainRendererFrame: frame,
+    sidebarFrame: null, browserCardFrame: frame, toolbarFrame: null, addressBarFrame: null,
+    omniboxActivationFrame: null, splitControlFrame: null, tearOutTargetLayout: null, bookmarksFrame: null,
+    viewportRect: frame, splitViewports: [], viewportVisibilityAuthoritative: true,
+    managedViewportTargetWebContentsIds: [1], visibleViewportTargetWebContentsIds: [1] })
+  await pending
+  assert.equal(ready, true)
+  assert.deepEqual(runtime.presented, [false], 'preparing content must not present the hidden Space')
+  assert.equal(runtime.viewports.at(-1)?.[0].webContentsHandleId, 1)
+  runtime.destroy()
+  assert.equal(runtime.timers.size, 0)
+})
+
+test('a rejected native content activation cannot report a retained Space ready', async () => {
+  const runtime = setup(true, undefined, false, true)
+  runtime.setTabSessionActivationAccepted(false)
+  runtime.show()
+  await assert.rejects(runtime.spaceReady(), /could not prepare its saved tabs/)
+  assert.equal(runtime.tabSessionActivations(), 1)
+  assert.deepEqual(runtime.presented, [false])
+  runtime.destroy()
+  assert.equal(runtime.timers.size, 0)
+})
+
+test('closing a Space cancels pending content readiness and clears its listeners', async () => {
+  const runtime = setup()
+  runtime.setNativeTabs([1])
+  runtime.show()
+  const pending = assert.rejects(runtime.spaceReady(), /closed/)
+  await Promise.resolve()
+  runtime.destroy()
+  await pending
+  assert.equal(runtime.timers.size, 0)
+  assert.equal(runtime.sender.listenerCount('destroyed'), 0)
 })
 
 test('failed native attach does not mark a Space as ready', async () => {

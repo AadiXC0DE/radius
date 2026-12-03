@@ -31,12 +31,14 @@ function fixture(mode: Window['mode']) {
   const sandbox = {
     beginSpaceOperation: undefined,
     recordStartupReadiness() {},
+    browserSurfaces: { snapshot() {} },
+    setImmediate, clearImmediate,
     stableProfileWindowEnabled: true,
     presentProfileSpace() {},
     spaceForWindow: (window: Window) => ({ id: window.space }),
     getWindowContext: (window: Window) => ({ mode: window.mode }),
     spaceRegistry: { get: (id: string) => ({ id }), list: () => [{ id: 'work' }, { id: 'personal' }] },
-    waitForNativeBrowserShell: () => new Promise<void>(resolve => waits.push(resolve)),
+    waitForNativeBrowserSpace: () => new Promise<void>(resolve => waits.push(resolve)),
     hasPendingTabTearOut: () => handoff,
     deletingSpaceIds: new Set(),
     createSpaceRuntime: (space: string) => {
@@ -59,7 +61,7 @@ for (const mode of ['page-popup', 'pwa'] as const) {
     assert.equal(resolveNativeBrowserShellMode({ isStandaloneWindow: true, platform: 'darwin' }).mode, 'react')
     const f = fixture(mode), source = f.windows[0]
     let ready = false
-    const pending = Promise.all([f.controller.prepareCollection(source), f.controller.prepareCollection(source)])
+    const pending = Promise.all([f.controller.prepareAllSpaces(source), f.controller.prepareAllSpaces(source)])
       .then(() => { ready = true })
     await turn()
     assert.equal(ready, true, 'The managed-window beforeShow gate must resolve without native attachment')
@@ -67,14 +69,14 @@ for (const mode of ['page-popup', 'pwa'] as const) {
     assert.equal(f.waits.length, 0)
     assert.equal(f.windows.length, 1)
     assert.equal(f.publications(), 0)
-    assert.equal(f.controller.publishedSpaceIds(source).size, 0)
+    assert.equal(f.controller.readySpaceIds(source).size, 0)
   })
 }
 
 test('ordinary browser startup still waits for every native Space sidebar', async () => {
   const f = fixture('browser'), source = f.windows[0]
   let ready = false
-  const pending = f.controller.prepareCollection(source).then(() => { ready = true })
+  const pending = f.controller.prepareAllSpaces(source).then(() => { ready = true })
   await turn()
   assert.equal(ready, false)
   assert.equal(f.windows.length, 2)
@@ -91,11 +93,11 @@ test('ordinary browser startup still waits for every native Space sidebar', asyn
 test('pending browser tab handoff still defers collection creation and can retry', async () => {
   const f = fixture('browser'), source = f.windows[0]
   f.setHandoff(true)
-  await f.controller.prepareCollection(source)
+  await f.controller.prepareAllSpaces(source)
   assert.equal(f.windows.length, 1)
   assert.equal(f.waits.length, 0)
   f.setHandoff(false)
-  const pending = f.controller.prepareCollection(source)
+  const pending = f.controller.prepareAllSpaces(source)
   await turn()
   assert.equal(f.waits.length, 2)
   f.waits.forEach(finish => finish())

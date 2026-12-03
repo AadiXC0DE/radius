@@ -241,9 +241,9 @@ function harness(spaceCount = 1) {
     created.push(target)
     options.beforeLoad?.(target)
     pendingAtBootstrap = call(channels.TEAROUT_HAS_PENDING_CHANNEL, {}, target)
-    void spaces.prepareCollection(target).catch(() => {})
+    void spaces.prepareSurface(target).catch(() => {})
     return target
-  }, () => 'production-profile-copy', () => [...windows.values()], (target: FakeWindow) => { void spaces.prepareCollection(target).catch(() => {}) })
+  }, () => 'production-profile-copy', () => [...windows.values()], (target: FakeWindow) => { void spaces.prepareSurface(target).catch(() => {}) })
   const tab = { id: 81, active: true, title: 'Existing chat', url: 'radius://chat/?id=fixture', favicons: [] }
   const begin = () => call(channels.TEAROUT_PREVIEW_BEGIN_CHANNEL, {
     tab, pointer: { x: 150, y: 120 }, tabRect: { x: 110, y: 110, width: 200, height: 36 },
@@ -650,7 +650,7 @@ test('a claimed but untransferred handoff times out safely against actual native
 })
 
 
-test('a six-second renderer startup accepts its tab before starting the other six Spaces', async () => {
+test('a six-second renderer startup accepts its tab without eagerly starting the other six Spaces', async () => {
   const h = harness(7)
   h.source.nativeTabIds = [81]
   const { previewSessionId } = await h.begin()
@@ -659,7 +659,7 @@ test('a six-second renderer startup accepts its tab before starting the other si
   const target = h.created[0]
   h.documentReady()
   // Exercise refresh and native-page-ready callers as well as construction.
-  await h.spaces.prepareCollection(target)
+  await h.spaces.prepareSurface(target)
   assert.equal(h.companions.length, 0, 'unrelated Space startup must not compete with tab acceptance')
   h.advanceTime(6_000)
   assert.equal(target.destroyed, false, 'document readiness is not receiver readiness')
@@ -669,9 +669,11 @@ test('a six-second renderer startup accepts its tab before starting the other si
   target.nativeTabIds = [81]
   h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, pending, target)
   await commit
-  await h.spaces.prepareCollection(target)
+  await h.spaces.prepareSurface(target)
   assert.equal(target.visible, true)
-  assert.equal(h.companions.length, 6)
+  assert.equal(h.companions.length, 0, 'accepted handoffs do not instantiate the catalog')
+  await h.spaces.prepareSpace(target, 'space-6')
+  assert.equal(h.companions.length, 1, 'only a requested Space is constructed')
   assert.equal(h.timers.size, 0)
   assert.equal(target.listenerCount('closed'), 0)
 })
@@ -683,7 +685,7 @@ test('a failed cold receiver closes only its destination without starting other 
   const commit = h.call(channels.TEAROUT_PREVIEW_COMMIT_CHANNEL, { previewSessionId, closeSourceWindow: true })
   const rejected = assert.rejects(commit, /not accepted/)
   const target = h.created[0]
-  await h.spaces.prepareCollection(target)
+  await h.spaces.prepareSurface(target)
   h.documentReady()
   h.advanceTime(30_000)
   await rejected
@@ -726,7 +728,7 @@ test('forty failed cold starts leave no handoff listeners, timers, companions, o
     })
     const rejected = assert.rejects(commit, /not accepted/)
     const target = h.created.at(-1)!
-    await h.spaces.prepareCollection(target)
+    await h.spaces.prepareSurface(target)
     // No dom-ready: even a document that never loads has a startup bound.
     h.advanceTime(30_000)
     await rejected
@@ -744,10 +746,12 @@ test('external handoffs release the same Space preparation barrier after accepta
   const h = harness(7)
   const target = h.addWindow()
   h.queueAdoption(target, { tab: { ...h.tab, webContentsId: 81 } })
-  await h.spaces.prepareCollection(target)
+  await h.spaces.prepareSurface(target)
   assert.equal(h.companions.length, 0)
   const pending = h.call(channels.TEAROUT_CONSUME_PENDING_CHANNEL, {}, target)
   h.call(channels.TEAROUT_TARGET_ADOPTED_CHANNEL, pending, target)
-  await h.spaces.prepareCollection(target)
-  assert.equal(h.companions.length, 6)
+  await h.spaces.prepareSurface(target)
+  assert.equal(h.companions.length, 0, 'accepted handoffs do not instantiate the catalog')
+  await h.spaces.prepareSpace(target, 'space-6')
+  assert.equal(h.companions.length, 1)
 })

@@ -1,5 +1,17 @@
 import assert from 'node:assert/strict'
 
+export function spacePaintStartupSnapshot(registration, shownWindow, windowFromId) {
+  const ids = registration.runtimeIds()
+  const host = registration.host(shownWindow)
+  return {
+    host: { id: host.id, registered: ids.includes(host.id), tabs: host.getBrowserTabs().length },
+    runtimes: ids.map(windowFromId).filter(window => window && !window.isDestroyed()).map(window => ({
+      id: window.id, tabs: window.getBrowserTabs().length,
+      viewports: window.getBrowserViewportPresentation().viewportCount,
+    })),
+  }
+}
+
 // Warmup ends on the last Space. Start at zero and visit every Space, for
 // every supported count (including seven), without adjacent no-op selections.
 export function spacePaintSwitchSchedule(spaceCount, cycles) {

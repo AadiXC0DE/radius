@@ -4,6 +4,7 @@ import { requestProfileWindowClose } from './request-profile-window-close'
 import { retainWindowSessionsDuringClose } from '../../../windows/window-close-session-retention'
 import { registerWindowCloseDeferral } from '../../../windows/window-close-deferral'
 import { refreshSplitPaneShortcutScope } from '../../../lib/keybindings/split-pane-shortcut-scope'
+import type { BrowserSurfaceRegistry } from './browser-surface-registry'
 
 // The pinned Electron release provides the validated native presentation API.
 // Keep an explicit opt-out for diagnosis; never emulate a missing engine API.
@@ -42,6 +43,7 @@ export function configureProfileSpacePresentation(
   chrome: ConstructorParameters<typeof StableProfileSpacePresentation<SpacePresentationWindow>>[0],
   lifecycle: Omit<NonNullable<ConstructorParameters<typeof StableProfileSpacePresentation<SpacePresentationWindow>>[1]>, 'requestClose'>,
   observers: { closeStalled?(stall: SpaceWindowCloseStall): void } = {},
+  registry?: BrowserSurfaceRegistry<SpacePresentationWindow>,
 ): void {
   if (!stableProfileWindowEnabled) return
   const surfaces = new StableProfileSpacePresentation<SpacePresentationWindow>({
@@ -57,7 +59,7 @@ export function configureProfileSpacePresentation(
     requestClose: window => requestProfileWindowClose(window, { onStalled: stall => {
       observers.closeStalled?.({ windowId: window.id, hostWindowId: surfaces.host(window).id,
         activeSource: surfaces.active(window) === window, ...stall })
-    } }) })
+    } }) }, registry)
   presentation = surfaces
 }
 

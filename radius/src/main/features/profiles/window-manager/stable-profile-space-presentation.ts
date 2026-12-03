@@ -1,4 +1,5 @@
 import { traceClose, traceCloseWait } from '../../../windows/close-diagnostic-events'
+import { BrowserSurfaceRegistry, type BrowserSurface } from './browser-surface-registry'
 /** Presentation identity only. Tab/session ownership stays in Electron. */
 export interface StableSpaceWindow {
   id: number
@@ -6,10 +7,6 @@ export interface StableSpaceWindow {
   setBrowserWindowPresentationHost(host: StableSpaceWindow | null): boolean
   presentBrowserViewportSource(source: StableSpaceWindow): boolean
 }
-
-type Surface<W> = { host: W; active: W; members: Set<W>; closing: Promise<boolean> | null; neutral?: boolean
-  /** When the visible Space last changed, for diagnostics only. */
-  presentedAt?: number }
 
 export interface StableSpaceLifecycle<W> {
   cancelSwitches(window: W): void
@@ -23,16 +20,16 @@ export interface StableSpaceLifecycle<W> {
 }
 
 export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
-  private readonly surfaces = new Map<number, Surface<W>>()
   private readonly removingMembers = new Set<number>()
   private readonly allowedCloses = new Set<number>()
-  private readonly closeCancellations = new Map<Surface<W>, () => void>()
+  private readonly closeCancellations = new Map<BrowserSurface<W>, () => void>()
   private readonly deactivationListeners = new Map<W, Set<() => void>>()
 
   constructor(private readonly chrome: {
     present(source: W, target: W): boolean
     focus(target: W): void
-  }, private readonly lifecycle?: StableSpaceLifecycle<W>) {}
+  }, private readonly lifecycle?: StableSpaceLifecycle<W>,
+  private readonly surfaces = new BrowserSurfaceRegistry<W>()) {}
 
   host(window: W): W { return this.surfaces.get(window.id)?.host ?? window }
   active(window: W): W { return this.surfaces.get(window.id)?.active ?? window }
@@ -57,7 +54,8 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
       initial.setBrowserWindowPresentationHost(null)
       throw new Error('Unable to present the initial Space.')
     }
-    const surface: Surface<W> = { host, active: initial, members: new Set([initial]), closing: null, neutral: true }
+    const surface: BrowserSurface<W> = { id: host.id, host, active: initial, members: new Set([initial]),
+      closing: null, neutral: true, revision: 0 }
     this.surfaces.set(host.id, surface)
     this.surfaces.set(initial.id, surface)
   }
@@ -120,8 +118,7 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
   /** Called before a cold runtime loads or attaches native chrome. */
   attach(source: W, target: W): void {
     if (source.isDestroyed() || target.isDestroyed()) throw new Error('Space was closed.')
-    const current = this.surfaces.get(source.id)
-    const surface = current ?? { host: source, active: source, members: new Set([source]), closing: null }
+    const surface = this.surfaces.ensure(source)
     if (surface.closing) throw new Error('The browser surface is closing.')
     if (surface.host.isDestroyed()) throw new Error('The Space host was closed.')
     const existing = this.surfaces.get(target.id)
@@ -132,9 +129,7 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
     if (!target.setBrowserWindowPresentationHost(surface.host)) {
       throw new Error('Electron could not retain the complete Space in this window.')
     }
-    surface.members.add(target)
-    this.surfaces.set(source.id, surface)
-    this.surfaces.set(target.id, surface)
+    this.surfaces.attach(source, target)
   }
 
   present(source: W, target: W): void {
@@ -158,7 +153,7 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
       }
       throw error
     }
-    surface.active = target
+    this.surfaces.select(surface, target)
     surface.presentedAt = Date.now()
     // Both engine and chrome committed. Failed/rolled-back switches above must
     // not cancel source-owned prompts.
@@ -324,7 +319,7 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
         this.lifecycle?.reportError(new Error('Could not present the surviving Space.'))
         return { hostClosed: false, active: null, closing }
       }
-      surface.active = next
+      this.surfaces.select(surface, next)
       try { this.lifecycle?.rehost(next) }
       catch (error) { this.lifecycle?.reportError(error) }
       return { hostClosed: false, active: next, closing }
@@ -334,23 +329,24 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
       const replacement = survivors.includes(surface.active) ? surface.active : survivors[0]
       if (replacement) {
         try {
-          // Electron returned presentation leases home at teardown. Acquire the
-          // replacement leases and publish its identity BEFORE chrome resolves
-          // a native host handle; the old host has already been destroyed.
+          // Electron returned the leases home at teardown. Acquire the new
+          // engine host first, then publish its identity before any chrome
+          // callback resolves profileSpaceHost(). The old host is destroyed.
           for (const member of survivors) {
             if (member !== replacement && !member.setBrowserWindowPresentationHost(replacement)) {
               throw new Error('Could not retain surviving Spaces in the replacement window.')
             }
           }
           surface.host = replacement
-          surface.active = replacement
+          surface.revision++
+          this.surfaces.select(surface, replacement)
           for (const member of survivors) this.lifecycle?.rehost(member)
           return { hostClosed: false, active: replacement, closing }
         } catch (error) {
           // Keep every survivor recoverable if native lease acquisition fails.
+          for (const member of survivors) this.surfaces.delete(member.id)
           for (const member of survivors) {
             member.setBrowserWindowPresentationHost(null)
-            this.surfaces.delete(member.id)
           }
           for (const member of survivors) {
             this.lifecycle?.rehost(member)
@@ -370,7 +366,7 @@ export class StableProfileSpacePresentation<W extends StableSpaceWindow> {
       }
       return { hostClosed: true, active: null, closing }
     } else if (surface.active.id === windowId) {
-      surface.active = surface.host
+      this.surfaces.select(surface, surface.host)
       if (!surface.host.isDestroyed()) {
         try { this.lifecycle?.rehost(surface.host) }
         catch (error) { this.lifecycle?.reportError(error) }

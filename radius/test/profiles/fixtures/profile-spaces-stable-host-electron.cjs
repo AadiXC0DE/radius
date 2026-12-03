@@ -26,6 +26,8 @@ const report = { switches: [], commands: [], errors, windowMutationsDuringSwitch
   versions: process.versions, executable: process.execPath }
 const rows = Math.max(2, Math.min(500, Number(process.env.RADIUS_SPACES_PROJECTED_ROWS) || 200))
 report.projectedRows = rows
+const sharedPinned = process.env.RADIUS_SPACES_SHARED_PINNED === '1'
+report.sharedPinned = sharedPinned
 let host, active, bounds, switching = false
 let hostReadyToShow = false
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -60,13 +62,15 @@ function makeWindow(id) {
         appearance: 'inherit', colors: [{ hex: p.color, x: 0.2, y: 0.3 }, { hex: '#4265A8', x: 0.8, y: 0.8 }],
         glass: true, transparency: 0.6, grain: 0.08, shiftWithTabs: false, takeSiteColor: false, drawings: 'none',
       } } : {}),
-      spaces: profiles.filter(p => p.id === id).map(p => ({ ...p, active: true })), sidebarWidth: 260, sidebarMinimumWidth: 180,
+      spaces: profiles.map(p => ({ ...p, active: p.id === id })), sidebarWidth: 260, sidebarMinimumWidth: 180,
       sidebarCollapsed: false, contentFullscreen: false, browserContentHidden: false,
       activeTabId: tabs[0].webContentsHandleId, tabGroups: [], tabSections: [],
       tabs: Array.from({ length: rows }, (_, i) => ({ ...seed.tabs[0],
         tabId: i < 2 ? tabs[i].webContentsHandleId : 200_000 + i,
         title: `${p.name} ${i === 0 ? 'Notes' : `tab ${i + 1}`}`, url: 'about:blank', active: i === 0,
-        pinned: false, favicons: [], audible: false, canGoBack: false })),
+        pinned: sharedPinned && i < 2, favicons: [], audible: false, canGoBack: false,
+        ...(sharedPinned && i < 2 ? { title: `Shared pin ${i + 1}`, url: `https://shared-pin.test/${i}` } : {}),
+      })),
       splitLayout: { slots: [], activeSlotId: null, focusedCellId: null }, splitPaneToolbars: [],
       singlePaneLayout: { ...seed.singlePaneLayout, enabled: true, targetWebContentsId: tabs[0].webContentsHandleId },
     }
@@ -108,10 +112,9 @@ const controller = new ProfileSpacesController({ spaceId: w => w.profile,
     changed: () => {
       for (const w of windows) {
         const state = states.get(w.id)
-        assert(state, 'Publication requires every native page to exist')
+        if (!state) continue // Cold catalog entries do not yet own native pages.
         state.revision++
-        state.spaces = profiles.filter(p => controller.publishedSpaceIds(w).has(p.id))
-          .map(p => ({ ...p, active: p.id === w.profile }))
+        state.spaces = profiles.map(p => ({ ...p, active: p.id === w.profile }))
         assert(addon.updateNativeBrowserShell(state.shellId, JSON.stringify(state)))
       }
     },
@@ -137,15 +140,16 @@ app.whenReady().then(async () => {
   bounds = { x: display.bounds.x + 40, y: display.bounds.y + 40, width: 980, height: 700 }
   active = makeWindow('work')
   probe(host.getNativeWindowHandle(), 'seed-preferences', '260')
-  const preparing = controller.prepareCollection(host)
-  assert.equal(controller.publishedSpaceIds(host).size, 0)
+  const preparing = controller.prepareAllSpaces(host)
+  assert.equal(controller.readySpaceIds(host).size, 0)
   assert.equal(host.isVisible(), false)
   await preparing
   report.preparedBeforeShow = windows.length
-  assert.equal(windows.length, profiles.length)
+  assert.equal(windows.length, profiles.length, 'Every Space must be ready before initial presentation')
+  assert.equal(controller.readySpaceIds(host).size, profiles.length)
   assert(windows.every(w => states.has(w.id)))
   assert.equal(host.isVisible(), false)
-  // Production waits for first paint as well as native collection readiness.
+  // Production waits for first paint and every retained native page.
   // Showing directly here would hide an Electron early-attachment regression.
   await until(() => hostReadyToShow, 'initial hidden host ready-to-show')
   report.readyBeforeShow = hostReadyToShow
@@ -161,7 +165,6 @@ app.whenReady().then(async () => {
   assert(windows.filter(w => w !== host).every(w => !w.isVisible()))
   report.reactivationChecks = 1
   const handle = host.getNativeWindowHandle(), hostBounds = host.getBounds()
-  const foreground = probe(handle, 'foreground', '')
   report.inactiveHoverChecks = []
   const assertInactiveHoverSuppressed = label => {
     const before = JSON.parse(probe(handle, 'hover-focus', ''))
@@ -176,7 +179,9 @@ app.whenReady().then(async () => {
     assert.equal(addon.updateNativeBrowserShellTabHoverCard(shellId, promptId, JSON.stringify({ title: 'Late preview' })), false)
     const after = JSON.parse(probe(handle, 'hover-focus', ''))
     assert.equal(after.visibleCards, 0)
-    assert.equal(probe(handle, 'foreground', ''), foreground)
+    // The user may switch their own foreground app while this isolated run
+    // records. Only activation of our fixture violates the isolation contract.
+    assert.notEqual(probe(handle, 'foreground', ''), process.pid)
     report.inactiveHoverChecks.push({ label, shown, ...after })
   }
   assertInactiveHoverSuppressed('initial')
@@ -205,7 +210,10 @@ app.whenReady().then(async () => {
     ['spaces.previous', 'research'], ['spaces.previous', 'personal'], ['spaces.previous', 'work']]) {
     shortcuts[command]({})
     await until(() => active.profile === id, `shortcut ${command} selects ${id}`)
-    await delay(120)
+    // Selection commits before the display-driven animation settles. Wait for
+    // its actual completion; a background virtual display need not deliver a
+    // frame at exactly the wall-clock timeout used by this process.
+    await until(() => probe(handle, 'inspect', 'radius.space.transition') === 'null', `shortcut ${command} settles ${id}`)
     const hit = JSON.parse(probe(handle, 'hit-test', `radius.native-shell.tab.${active.identities[0].handle}`))
     assert.equal(hit.reached, true, JSON.stringify(hit))
     assert.equal(hit.tracked, true, JSON.stringify(hit))
@@ -222,6 +230,7 @@ app.whenReady().then(async () => {
     assert.equal(w.getBrowserViewportPresentation().mainRendererInHost, true)
     assert.equal(await w.webContents.executeJavaScript("document.querySelector('#shell-draft').value"), `Unsent shell ${w.profile}`)
   }
+  report.retainedRuntimeCount = windows.length
   assert.equal(windows.filter(w => w.isVisible()).length, 1)
   assert.deepEqual(host.getNativeWindowHandle(), handle)
   assert.deepEqual(host.getBounds(), hostBounds)

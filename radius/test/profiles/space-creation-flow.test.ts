@@ -10,15 +10,16 @@ import { dispatchNativeProfileMenuResponse } from '../../src/main/features/profi
 test('the Space control begins an in-sidebar draft without creating a Profile or Space', async () => {
   const source = readFileSync(new URL('../../src/main/features/profiles/ipc/register-profile-ipc.ts', import.meta.url), 'utf8')
   const executable = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText
-  const handlers = new Map<string, Function>()
+  type Handler = (event: { sender: unknown }, request: unknown) => Promise<unknown>
+  const handlers = new Map<string, Handler>()
   const shown: unknown[] = []
   const sender = {}
   const window = { id: 17, webContents: sender }
-  const exports = {} as { registerProfileIpc: Function }
+  const exports = {} as { registerProfileIpc: (options: Record<string, unknown>) => void }
   const forbidden = () => { throw new Error('Creation must wait for confirmation') }
   vm.runInNewContext(executable, { exports, console, process: { platform: 'darwin', env: {} }, require: (name: string) => {
     if (name === 'electron') return { BrowserWindow: { fromWebContents: () => window }, ipcMain: {
-      handle: (channel: string, handler: Function) => handlers.set(channel, handler), on() {},
+      handle: (channel: string, handler: Handler) => handlers.set(channel, handler), on() {},
     } }
     if (name.endsWith('/channels')) return channels
     if (name.endsWith('/spaces')) return spaceChannels
@@ -56,7 +57,7 @@ test('creating a Profile prepares its sign-ins without creating or selecting a S
     prepareProfileBuiltIns: async () => { events.push('prepare') },
     broadcastProfilesUpdated: () => events.push('publish'),
     profileSpaces: { activeWindowFor: (window: unknown) => { assert.equal(window, origin); return current },
-      prepareCollection: async (window: unknown) => { assert.equal(window, current); events.push('prepare-collection') },
+      prepareSurface: async (window: unknown) => { assert.equal(window, current); events.push('prepare-surface') },
       switchTo: async (window: unknown, id: string) => { assert.equal(window, current); events.push(`switch:${id}`) } },
     profileWindowManager: { getWindowProfileId: () => 'work' }, profileRegistry: { getProfile: () => ({ id: 'work' }) },
     openProfileWindow: () => { throw new Error('Must not open a separate surface') },

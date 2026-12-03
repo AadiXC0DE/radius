@@ -46,7 +46,7 @@ function harness() {
     stableProfileWindowEnabled: true,
     profileSpaces: {
       switchTo: async () => { events.push('switch-in-same-host'); return { window: target } },
-      prepareCollection: async () => { events.push('prepare-collection') },
+      prepareAllSpaces: async () => { events.push('prepare-collection') },
     },
     waitForSpaceWindow: async () => { events.push('document-ready') },
     waitForNativeBrowserShell: async () => { events.push('native-ready') },

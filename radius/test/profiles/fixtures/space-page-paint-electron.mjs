@@ -6,10 +6,11 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import Module, { createRequire } from 'node:module'
 import { join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL, URL } from 'node:url'
-import { SpacePaintBaselines, spacePaintSwitchSchedule } from './space-page-paint-assertions.mjs'
+import { SpacePaintBaselines, spacePaintStartupSnapshot, spacePaintSwitchSchedule } from './space-page-paint-assertions.mjs'
 
 const root = process.env.RADIUS_SPACE_PAINT_ROOT
 const dir = process.env.RADIUS_SPACES_TEST_DIR
@@ -21,6 +22,20 @@ assert(Number.isInteger(tabCount) && tabCount >= 3 && tabCount <= 40)
 assert(Number.isInteger(cycles) && cycles >= 1 && cycles <= 120)
 const report = { passed: false, spaceCount, tabCount, cycles, completedSwitches: 0,
   samples: [], switches: [], crashes: [], presentationRequests: [], electron: process.versions.electron }
+const startedAt = performance.now()
+const surface = () => {
+  assert(globalThis.__radiusSpacePaint, 'The test-owned main bundle must expose real Space registration')
+  return globalThis.__radiusSpacePaint
+}
+const runtimes = () => surface().runtimeIds().map(id => BrowserWindow.fromId(id)).filter(window => window && !window.isDestroyed())
+for (const method of ['show', 'showInactive']) {
+  const original = BrowserWindow.prototype[method]
+  BrowserWindow.prototype[method] = function(...args) {
+    report.firstShow ??= { milliseconds: performance.now() - startedAt,
+      ...spacePaintStartupSnapshot(surface(), this, id => BrowserWindow.fromId(id)) }
+    return original.apply(this, args)
+  }
+}
 
 // An explicit addon path allows testing the *installed* native library without
 // changing the user's application or loading any of their profile data.
@@ -30,6 +45,7 @@ if (process.env.RADIUS_SPACE_PAINT_NATIVE_ADDON) {
     if (request === join(root, 'native/macos-native-browser-shell/build/Release/native_browser_shell_bridge.node')) {
       request = process.env.RADIUS_SPACE_PAINT_NATIVE_ADDON
       report.nativeAddon = request
+      report.nativeAddonLoads = (report.nativeAddonLoads ?? 0) + 1
     }
     return load.call(this, request, ...args)
   }
@@ -78,6 +94,10 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('render-process-gone', (_event, details) => report.crashes.push({ id: contents.id, ...details }))
 })
 app.on('ready', () => {
+  // Electron's default-app bootstrap can reset getAppPath while evaluating an
+  // ESM fixture. Establish the resource root at readiness, before Radius's
+  // startup listener loads its native addons, as well as before importing it.
+  app.setAppPath(root)
   app.setActivationPolicy('accessory')
   guard.install()
   const display = screen.getAllDisplays().find(d => d.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
@@ -98,12 +118,23 @@ app.on('ready', () => {
       windows: [{ id: windowId, updatedAt: Date.now(), tabs, groups: [], activeTabId: tabs[2].id }], lastActiveWindowId: windowId })
   })
 })
-await import(pathToFileURL(join(process.env.RADIUS_SPACE_PAINT_BUILD, 'main/main.js')).href)
+try {
+  assert(process.env.RADIUS_SPACE_PAINT_MAIN, 'Run via the parent acceptance test')
+  await import(pathToFileURL(process.env.RADIUS_SPACE_PAINT_MAIN).href)
+} catch (error) {
+  // Report build/dependency failures instead of hanging in Electron's fatal
+  // startup alert before the assertion runner has been installed.
+  report.error = error.stack
+  writeFileSync(join(dir, 'result.json'), JSON.stringify(report, null, 2))
+  app.exit(1)
+}
 app.whenReady().then(async () => {
   let current
+  let host
   let ready = false
   for (let attempt = 0; attempt < 240; attempt++) {
-    current = BrowserWindow.getAllWindows().find(w => w.isVisible())
+    host = BrowserWindow.getAllWindows().find(w => w.isVisible())
+    current = host ? surface().active(host) : null
     if (current && await current.webContents.executeJavaScript(`Boolean(window.browserShell?.profiles?.switchSpace
       && document.querySelector('.window-frame[data-native-sidebar-mode="native"]'))`).catch(() => false)) {
       ready = true
@@ -112,7 +143,15 @@ app.whenReady().then(async () => {
     await delay(250)
   }
   assert(current && ready, 'Radius must show its native host; the test must not repair startup')
-  const host = current
+  report.startupRuntimeCount = runtimes().length
+  assert.equal(report.startupRuntimeCount, spaceCount, 'Every Space owns a runtime before the app appears')
+  assert.equal(report.firstShow.runtimes.length, spaceCount)
+  assert(report.firstShow.runtimes.every(runtime => runtime.tabs === tabCount && runtime.viewports > 0),
+    'All restored tab models and native viewports must be ready at the actual first show')
+  assert.equal(report.firstShow.host.id, host.id, 'First show must reveal the same physical host')
+  assert.equal(report.firstShow.host.registered, false, 'The neutral host owns no Space session')
+  assert.equal(report.firstShow.host.tabs, 0)
+  assert(!report.firstShow.runtimes.some(runtime => runtime.id === host.id))
   const baselines = new SpacePaintBaselines()
   let selectedIndex = 0
   async function select(index, settle) {
@@ -121,6 +160,7 @@ app.whenReady().then(async () => {
     const selected = await current.webContents.executeJavaScript(`window.browserShell.profiles.switchSpace(${JSON.stringify(ids[index])})`)
     current = BrowserWindow.fromId(selected.windowId)
     assert(current)
+    assert(report.firstShow.runtimes.some(runtime => runtime.id === current.id), 'No first-selection runtime allocation')
     if (fromIndex !== index) assert.notEqual(current.id, fromWindowId, 'A different Space must select a different retained runtime')
     selectedIndex = index
     await delay(settle)

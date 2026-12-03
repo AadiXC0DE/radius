@@ -229,6 +229,29 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     }
   }
 
+  func testReturningToRetainedPageRestoresVisibleRowTrackingAreas() throws {
+    let f = try Fixture(); defer { f.close() }
+    let host = RadiusNativeSpacePageHost.forWindow(f.window)
+    func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
+    let rows = try (0..<3).map { index in
+      try XCTUnwrap(descendants(host.surface).compactMap { $0 as? RadiusNativeTabRowView }
+        .first { $0.item.tabIds == [index + 1] })
+    }
+    var previous = 0
+    for index in [1, 2, 0, 2, 1, 0] {
+      // Reproduce AppKit refreshing a parked page before it is presented.
+      rows[index].updateTrackingAreas()
+      XCTAssertTrue(f.shells[index].presentSpace(from: f.shells[previous], direction: index > previous ? 1 : -1))
+      let row = rows[index]
+      let center = CGPoint(x: row.bounds.midX, y: row.bounds.midY)
+      XCTAssertTrue(row.visiblePointerHitRect.contains(center))
+      XCTAssertTrue(row.trackingAreas.contains { $0.owner as? NSView === row
+        && $0.options.contains(.mouseEnteredAndExited) && $0.rect.contains(center) },
+        "Space \(index)'s visible row must receive hover without another layout or pointer move")
+      previous = index
+    }
+  }
+
   func testIdenticalPinsTravelWhileProjectsAndTabsChromeStayFixedAcrossSwipeAndReversal() throws {
     for active in [false, true] {
       let f = try Fixture(sharedPinned: true, pinnedActive: active, sharedPinnedCount: 2); defer { f.close() }

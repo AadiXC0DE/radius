@@ -39,7 +39,7 @@ test('confirmed creation persists one Space and retries selection without duplic
   const outcomes: Array<{ outcome: string; attributes: { reusedDraft?: boolean; rolledBack?: boolean } }> = []
   const beginSpaceOperation = () => ({ finish: (outcome: string, attributes: { reusedDraft?: boolean; rolledBack?: boolean }) => outcomes.push({ outcome, attributes }) })
   const context = vm.createContext({ beginSpaceOperation, ProfileSpaceSwitchCancelledError, spaceRegistry, createdSpaceDrafts: new Map(),
-    profileSpaces: { prepareCollection: async () => {} },
+    profileSpaces: { prepareSurface: async () => {} },
     spaceForWindow: () => spaceRegistry.get('work'), getWindowContext: () => ({ mode: 'browser' }),
     refreshNativeProfileSpaces() {}, selectBrowserSpace: async (source: unknown, id: string) => {
       assert.equal(source, window); assert.notEqual(id, 'work'); attempts++
@@ -81,7 +81,7 @@ for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling 
   const beginSpaceOperation = () => ({ finish: (outcome: string, attributes: { reusedDraft?: boolean; rolledBack?: boolean }) => outcomes.push({ outcome, attributes }) })
   const context = vm.createContext({ beginSpaceOperation, ProfileSpaceSwitchCancelledError, spaceRegistry: registry, createdSpaceDrafts: drafts,
     profileSpaces: {
-      prepareCollection: async () => { if (stalling && stage === 'prepare') { entered(); await pending } },
+      prepareSurface: async () => { if (stalling && stage === 'prepare') { entered(); await pending } },
       cancelPending: (windowId: number, id: string) => { assert.equal(windowId, 1); cancelled.push(id) },
       discardUnclaimedSpace: () => stage !== 'claimed',
     },
@@ -110,53 +110,6 @@ for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling 
   assert.equal(drafts.get('1:new').completed, true)
   assert.deepEqual(outcomes.map(entry => entry.outcome), ['cancelled', 'succeeded'])
   assert.equal(outcomes[0].attributes.rolledBack, stage !== 'claimed')
-})
-
-for (const stage of ['prepare', 'select', 'claimed'] as const) test(`cancelling creation during ${stage} retires only the unfinished draft`, async () => {
-  const source = readFileSync(new URL('../../src/main/index.ts', import.meta.url), 'utf8')
-  const start = source.indexOf('async function createBrowserSpace(')
-  const end = source.indexOf('\nfunction beginBrowserSpaceCreation', start)
-  const code = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-  const registry = new SpaceRegistry({ profiles: () => [{ id: 'work', name: 'Work', avatar: '', partition: 'persist:work', createdAtMs: 1 }],
-    load: () => null, save() {} })
-  registry.list()
-  const drafts = new Map()
-  const aborted = new AbortController()
-  let finish!: () => void, entered!: () => void
-  const pending = new Promise<void>(resolve => { finish = resolve })
-  const started = new Promise<void>(resolve => { entered = resolve })
-  let stalling = true
-  const selected: string[] = [], cancelled: string[] = []
-  const context = vm.createContext({ spaceRegistry: registry, createdSpaceDrafts: drafts,
-    beginSpaceOperation: () => ({ finish() {} }),
-    profileSpaces: {
-      prepareCollection: async () => { if (stalling && stage === 'prepare') { entered(); await pending } },
-      cancelPending: (windowId: number, id: string) => { assert.equal(windowId, 1); cancelled.push(id) },
-      discardUnclaimedSpace: () => stage !== 'claimed',
-    },
-    spaceForWindow: () => registry.get('work'), getWindowContext: () => ({ mode: 'browser' }),
-    refreshNativeProfileSpaces() {}, selectBrowserSpace: async (_: unknown, id: string, signal: AbortSignal) => {
-      if (stalling) { assert.equal(signal, aborted.signal); entered(); await pending; signal.throwIfAborted() }
-      selected.push(id)
-    }, window: { id: 1 }, input: { profileId: 'work', name: 'Research', color: 'purple' }, signal: aborted.signal,
-  })
-  vm.runInContext(code, context)
-  const first = vm.runInContext('createBrowserSpace(window, input, "old", signal)', context)
-  const rejected = assert.rejects(first, { name: 'AbortError' })
-  await started
-  const oldId = drafts.get('1:old').space.id
-  aborted.abort()
-  await rejected // Cancellation must finish even while readiness is unresolved.
-  assert.deepEqual(cancelled, [oldId])
-  assert.equal(Boolean(registry.get(oldId)), stage === 'claimed')
-  assert.equal(drafts.has('1:old'), stage === 'claimed')
-  stalling = false
-  const newer = await vm.runInContext('createBrowserSpace(window, input, "new")', context)
-  finish()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(selected, [newer.id], 'Old readiness must never select a cancelled Space')
-  assert(registry.get(newer.id))
-  assert.equal(drafts.get('1:new').completed, true)
 })
 
 test('startup restores only the selected Space, even with several windows in the shared Profile', async () => {
@@ -216,6 +169,7 @@ function mainRestoreFixture(update: boolean) {
   const unpersisted = new Set<number>()
   const context: Record<string, unknown> = {
     console, startupDebug() {}, recordUpdateRestartReadiness() {}, spaceRegistry: registry,
+    externalLinkWindowHistory: { observe() {} },
     getSpaceSessionRouter: () => router, getTabSessionWindowId: (id: number) => sessionIds.get(id),
     profileRegistry: { getProfile: (id: string) => profiles.find(p => p.id === id), markOpened() {} },
     profileWindowManager: { getWindowProfileId: (id: number) => windowProfiles.get(id), registerWindow: (profile: string, window: TestWindow) => windowProfiles.set(window.id, profile) },
@@ -255,16 +209,19 @@ function mainRestoreFixture(update: boolean) {
 for (const update of [false, true]) test(`${update ? 'update' : 'ordinary'} startup uses the real main routing path and preserves the foreground 99-tab session`, async () => {
   const f = mainRestoreFixture(update)
   await f.api.restoreInitialBrowserWindows()
-  const rootWindows = f.windows.filter(window => f.roots.some(root => root.id === f.sessionIds.get(window.id)))
-  await Promise.all(rootWindows.map(window => f.controller.prepareCollection(window)))
+  const rootWindows = [...f.windows]
+  await Promise.all(rootWindows.map(window => f.controller.prepareAllSpaces(window)))
   const foreground = rootWindows.at(-1)!
   const selected = await f.controller.switchTo(foreground, 'default')
   assert.equal(selected.window.snapshot?.tabs.length, 99)
   assert.equal(f.sessionIds.get(selected.window.id), 'legacy-0')
-  assert.equal(f.windows.length, 12, 'Six surfaces each retain both Spaces')
-  assert.equal(new Set(f.windows.map(window => f.sessionIds.get(window.id))).size, 12)
-  assert.deepEqual(new Set(f.windows.map(window => f.sessionIds.get(window.id)).filter(id => id?.startsWith('legacy-'))),
-    new Set(Array.from({ length: 6 }, (_, i) => `legacy-${i}`)), 'No saved inactive session is left unreachable')
+  assert.equal(f.windows.length, rootWindows.length * 2, 'every restored surface prepares both Spaces at startup')
+  assert.equal(new Set(f.windows.map(window => f.sessionIds.get(window.id))).size, f.windows.length)
+  // Later demand still restores each surface's own session, without stealing
+  // the foreground surface's already claimed 99-tab window.
+  await Promise.all(rootWindows.map(window => f.controller.prepareSpace(window, 'default')))
+  assert.equal(f.windows.length, rootWindows.length * 2)
+  assert.equal(selected.window.snapshot?.tabs.length, 99)
 })
 
 for (const update of [false, true]) test(`${update ? 'update' : 'ordinary'} recovery restores saved selected-Space tabs omitted from initial roots`, async () => {
@@ -303,7 +260,7 @@ test('quit and update flush prepared Spaces so a pending background mutation can
   const research = f.registry.create({ profileId: 'work', name: 'Research', color: 'purple' })
   await f.api.restoreInitialBrowserWindows()
   await Promise.all(f.windows.filter(window => f.roots.some(root => root.id === f.sessionIds.get(window.id)))
-    .map(window => f.controller.prepareCollection(window)))
+    .map(window => f.controller.prepareSpace(window, research.id)))
   const prepared = f.windows.find(window => f.api.spaceForWindow(window)?.id === research.id)!
   assert(f.unpersisted.has(prepared.id))
   const flushed: number[] = []
@@ -330,7 +287,7 @@ test('quit and update flush prepared Spaces so a pending background mutation can
 test('a Space page still on the sign-in screen is not a startup persistence failure', async () => {
   const f = mainRestoreFixture(false), failures: string[] = [], logged: unknown[] = []
   Object.assign(f.context, {
-    profileSpaces: { prepareCollection: async () => { throw new ProfileSpaceReadinessDeferredError() } },
+    profileSpaces: { prepareSurface: async () => { throw new ProfileSpaceReadinessDeferredError() } },
     reportTabSessionFailure: (operation: string) => failures.push(operation),
     console: { error: (...args: unknown[]) => logged.push(args) },
   })

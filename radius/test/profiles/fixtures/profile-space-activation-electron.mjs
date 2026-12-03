@@ -1,4 +1,4 @@
-import { app, BrowserWindow, screen, webContents } from 'electron'
+import { app, BrowserWindow, screen, webContents, session } from 'electron'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -30,7 +30,7 @@ app.whenReady().then(async () => {
       browserTabSessionWindow: { version: 3, groups: [], activeTabId: `${name}-one`, tabs: [
         { id: `${name}-one`, url: `data:text/html,${encodeURIComponent(`<body style="background:#123;color:white"><h1>${name}</h1><input value="unsent ${name}">`)}` },
         { id: `${name}-two`, url: 'data:text/html,<h1>Background tab</h1>' },
-      ] }, browserTabSessionOptions: { partition: `activation-${name}`, maxTabs: 2 } })
+      ] }, browserTabSessionOptions: { partition: `persist:activation-${name}`, maxTabs: 2 } })
     await w.loadURL(`data:text/html,<body style="background:teal"><h1>Shell ${name}</h1>`)
     progress(`loaded-${name}`)
     const tabs = w.getBrowserTabs()
@@ -98,6 +98,54 @@ app.whenReady().then(async () => {
     progress(`check-nested-draft-${i}`, { url: selected.nested.getURL(), loading: selected.nested.isLoadingMainFrame() })
     assert.equal(await bounded(selected.nested.executeJavaScript('document.querySelector("input").value'), report.stage), `nested draft ${selected.name}`)
   }
+  // Extension IDs remain logical while geometry and window operations use
+  // the physical host. An inactive Space must not mutate a sibling's window.
+  const extensionSession = session.fromPartition('persist:activation-a')
+  const extension = await extensionSession.extensions.loadExtension(
+    join(import.meta.dirname, 'space-window-extension'), { allowTemporarySession: true })
+  const caller = new BrowserWindow({ show: false, webPreferences: { session: extensionSession } })
+  await caller.loadURL(extension.url + 'probe.html')
+  const extensionWindow = (method, options) => caller.webContents.executeJavaScript(
+    `new Promise(resolve => chrome.windows.${method}(${a.w.id}${options ? ',' + JSON.stringify(options) : ''}, value => resolve({ value, error: chrome.runtime.lastError?.message })))`)
+  assert(host.w.presentBrowserViewportSource(a.w))
+  const logicalBounds = a.w.getBounds()
+  const desired = { ...host.w.getBounds(), width: 730, height: 530 }
+  const updated = await extensionWindow('update', { left: desired.x, top: desired.y, width: desired.width, height: desired.height })
+  assert.equal(updated.error, undefined)
+  await delay(100)
+  assert.deepEqual(host.w.getBounds(), desired, 'Extension resize must affect the presentation host')
+  assert.deepEqual(a.w.getBounds(), logicalBounds, 'Logical backing bounds are not a display target')
+  const queried = await extensionWindow('get')
+  assert.equal(queried.value.id, a.w.id, 'Extension window identity remains with the session owner')
+  assert.equal(queried.value.width, desired.width)
+  await caller.webContents.executeJavaScript(`
+    globalThis.stateEvents = [];
+    chrome.windows.onBoundsChanged.addListener(value => globalThis.stateEvents.push(value));
+  `)
+  const waitForNativeState = async state => {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const events = await caller.webContents.executeJavaScript('globalThis.stateEvents')
+      const event = events.find(value => value.id === a.w.id && value.state === state)
+      if (event) return event
+      await delay(25)
+    }
+    assert.fail(`Missing native ${state} event for logical Space ${a.w.id}`)
+  }
+  // These are native host events, not the synthetic windows.update callback.
+  host.w.minimize()
+  const minimized = await waitForNativeState('minimized')
+  assert.equal(minimized.width, host.w.getNormalBounds().width)
+  host.w.restore()
+  await waitForNativeState('normal')
+  assert(host.w.presentBrowserViewportSource(b.w))
+  const rejected = await extensionWindow('update', { width: 810, focused: true })
+  assert.match(rejected.error, /inactive Space/)
+  await delay(100)
+  assert.deepEqual(host.w.getBounds(), desired)
+  assert.equal(a.w.isVisible(), false)
+  assert.equal((await extensionWindow('get')).value.focused, false)
+  report.extensionRouting = { activeResize: true, inactiveRejected: true, logicalIdentity: true, nativeStateEvents: true }
+  caller.destroy()
   execFileSync('/usr/sbin/screencapture', ['-x', '-l', String(hostNumber), join(dir, 'final.png')])
   // Detaching restores ordinary window activation; this is not a blanket ban.
   assert(a.w.setBrowserWindowPresentationHost(null))

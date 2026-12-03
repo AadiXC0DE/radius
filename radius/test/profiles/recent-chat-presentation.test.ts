@@ -28,7 +28,7 @@ function fixture({ inactive = false, suppressed = false, created = false, closeW
     profileSpaceHost: () => host, activeProfileSpaceWindow: () => active,
     waitForSpaceWindow: async () => { calls.push('document-ready') },
     waitForNativeBrowserShell: async () => { calls.push('chrome-ready') },
-    profileSpaces: { prepareCollection: async () => { calls.push('collection-ready'); closed = closeWhilePreparing } },
+    profileSpaces: { prepareAllSpaces: async () => { calls.push('collection-ready'); closed = closeWhilePreparing } },
     externalLinkDeliveryQueue: { enqueue: (_id: number, task: () => Promise<void>) => { pending = pending.then(task); return pending } },
     spaceForWindow: () => ({ id: 'target-space' }),
     selectBrowserSpace: async (from: unknown, id: string) => {

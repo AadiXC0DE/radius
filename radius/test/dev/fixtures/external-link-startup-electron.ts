@@ -81,7 +81,7 @@ const routing = loadExternalLinkRouting({
     return window
   },
   refreshApplicationMenu: () => {}, waitForSpaceWindow,
-  waitForNativeBrowserShell: async () => {}, profileSpaces: { prepareCollection: async () => {} },
+  waitForNativeBrowserShell: async () => {}, profileSpaces: { prepareAllSpaces: async () => {} },
   selectBrowserSpace: (from: BrowserWindow, spaceId: string) => selectBrowserSpace(from, spaceId),
   showWindowRespectingActivationMode: (window: BrowserWindow) => window.showInactive(),
   OPEN_URL_IN_TAB_EVENT, console,
