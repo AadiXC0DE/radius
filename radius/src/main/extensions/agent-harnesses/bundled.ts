@@ -25,20 +25,22 @@ import {
   agentHarnessSettingsConfigSourceLabel as cursorAgentHarnessSettingsConfigSourceLabel,
   agentHarnessSettingsConfigToml as cursorAgentHarnessSettingsConfigToml,
 } from './cursor/config.generated.ts'
-import { geminiCliAgentHarnessExtensionModule } from './gemini-cli/index.ts'
+import { antigravityAgentHarnessExtensionModule } from './antigravity/index.ts'
 import {
-  agentHarnessManifestSourceLabel as geminiCliAgentHarnessManifestSourceLabel,
-  agentHarnessManifestYaml as geminiCliAgentHarnessManifestYaml,
-} from './gemini-cli/manifest.generated.ts'
+  agentHarnessManifestSourceLabel as antigravityAgentHarnessManifestSourceLabel,
+  agentHarnessManifestYaml as antigravityAgentHarnessManifestYaml,
+} from './antigravity/manifest.generated.ts'
 import {
-  agentHarnessSettingsConfigSourceLabel as geminiCliAgentHarnessSettingsConfigSourceLabel,
-  agentHarnessSettingsConfigToml as geminiCliAgentHarnessSettingsConfigToml,
-} from './gemini-cli/config.generated.ts'
+  agentHarnessSettingsConfigSourceLabel as antigravityAgentHarnessSettingsConfigSourceLabel,
+  agentHarnessSettingsConfigToml as antigravityAgentHarnessSettingsConfigToml,
+} from './antigravity/config.generated.ts'
 
 import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
 import { createCursorAgentModelCatalog } from '@shared/cursor/cursor-agent-model-catalog'
 import type { BundledAgentHarnessExtensionDefinition } from '@main/lib/agent-runtime/extensions/plugin-types.ts'
 import type { AgentHarnessSettingsConfigSource } from '@shared/agent-runtime/harness-settings-catalog.ts'
+
+const antigravitySupported = process.platform === 'darwin' && (process.arch === 'arm64' || process.arch === 'x64')
 
 export const BUNDLED_AGENT_HARNESS_EXTENSIONS: readonly BundledAgentHarnessExtensionDefinition[] = [
   {
@@ -52,11 +54,11 @@ export const BUNDLED_AGENT_HARNESS_EXTENSIONS: readonly BundledAgentHarnessExten
     module: claudeCodeAgentHarnessExtensionModule,
     sourceLabel: claudeCodeAgentHarnessManifestSourceLabel,
   },
-  {
-    manifestYaml: geminiCliAgentHarnessManifestYaml,
-    module: geminiCliAgentHarnessExtensionModule,
-    sourceLabel: geminiCliAgentHarnessManifestSourceLabel,
-  },
+  ...(antigravitySupported ? [{
+    manifestYaml: antigravityAgentHarnessManifestYaml,
+    module: antigravityAgentHarnessExtensionModule,
+    sourceLabel: antigravityAgentHarnessManifestSourceLabel,
+  }] : []),
   {
     manifestYaml: cursorAgentHarnessManifestYaml,
     module: cursorAgentHarnessExtensionModule,
@@ -74,10 +76,10 @@ export const BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS: readonly AgentHarnessSettin
     toml: claudeCodeAgentHarnessSettingsConfigToml,
     sourceLabel: claudeCodeAgentHarnessSettingsConfigSourceLabel,
   },
-  {
-    toml: geminiCliAgentHarnessSettingsConfigToml,
-    sourceLabel: geminiCliAgentHarnessSettingsConfigSourceLabel,
-  },
+  ...(antigravitySupported ? [{
+    toml: antigravityAgentHarnessSettingsConfigToml,
+    sourceLabel: antigravityAgentHarnessSettingsConfigSourceLabel,
+  }] : []),
   {
     toml: cursorAgentHarnessSettingsConfigToml,
     sourceLabel: cursorAgentHarnessSettingsConfigSourceLabel,

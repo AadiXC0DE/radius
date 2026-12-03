@@ -264,7 +264,7 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
     CREATE INDEX IF NOT EXISTS idx_agent_chat_claude_code_sessions_updated_at
       ON claude_code_sessions(updated_at DESC);
 
-    CREATE TABLE IF NOT EXISTS gemini_cli_sessions (
+    CREATE TABLE IF NOT EXISTS antigravity_sessions (
       conversation_id TEXT NOT NULL,
       cwd TEXT NOT NULL,
       session_id TEXT NOT NULL,

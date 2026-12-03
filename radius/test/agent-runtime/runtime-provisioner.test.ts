@@ -26,15 +26,17 @@ type RuntimeState = {
   agents: Partial<Record<DownloadableAgentRuntimeId, AgentRuntimeRetentionRecord>>
 }
 
-function testProvisioner() {
+function testProvisioner(beforeDownload?: () => Promise<void>) {
   const runtimeRoot = mkdtempSync(path.join(tmpdir(), 'radius-runtime-provisioner-'))
   const versions: Record<DownloadableAgentRuntimeId, string> = {
     codex: '1.0.0',
     'claude-code': '1.0.0',
+    antigravity: '1.0.0',
   }
   const downloads: Record<DownloadableAgentRuntimeId, number> = {
     codex: 0,
     'claude-code': 0,
+    antigravity: 0,
   }
   let now = 1_000
 
@@ -59,6 +61,7 @@ function testProvisioner() {
     const metadata = resolveMetadata(options)
     if (!existsSync(metadata.executablePath)) {
       downloads[options.agentId] += 1
+      await beforeDownload?.()
       mkdirSync(metadata.installDirectory, { recursive: true })
       writeFileSync(metadata.executablePath, `${options.agentId}@${metadata.version}\n`)
     }
@@ -95,12 +98,46 @@ test('startup provisioning prefetches both runtimes and reuses their installed c
 
   const first = await fixture.provisioner.provisionOnStartup()
   assert.deepEqual(first.map((status) => status.phase), ['ready', 'ready'])
-  assert.deepEqual(fixture.downloads, { codex: 1, 'claude-code': 1 })
+  assert.deepEqual(fixture.downloads, { codex: 1, 'claude-code': 1, antigravity: 0 })
   assert.equal(fixture.state().agents.codex?.retention, 'prefetched')
   assert.equal(fixture.state().agents['claude-code']?.retention, 'prefetched')
 
   await fixture.provisioner.provisionOnStartup()
-  assert.deepEqual(fixture.downloads, { codex: 1, 'claude-code': 1 })
+  assert.deepEqual(fixture.downloads, { codex: 1, 'claude-code': 1, antigravity: 0 })
+})
+
+test('Antigravity is installed only on explicit use', async (t) => {
+  const fixture = testProvisioner()
+  t.after(() => rmSync(fixture.runtimeRoot, { recursive: true, force: true }))
+
+  await fixture.provisioner.provisionOnStartup()
+  assert.equal(fixture.downloads.antigravity, 0)
+  assert.equal(await fixture.provisioner.ensureForProvider('antigravity'), fixture.metadata('antigravity').executablePath)
+  assert.equal(fixture.downloads.antigravity, 1)
+  assert.equal(fixture.state().agents.antigravity?.retention, 'retained')
+})
+test('canceling the provisioning wait lets a retry use the in-progress download', { timeout: 5_000 }, async (t) => {
+  const downloadStarted = Promise.withResolvers<void>()
+  const finishDownload = Promise.withResolvers<void>()
+  const fixture = testProvisioner(() => {
+    downloadStarted.resolve()
+    return finishDownload.promise
+  })
+  t.after(() => {
+    finishDownload.resolve()
+    rmSync(fixture.runtimeRoot, { recursive: true, force: true })
+  })
+
+  const controller = new AbortController()
+  const canceled = fixture.provisioner.ensureForProvider('antigravity', controller.signal)
+  await Promise.race([downloadStarted.promise, canceled])
+  controller.abort()
+  await assert.rejects(canceled, { name: 'AbortError' })
+
+  const retry = fixture.provisioner.ensureForProvider('antigravity')
+  finishDownload.resolve()
+  assert.equal(await retry, fixture.metadata('antigravity').executablePath)
+  assert.equal(fixture.downloads.antigravity, 1)
 })
 
 test('explicit provider use retains its runtime while Cursor remains a packaged no-op', async (t) => {

@@ -11,7 +11,7 @@ import { browserToolMcpDescription, mcpCallToolResultFromToolResult } from '@mai
 
 const SERVER_NAME = 'radius_browser'
 
-export async function startGeminiBrowserMcp(input: RuntimeAgentTurnStartInput) {
+export async function startAntigravityBrowserMcp(input: RuntimeAgentTurnStartInput) {
   const context = toRadiusBrowserHarnessContext(input.request, input.browserHarnessControlLease)
   const definitions = createRadiusBrowserToolDefinitions(context)
   const mcp = new Server({ name: SERVER_NAME, version: '1' }, { capabilities: { tools: {} } })

@@ -1096,6 +1096,8 @@ export function getProviderLabel(provider: string | undefined): string | null {
       return 'Cursor'
     case 'gemini-cli':
       return 'Gemini CLI'
+    case 'antigravity':
+      return 'Antigravity'
     default:
       return provider
   }

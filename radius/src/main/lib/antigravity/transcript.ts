@@ -7,7 +7,7 @@ import type { RuntimeAgentCanonicalEventInput, RuntimeAgentTurnStartInput } from
 
 const { filePatchFromPayload } = (Reflect.get(canonicalEvents, 'default') ?? canonicalEvents) as typeof canonicalEvents
 
-export class GeminiTranscript {
+export class AntigravityTranscript {
   private segment = 0
   private message = ''
   private thinking = ''
@@ -19,7 +19,7 @@ export class GeminiTranscript {
   private emit(kind: RuntimeAgentCanonicalEventInput['kind'], payload: Record<string, unknown>,
     status?: RuntimeAgentCanonicalEventInput['status'], parentId?: string): void {
     this.input.sink.emitCanonicalEvents?.(
-      [{ kind, payload, status, parentId, source: 'gemini-cli', runId: this.runId }],
+      [{ kind, payload, status, parentId, source: 'antigravity', runId: this.runId }],
       this.input.request.context.runtime.model,
     )
   }
@@ -109,7 +109,7 @@ export class GeminiTranscript {
       const absolutePath = resolve(this.input.cwd, content.path)
       const path = relative(this.input.cwd, absolutePath)
       if (!path || path === '..' || path.startsWith('../') || path.startsWith('..\\') || isAbsolute(path)) continue
-      // Gemini also uses an empty string in its diff when a file is cleared.
+      // A diff can also use an empty string when a file is cleared.
       const deleted = content.newText == null || (content.newText === '' && !existsSync(absolutePath))
       const file = filePatchFromPayload({
         path,
@@ -139,7 +139,7 @@ export class GeminiTranscript {
       kind,
       protocol: kind === 'terminal' ? 'bash' : 'native',
       isExploreLike: kind === 'read' || kind === 'search',
-      provider: 'gemini-cli',
+      provider: 'antigravity',
     }
     return {
       tool: metadata,
@@ -147,7 +147,7 @@ export class GeminiTranscript {
       toolId: tool.toolCallId,
       toolName: tool.kind ?? 'tool',
       name: tool.kind ?? 'tool',
-      label: tool.title ?? 'Gemini CLI tool',
+      label: tool.title ?? `Antigravity tool`,
       args,
       text: output,
       result: output || tool.rawOutput,
@@ -165,8 +165,8 @@ export class GeminiTranscript {
       request: {
         permissionId,
         requestId: this.input.requestId,
-        provider: 'gemini-cli',
-        summary: merged.title ?? 'Gemini CLI requests permission',
+        provider: 'antigravity',
+        summary: merged.title ?? `Antigravity requests permission`,
         details: {
           files: merged.locations?.map((location) => location.path),
           reason: merged.content?.flatMap((item) =>

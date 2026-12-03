@@ -1,6 +1,6 @@
 import { firstTurnPhaseTimer } from '@main/lib/agent-runtime/first-turn-timing.ts'
 import { randomUUID } from 'node:crypto'
-import { EventEmitter } from 'node:events'
+import { addAbortListener, EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import {
   mkdir,
@@ -22,7 +22,8 @@ import {
   type DownloadableAgentRuntimeId,
 } from './binary-installer.ts'
 
-export const DOWNLOADABLE_AGENT_RUNTIME_IDS = ['codex', 'claude-code'] as const
+const STARTUP_AGENT_RUNTIME_IDS = ['codex', 'claude-code'] as const
+export const DOWNLOADABLE_AGENT_RUNTIME_IDS = [...STARTUP_AGENT_RUNTIME_IDS, 'antigravity'] as const
 export const AGENT_RUNTIME_PREFETCH_GRACE_MS = 30 * 24 * 60 * 60 * 1000
 export const AGENT_RUNTIME_PREVIOUS_VERSIONS_TO_KEEP = 1
 
@@ -143,6 +144,7 @@ function downloadableAgentIdForProvider(
 ): DownloadableAgentRuntimeId | null {
   if (provider === 'codex-bridge') return 'codex'
   if (provider === 'claude-code') return 'claude-code'
+  if (provider === 'antigravity') return 'antigravity'
   return null
 }
 
@@ -178,15 +180,23 @@ export class AgentRuntimeProvisioner extends EventEmitter<AgentRuntimeProvisione
   }
 
   async provisionOnStartup(): Promise<AgentRuntimeProvisioningStatus[]> {
-    return await Promise.all(DOWNLOADABLE_AGENT_RUNTIME_IDS.map((agentId) => (
+    return await Promise.all(STARTUP_AGENT_RUNTIME_IDS.map((agentId) => (
       this.queueAgentOperation(agentId, () => this.provisionAgentOnStartup(agentId))
     )))
   }
 
-  async ensureForProvider(provider: BrowserShellRuntimeProvider): Promise<string | null> {
+  async ensureForProvider(provider: BrowserShellRuntimeProvider, signal?: AbortSignal): Promise<string | null> {
+    signal?.throwIfAborted()
     const agentId = downloadableAgentIdForProvider(provider)
     if (!agentId) return null
-    return await this.queueAgentOperation(agentId, () => this.ensureAgentForExplicitUse(agentId))
+    const provisioning = this.queueAgentOperation(agentId, () => this.ensureAgentForExplicitUse(agentId))
+    if (!signal) return await provisioning
+
+    // The caller can stop waiting while the installer finishes populating the cache.
+    return await new Promise((resolve, reject) => {
+      const abortListener = addAbortListener(signal, () => reject(signal.reason))
+      void provisioning.then(resolve, reject).finally(() => abortListener[Symbol.dispose]())
+    })
   }
 
   private installerOptions(agentId: DownloadableAgentRuntimeId): AgentRuntimeInstallerOptions {
@@ -434,8 +444,9 @@ export function scheduleAgentRuntimeProvisioning(): Promise<AgentRuntimeProvisio
 
 export async function ensureAgentRuntimeReadyForProvider(
   provider: BrowserShellRuntimeProvider,
+  signal?: AbortSignal,
 ): Promise<string | null> {
-  return await agentRuntimeProvisioner.ensureForProvider(provider)
+  return await agentRuntimeProvisioner.ensureForProvider(provider, signal)
 }
 
 export function onAgentRuntimeProvisioningChanged(

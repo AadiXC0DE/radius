@@ -2,6 +2,7 @@
   "_comment": "Test files that need macOS: they launch the Electron fork (no Linux build), use macOS-only native addons or tools, or skip themselves off macOS. CI runs them in the radius-tests-macos job and skips them on Linux (test/helpers/test-scope.mjs).",
   "files": [
     "test/agent-runtime/macho-architecture.test.ts",
+    "test/antigravity/cli-macos.test.ts",
     "test/browser-harness/browser-page-session-electron.test.ts",
     "test/browser-harness/key-dispatch.test.ts",
     "test/browser-harness/live-cursor-electron.test.mjs",

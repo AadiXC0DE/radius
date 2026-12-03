@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, type NativeImage } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, type MessageBoxOptions, type NativeImage } from 'electron'
 
 import {
   AGENT_AUTH_CHANGED_EVENT,
@@ -238,12 +238,13 @@ async function connectAgentAuthOnce(
         if (!info.instructions) return
         if (!getSubscribers().some((subscriber) => !subscriber.suppressInstructionDialog)) return
         const focusedWindow = BrowserWindow.getFocusedWindow()
-        void dialog.showMessageBox(focusedWindow ?? undefined, {
+        const options: MessageBoxOptions = {
           type: 'info',
           icon: getRadiusDialogIcon(),
           message: `${provider.label} login`,
           detail: info.instructions,
-        }).catch(() => {})
+        }
+        void (focusedWindow ? dialog.showMessageBox(focusedWindow, options) : dialog.showMessageBox(options)).catch(() => {})
       },
       onDeviceCode: (info) => {
         deviceCodeState.latest = info

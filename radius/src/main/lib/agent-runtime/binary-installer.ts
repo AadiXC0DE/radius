@@ -37,7 +37,7 @@ const INSTALL_LOCK_OWNER_GRACE_MS = 5_000
 const INSTALL_LOCK_OWNER_FILE = '.radius-lock.json'
 const MINIMUM_EXECUTABLE_BYTES = 1024
 
-export type DownloadableAgentRuntimeId = 'codex' | 'claude-code'
+export type DownloadableAgentRuntimeId = 'codex' | 'claude-code' | 'antigravity'
 
 interface AgentRuntimeDownload {
   url: string
@@ -169,15 +169,24 @@ function stringArray(value: unknown): string[] {
   return value.map((entry) => String(entry || '').trim()).filter(Boolean)
 }
 
-function validateDownload(value: unknown, label: string): AgentRuntimeDownload {
+function isTrustedRuntimeDownload(url: URL, agentId: DownloadableAgentRuntimeId): boolean {
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return false
+  if (agentId === 'antigravity') {
+    return url.hostname === 'storage.googleapis.com'
+      && url.pathname.startsWith('/antigravity-public/antigravity-cli/')
+  }
+  return url.hostname === 'registry.npmjs.org'
+}
+
+function validateDownload(value: unknown, label: string, agentId: DownloadableAgentRuntimeId): AgentRuntimeDownload {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`${label} does not declare a downloadable runtime.`)
   }
   const record = value as Record<string, unknown>
   const url = stringValue(record.url, `${label}.url`)
-  const parsedUrl = new URL(url)
-  if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'registry.npmjs.org') {
-    throw new Error(`${label}.url must use the trusted registry.npmjs.org HTTPS origin.`)
+  if (!isTrustedRuntimeDownload(new URL(url), agentId)) {
+    const origin = agentId === 'antigravity' ? 'Google Antigravity CLI release bucket' : 'registry.npmjs.org HTTPS origin'
+    throw new Error(`${label}.url must use the trusted ${origin}.`)
   }
   const integrity = stringValue(record.integrity, `${label}.integrity`)
   if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/u.test(integrity)) {
@@ -230,7 +239,7 @@ function resolveInstall(options: AgentRuntimeInstallerOptions): ResolvedAgentRun
   if (!platformDefinition || typeof platformDefinition !== 'object') {
     throw new Error(`Agent runtime ${options.agentId}@${version} does not support ${target}.`)
   }
-  const download = validateDownload(platformDefinition.download, `agents.${options.agentId}.platforms.${target}.download`)
+  const download = validateDownload(platformDefinition.download, `agents.${options.agentId}.platforms.${target}.download`, options.agentId)
   const runtimeRoot = path.resolve(options.runtimeRoot ?? resolveAgentRuntimeRoot())
   const installDirectory = path.join(runtimeRoot, options.agentId, version, target)
   return {
@@ -587,8 +596,8 @@ async function downloadRuntime(install: ResolvedAgentRuntimeInstall, fetchImpl: 
       throw new Error(`Agent runtime download failed with HTTP ${response.status}.`)
     }
     const finalUrl = new URL(response.url || install.download.url)
-    if (finalUrl.protocol !== 'https:' || finalUrl.hostname !== 'registry.npmjs.org') {
-      throw new Error('Agent runtime download redirected away from the trusted npm registry origin.')
+    if (!isTrustedRuntimeDownload(finalUrl, install.agentId)) {
+      throw new Error('Agent runtime download redirected away from its trusted origin.')
     }
     await pipeline(
       Readable.fromWeb(response.body as never),
@@ -607,6 +616,7 @@ async function downloadRuntime(install: ResolvedAgentRuntimeInstall, fetchImpl: 
     if (!executableStat.isFile() || executableStat.size < MINIMUM_EXECUTABLE_BYTES) {
       throw new Error(`Downloaded ${install.agentId} executable is missing or unexpectedly small.`)
     }
+    if (install.agentId === 'antigravity') await chmod(extractedExecutable, 0o755)
     for (const chmodPath of install.chmodPaths) {
       assertSafeRelativePath(chmodPath, `${install.agentId}.chmod`)
       const relativePath = install.agentId === 'codex'

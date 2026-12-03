@@ -27,7 +27,7 @@ export function getBrowserShellRuntimeCapabilities(
   provider?: BrowserShellRuntimeProvider | null,
   options: BrowserShellRuntimeCapabilityOptions = {},
 ): BrowserShellChatCapabilities {
-  if (provider === 'gemini-cli') {
+  if (provider === 'antigravity') {
     return { ...UNSUPPORTED_CAPABILITIES, images: true, attachments: true, pdfs: true, mcp: true }
   }
   if (provider === 'pi') {

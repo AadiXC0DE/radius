@@ -14,6 +14,12 @@ export type AgentConnectPrompt = {
 type AgentConnectPromptCopy = Omit<AgentConnectPrompt, 'provider'>
 
 const CONNECT_PROMPT_COPY: Record<string, AgentConnectPromptCopy> = {
+  antigravity: {
+    title: 'Connect your Google account',
+    description: 'Use Antigravity in Radius with your personal Google account.',
+    actionLabel: 'Sign in with Google',
+    action: 'sign-in',
+  },
   'codex-bridge': {
     title: 'Connect your ChatGPT plan',
     description: 'Use your ChatGPT plan in Radius.',

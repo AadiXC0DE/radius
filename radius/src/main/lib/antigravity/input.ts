@@ -42,7 +42,7 @@ function textResource(name: string, text: string): ContentBlock {
   return { type: 'resource', resource: { uri: `radius-context:/${encodeURIComponent(name)}`, mimeType: 'text/plain', text } }
 }
 
-export async function geminiPrompt(input: BrowserShellChatStartRequest, repeatContext: boolean): Promise<ContentBlock[]> {
+export async function antigravityPrompt(input: BrowserShellChatStartRequest, repeatContext: boolean): Promise<ContentBlock[]> {
   const { request } = input
   const user = (request.historyMessages ?? request.messages).findLast((message) => message.role === 'user')
   const prompt: ContentBlock[] = textParts(user).map((text) => ({ type: 'text', text }))
@@ -51,7 +51,6 @@ export async function geminiPrompt(input: BrowserShellChatStartRequest, repeatCo
   const appendResource = (path: string, name: string, mimeType?: string) => {
     if (resources.has(path)) return
     resources.add(path)
-    // Gemini's ACP server strips the file:// prefix then resolves the raw path.
     prompt.push({ type: 'resource_link', uri: `file://${path}`, name, mimeType })
   }
   for (const attachment of [...request.attachments ?? [], ...request.imageAttachments ?? []]) {
