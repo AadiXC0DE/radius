@@ -1381,7 +1381,18 @@ export async function buildNativeSettingsSnapshot(
               },
             ],
           },
-          rows: [],
+          rows: [
+            sectionHeader('split-tabs-header', 'Split Tabs'),
+            infoRow('stack-split-tab-favicons', 'Stack split tab favicons', {
+              checkboxValue: preferences.stackSplitTabFavicons,
+              description: 'Show split panes as one tab with overlapping favicons.',
+              actionPayload: {
+                type: 'update-preference',
+                key: 'stackSplitTabFavicons',
+                value: !preferences.stackSplitTabFavicons,
+              },
+            }),
+          ],
         }
         break
 

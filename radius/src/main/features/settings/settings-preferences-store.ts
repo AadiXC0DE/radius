@@ -46,6 +46,7 @@ export type NativeSettingsPreferences = {
   warnBeforeQuitting: boolean
   spaceSwipeHaptics: boolean
   animatePaneInsertion: boolean
+  stackSplitTabFavicons: boolean
   fitPdfsInSplitView: boolean
   updateAutomatically: boolean
   defaultDownloadDirectory: string
@@ -149,6 +150,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   warnBeforeQuitting: true,
   spaceSwipeHaptics: true,
   animatePaneInsertion: true,
+  stackSplitTabFavicons: false,
   fitPdfsInSplitView: true,
   updateAutomatically: false,
   defaultDownloadDirectory: '',
@@ -206,6 +208,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     warnBeforeQuitting: next.warnBeforeQuitting !== false,
     spaceSwipeHaptics: next.spaceSwipeHaptics !== false,
     animatePaneInsertion: next.animatePaneInsertion !== false,
+    stackSplitTabFavicons: next.stackSplitTabFavicons === true,
     fitPdfsInSplitView: next.fitPdfsInSplitView !== false,
     updateAutomatically: next.updateAutomatically === true,
     defaultDownloadDirectory: typeof next.defaultDownloadDirectory === 'string' ? next.defaultDownloadDirectory : '',

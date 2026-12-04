@@ -443,6 +443,7 @@ export type NativeSettingsAction =
         | 'warnBeforeQuitting'
         | 'spaceSwipeHaptics'
         | 'animatePaneInsertion'
+        | 'stackSplitTabFavicons'
         | 'fitPdfsInSplitView'
         | 'updateAutomatically'
         | 'preferredEditor'

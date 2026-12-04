@@ -10,6 +10,7 @@ struct RadiusNativeSidebarReconciliationKey: Equatable {
   let observedActiveTabId: Int?
   let accent: String
   let dark: Bool
+  let stackSplitTabFavicons: Bool
   let style: RadiusNativeTabStyle
   let metrics: RadiusNativeTabMetrics
   let motion: RadiusNativeMotionConfiguration
@@ -27,6 +28,7 @@ struct RadiusNativeSidebarReconciliationKey: Equatable {
     observedActiveTabId: Int? = nil) {
     self.scene = scene; tabs = state.tabs; groups = state.tabGroups
     activeTabId = state.activeTabId; accent = state.accentColor; dark = state.dark
+    stackSplitTabFavicons = state.stackSplitTabFavicons
     self.observedActiveTabId = observedActiveTabId
     self.style = style; self.metrics = metrics; self.motion = motion
     self.draggedItemID = draggedItemID; self.dragSourceGroupID = dragSourceGroupID

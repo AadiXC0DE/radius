@@ -21,7 +21,7 @@ struct RadiusNativePaneFavicon {
     return contrast < 3 ? template : original
   }
 
-  private static func monochromeLuminance(_ image: NSImage) -> Double? {
+  static func monochromeLuminance(_ image: NSImage) -> Double? {
     // Only neutral, transparent glyphs are safe to tint. Preserve colored
     // brands, opaque tiles, and black/white artwork with internal detail.
     let side = 32
@@ -40,9 +40,6 @@ struct RadiusNativePaneFavicon {
     guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
     var transparent = 0
     var weight = 0.0, total = 0.0, darkest = 1.0, lightest = 0.0
-    func linear(_ c: Double) -> Double {
-      c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-    }
     for offset in stride(from: 0, to: side * side * 4, by: 4) {
       let alpha = Double(pixels[offset + 3]) / 255
       if alpha < 0.1 { transparent += 1; continue }
@@ -52,7 +49,7 @@ struct RadiusNativePaneFavicon {
       let g = min(1, Double(pixels[offset + 1]) / 255 / alpha)
       let b = min(1, Double(pixels[offset + 2]) / 255 / alpha)
       guard max(r, g, b) - min(r, g, b) <= 0.08 else { return nil }
-      let value = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+      let value = RadiusNativeActionColor.luminance(.init(red: r, green: g, blue: b))
       darkest = min(darkest, value); lightest = max(lightest, value)
       weight += alpha; total += value * alpha
     }

@@ -489,6 +489,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
   public let spaces: [RadiusNativeSpace]
   public let spaceSwipeHaptics: Bool
   public let animatePaneInsertion: Bool
+  public let stackSplitTabFavicons: Bool
   public let spaceLook: RadiusNativeSpaceLook?
   public let spaceCreation: RadiusNativeSpaceCreationOptions
   public let accentColor: String
@@ -530,6 +531,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     case spaces
     case spaceSwipeHaptics
     case animatePaneInsertion
+    case stackSplitTabFavicons
     case spaceCreation
     case spaceLook
     case accentColor
@@ -567,6 +569,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     spaces: [RadiusNativeSpace] = [],
     spaceSwipeHaptics: Bool = true,
     animatePaneInsertion: Bool = true,
+    stackSplitTabFavicons: Bool = false,
     spaceCreation: RadiusNativeSpaceCreationOptions = .init(),
     spaceLook: RadiusNativeSpaceLook? = nil,
     accentColor: String = "#7c5cff",
@@ -603,6 +606,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     self.spaces = spaces
     self.spaceSwipeHaptics = spaceSwipeHaptics
     self.animatePaneInsertion = animatePaneInsertion
+    self.stackSplitTabFavicons = stackSplitTabFavicons
     self.spaceCreation = spaceCreation
     self.spaceLook = spaceLook?.valid == true ? spaceLook : nil
     self.accentColor = accentColor
@@ -654,6 +658,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     spaces = RadiusNativeSpace.normalized(try values.decodeIfPresent([RadiusNativeSpace].self, forKey: .spaces) ?? [])
     spaceSwipeHaptics = try values.decodeIfPresent(Bool.self, forKey: .spaceSwipeHaptics) ?? true
     animatePaneInsertion = try values.decodeIfPresent(Bool.self, forKey: .animatePaneInsertion) ?? true
+    stackSplitTabFavicons = try values.decodeIfPresent(Bool.self, forKey: .stackSplitTabFavicons) ?? false
     spaceCreation = try values.decodeIfPresent(RadiusNativeSpaceCreationOptions.self, forKey: .spaceCreation) ?? .init()
     let decodedLook = try? values.decodeIfPresent(RadiusNativeSpaceLook.self, forKey: .spaceLook)
     spaceLook = decodedLook?.valid == true ? decodedLook : nil
@@ -732,6 +737,7 @@ public struct RadiusNativeBrowserShellState: Codable, Equatable, Sendable {
     try values.encode(spaces, forKey: .spaces)
     try values.encode(spaceSwipeHaptics, forKey: .spaceSwipeHaptics)
     try values.encode(animatePaneInsertion, forKey: .animatePaneInsertion)
+    try values.encode(stackSplitTabFavicons, forKey: .stackSplitTabFavicons)
     try values.encode(spaceCreation, forKey: .spaceCreation)
     try values.encodeIfPresent(spaceLook, forKey: .spaceLook)
     try values.encode(accentColor, forKey: .accentColor)

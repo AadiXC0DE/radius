@@ -249,6 +249,7 @@ export interface NativeBrowserShellState {
   spaces?: NativeBrowserShellSpace[]
   spaceSwipeHaptics?: boolean
   animatePaneInsertion?: boolean
+  stackSplitTabFavicons?: boolean
   spaceCreation?: NativeBrowserShellSpaceCreation
   spaceLook?: SpaceLook
   accentColor: string

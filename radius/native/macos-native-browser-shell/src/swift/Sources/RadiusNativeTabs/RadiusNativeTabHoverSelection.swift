@@ -18,6 +18,15 @@ struct RadiusNativeTabHoverSelection {
     return activationOrder.first { candidates.contains($0) }
   }
 
+  func stackedTabIDs(in tabIDs: [Int]) -> [Int] {
+    let candidates = Set(tabIDs)
+    var selected = Array(activationOrder.lazy.filter { candidates.contains($0) }.prefix(2))
+    for id in tabIDs where selected.count < 2 && !selected.contains(id) {
+      selected.append(id)
+    }
+    return selected
+  }
+
   static func displayItems(for request: RadiusNativeTabHoverCardRequest,
                            lastActiveTabID: Int?) -> [RadiusNativeTabHoverCardPreviewItem] {
     guard let panes = request.previewPanes, panes.count > 2 else { return request.items }

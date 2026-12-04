@@ -45,6 +45,18 @@ final class RadiusNativeTabHoverSelectionTests: XCTestCase {
     XCTAssertNil(selection.lastActive(in: [1, 2, 3]), "Reused IDs must not revive closed-tab recency")
   }
 
+  func testFaviconStackUsesTheTwoMostRecentlyFocusedLivePanes() {
+    let panes = [1, 2, 3, 4, 5]
+    var selection = RadiusNativeTabHoverSelection()
+    XCTAssertEqual(selection.stackedTabIDs(in: panes), [1, 2])
+    for id in [3, 2, 5, 9] { selection.observe(activeTabID: id, liveTabIDs: panes + [9]) }
+    XCTAssertEqual(selection.stackedTabIDs(in: panes), [5, 2])
+    selection.observe(activeTabID: 2, liveTabIDs: panes)
+    XCTAssertEqual(selection.stackedTabIDs(in: panes), [2, 5])
+    selection.observe(activeTabID: 2, liveTabIDs: [1, 2, 3, 4])
+    XCTAssertEqual(selection.stackedTabIDs(in: [1, 2, 3, 4]), [2, 3])
+  }
+
   func testThreeOrMorePanesShowOnlyTheLastActiveTitleAndKeepTheWholeImage() throws {
     let image = try raster()
     for dark in [false, true] {

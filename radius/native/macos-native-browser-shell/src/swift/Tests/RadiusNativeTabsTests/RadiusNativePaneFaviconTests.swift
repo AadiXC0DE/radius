@@ -53,6 +53,39 @@ final class RadiusNativePaneFaviconTests: XCTestCase {
     XCTAssertTrue(favicon.image(backgroundLuminance: 1) === image)
   }
 
+  func testStackedFaviconCardsLightenForLowContrastDarkGlyphs() {
+    let background = RadiusNativeSplitFaviconStackView.darkCardFill(for: glyph(.white))
+    let lifted = RadiusNativeSplitFaviconStackView.darkCardFill(for: glyph(.black))
+    XCTAssertLessThan(RadiusNativeSpaceDotColor.contrast(.black, on: background), 3)
+    XCTAssertGreaterThan(RadiusNativeSpaceDotColor.contrast(.black, on: lifted), 4.5)
+    XCTAssertEqual(RadiusNativeSplitFaviconStackView.darkCardFill(for: glyph(.systemBlue)), background)
+    XCTAssertEqual(RadiusNativeSplitFaviconStackView.darkCardFill(for: glyph(.black, opaque: true)), background)
+    XCTAssertEqual(RadiusNativeSplitFaviconStackView.darkCardFill(for: glyph(.clear)), background)
+  }
+
+  func testFaviconStackCrossfadesFocusChangesAndRespectsReducedMotion() throws {
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 100, height: 40),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let stack = RadiusNativeSplitFaviconStackView(frame: .init(x: 0, y: 0, width: 24, height: 20))
+    stack.wantsLayer = true
+    window.contentView?.addSubview(stack)
+    let layer = try XCTUnwrap(stack.layer)
+    let key = RadiusNativeSplitFaviconStackView.focusFadeKey
+    let first = glyph(.systemBlue), second = glyph(.systemRed)
+    stack.apply(images: [first, second], dark: true, frontTabId: 1, reducedMotion: false)
+    XCTAssertNil(layer.animation(forKey: key))
+    stack.apply(images: [second, first], dark: true, frontTabId: 2, reducedMotion: false)
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let fade = try XCTUnwrap(layer.animation(forKey: key) as? CATransition)
+      XCTAssertEqual(fade.type, .fade)
+      XCTAssertEqual(fade.duration, RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
+    }
+    stack.apply(images: [first, second], dark: true, frontTabId: 1, reducedMotion: true)
+    XCTAssertNil(layer.animation(forKey: key))
+  }
+
   func testColorUpdatesRepaintTheSameFaviconAndRestoreItWithoutAnotherSnapshot() throws {
     let header = RadiusNativeSplitTitleHeader(frame: .init(x: 0, y: 0, width: 400, height: 37))
     let tab = RadiusNativeTab(tabId: 1, title: "Contact the team — Radius",

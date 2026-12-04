@@ -77,6 +77,7 @@ public struct RadiusNativeSidebarPresentationState: Equatable, Sendable {
       spaces: state.spaces,
       spaceSwipeHaptics: state.spaceSwipeHaptics,
       animatePaneInsertion: state.animatePaneInsertion,
+      stackSplitTabFavicons: state.stackSplitTabFavicons,
       accentColor: state.accentColor,
       dark: state.dark,
       sidebarCollapsed: sidebarCollapsed,

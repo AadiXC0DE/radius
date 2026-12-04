@@ -12,6 +12,7 @@ final class RadiusNativeShellProtocolTests: XCTestCase {
     XCTAssertEqual(state.revision, 17)
     XCTAssertEqual(state.nativeRevision, 13)
     XCTAssertEqual(state.nativeLayoutRevision, 5)
+    XCTAssertTrue(state.stackSplitTabFavicons)
 
     let encoded = try JSONEncoder().encode(state)
     let object = try XCTUnwrap(

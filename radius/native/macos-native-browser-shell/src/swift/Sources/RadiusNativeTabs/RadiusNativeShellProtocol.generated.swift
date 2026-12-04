@@ -18,6 +18,7 @@ public enum RadiusNativeShellProtocol {
       "spaces",
       "spaceSwipeHaptics",
       "animatePaneInsertion",
+      "stackSplitTabFavicons",
       "spaceCreation",
       "spaceLook",
       "accentColor",

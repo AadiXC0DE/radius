@@ -8,6 +8,58 @@ final class RadiusNativePinnedSplitPresentationTests: XCTestCase {
     view.subviews.flatMap { [$0] + descendants($0) }
   }
 
+  func testAppearanceUpdatesExistingSplitRowsAndPinnedTiles() throws {
+    _ = NSApplication.shared
+    for pinned in [false, true] {
+      let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 960, height: 720),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      let root = try XCTUnwrap(window.contentView)
+      let suite = "StackedSplitFavicons.\(UUID().uuidString)"
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      func snapshot(_ revision: Int, stacked: Bool) -> RadiusNativeBrowserShellState {
+        .init(revision: revision, shellId: suite, stackSplitTabFavicons: stacked,
+          activeTabId: 2, sidebarWidth: 320, tabs: [
+            .init(tabId: 1, title: "Left pane", pinned: pinned),
+            .init(tabId: 2, title: "Right pane", active: true, pinned: pinned),
+            .init(tabId: 3, title: "Single tab"),
+          ], splitLayout: .init(slots: [
+            .init(id: "split-slot", root: .split(id: "split", axis: .horizontal,
+              children: [.leaf(id: "left", tabId: 1), .leaf(id: "right", tabId: 2)], sizes: nil)),
+            .init(id: "single-slot", root: .leaf(id: "single", tabId: 3)),
+          ], activeSlotId: "split-slot", focusedCellId: "right"))
+      }
+      let controller = RadiusNativeBrowserShellController(sourceView: root,
+        state: snapshot(1, stacked: false), intentDelivery: .legacyJSON { _ in },
+        sidebarPreferenceStore: .init(defaults: defaults))
+      XCTAssertTrue(controller.attach())
+      defer { controller.detach(); window.close(); defaults.removePersistentDomain(forName: suite) }
+
+      let rows = descendants(root).compactMap { $0 as? RadiusNativeTabRowView }
+      let row = try XCTUnwrap(rows.first { $0.item.tabIds == [1, 2] })
+      let single = try XCTUnwrap(rows.first { $0.item.tabIds == [3] })
+      XCTAssertEqual(row.debugSplitPresentationUpdateCounts.count, pinned ? 0 : 2)
+
+      controller.update(state: snapshot(2, stacked: true), animated: false)
+      root.layoutSubtreeIfNeeded()
+      let stack = try XCTUnwrap(row.subviews.compactMap { $0 as? RadiusNativeSplitFaviconStackView }.first)
+      XCTAssertFalse(stack.isHidden)
+      XCTAssertTrue(row.isAccessibilityElement())
+      XCTAssertTrue(row.contextMenuSourceView(forTabId: 2) === row)
+      XCTAssertEqual(stack.frame.midY, row.bounds.midY, accuracy: 0.001)
+      XCTAssertFalse(single.subviews.contains { $0 is RadiusNativeSplitFaviconStackView })
+      if pinned {
+        XCTAssertEqual(stack.frame.midX, row.bounds.midX, accuracy: 0.001)
+      } else {
+        XCTAssertEqual(row.inlineTitle(forTabId: 2)?.stringValue, "Right pane")
+      }
+
+      controller.update(state: snapshot(3, stacked: false), animated: false)
+      XCTAssertTrue(stack.isHidden)
+      XCTAssertEqual(row.debugSplitPresentationUpdateCounts.count, pinned ? 0 : 2)
+    }
+  }
+
   private func state(revision: Int, panes: [Int], slotID: String = "pin", neighbors: Int = 4,
     active: Int? = nil, otherSlotPrefix: String = "slot", dark: Bool = false) -> RadiusNativeBrowserShellState {
     let pins = Array(20..<(20 + neighbors))

@@ -128,6 +128,7 @@ export const NATIVE_BROWSER_SHELL_MODEL_FIELDS = {
     'spaces',
     'spaceSwipeHaptics',
     'animatePaneInsertion',
+    'stackSplitTabFavicons',
     'spaceCreation',
     'spaceLook',
     'accentColor',

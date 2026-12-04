@@ -191,6 +191,89 @@ final class RadiusNativeTabFaviconView: NSView {
   }
 }
 
+/// The two most recently focused panes, with the newer pane drawn last.
+final class RadiusNativeSplitFaviconStackView: NSView {
+  static let trailingWidth: CGFloat = 6
+  static let height: CGFloat = 20
+  static let focusFadeKey = kCATransition
+  private static let darkFill = NSColor(srgbRed: 0.21, green: 0.21, blue: 0.21, alpha: 1)
+  private static let lightenedDarkFill = NSColor(srgbRed: 0.67, green: 0.67, blue: 0.67, alpha: 1)
+  private static let darkFillLuminance = RadiusNativeSpaceDotColor.luminance(darkFill)
+  private static let lightenedDarkFillLuminance = RadiusNativeSpaceDotColor.luminance(lightenedDarkFill)
+  private var images: [NSImage] = []
+  private var darkFills: [NSColor] = []
+  private var dark = false
+  private var frontTabId: Int?
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  func apply(images: [NSImage], dark: Bool, frontTabId: Int?, reducedMotion: Bool) {
+    let imagesChanged = self.images != images
+    let frontChanged = self.frontTabId != nil && self.frontTabId != frontTabId
+    self.frontTabId = frontTabId
+    let canAnimate = !reducedMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    if !canAnimate { layer?.removeAnimation(forKey: Self.focusFadeKey) }
+    guard imagesChanged || self.dark != dark else { return }
+    if frontChanged, imagesChanged, self.dark == dark, canAnimate,
+      window != nil, !isHiddenOrHasHiddenAncestor {
+      let fade = CATransition()
+      fade.type = .fade
+      fade.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+      fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      layer?.add(fade, forKey: Self.focusFadeKey)
+    }
+    if dark && (imagesChanged || darkFills.isEmpty) {
+      darkFills = images.map { Self.darkCardFill(for: $0) }
+    } else if imagesChanged {
+      darkFills.removeAll()
+    }
+    self.images = images
+    self.dark = dark
+    needsDisplay = true
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    layer?.removeAnimation(forKey: Self.focusFadeKey)
+  }
+
+  static func darkCardFill(for image: NSImage) -> NSColor {
+    guard let luminance = RadiusNativePaneFavicon.monochromeLuminance(image) else { return darkFill }
+    func contrast(on background: Double) -> Double {
+      (max(luminance, background) + 0.05) / (min(luminance, background) + 0.05)
+    }
+    let current = contrast(on: darkFillLuminance)
+    return current < 3 && contrast(on: lightenedDarkFillLuminance) > current ? lightenedDarkFill : darkFill
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    guard images.count == 2, let context = NSGraphicsContext.current?.cgContext else { return }
+    let side: CGFloat = 16
+    let card = CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
+    let lightFill = NSColor(white: 0.98, alpha: 1)
+    let border = dark ? NSColor(white: 1, alpha: 0.42) : NSColor(white: 0, alpha: 0.24)
+    for index in images.indices.reversed() {
+      context.saveGState()
+      context.translateBy(x: bounds.midX + (index == 0 ? -2.5 : 2.5), y: bounds.midY)
+      context.rotate(by: index == 0 ? .pi / 24 : -.pi / 36)
+      let outline = CGPath(roundedRect: card, cornerWidth: 4, cornerHeight: 4, transform: nil)
+      context.addPath(outline)
+      context.setFillColor((dark ? darkFills[index] : lightFill).cgColor)
+      context.fillPath()
+      let image = images[index]
+      let scale = (side - 2) / max(1, image.size.width, image.size.height)
+      let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+      image.draw(in: CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height),
+        from: .zero, operation: .sourceOver, fraction: 1)
+      context.addPath(outline)
+      context.setStrokeColor(border.cgColor)
+      context.setLineWidth(0.75)
+      context.strokePath()
+      context.restoreGState()
+    }
+  }
+}
+
 /// Compositor-owned trailing activity; no timers, renderer frames, or repeated
 /// favicon/whole-shell publications. The indicator never intercepts tab input.
 final class RadiusNativeChatActivityView: NSView {

@@ -1105,6 +1105,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   var tab: RadiusNativeTab? {
     didSet { if tab != oldValue { invalidatePresentation() } }
   }
+  private var splitFaviconSources: [String?] = [] {
+    didSet { if splitFaviconSources != oldValue { invalidatePresentation() } }
+  }
+  private var showsFaviconStack: Bool { splitFaviconSources.count > 1 }
+  private var showsSplitSegments: Bool { !showsFaviconStack && item.segments.count > 1 }
+
   var group: RadiusNativeTabGroup? {
     didSet { if group != oldValue { invalidatePresentation() } }
   }
@@ -1159,10 +1165,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     metrics: RadiusNativeTabMetrics,
     visualStyle: RadiusNativeTabAppearance,
     motion: RadiusNativeMotionConfiguration,
-    selectionManagedExternally: Bool = false
+    selectionManagedExternally: Bool = false,
+    splitFaviconSources: [String?] = []
   ) {
     applyingPresentation = true
     self.item = item
+    self.splitFaviconSources = splitFaviconSources
     self.tab = tab
     self.group = group
     self.accentColor = accentColor
@@ -1217,6 +1225,8 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   private let backgroundView = RadiusNativeTabSelectionSurface()
   private let iconView = RadiusNativeTabFaviconView()
   private let faviconImages = RadiusNativeTabFaviconImageCache()
+  private var faviconStack: RadiusNativeSplitFaviconStackView?
+  private lazy var splitFaviconImageCaches = (0..<2).map { _ in RadiusNativeTabFaviconImageCache() }
   private let titleLabel = RadiusNativeInlineTabTitle()
   private let closeButton = RadiusNativeTabChromeButton()
   private let activityView = RadiusNativeChatActivityView()
@@ -1330,7 +1340,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       return groupHeaderView?.hitTest(localPoint) ?? self
     }
     if titleLabel.isEditing, let hit = titleLabel.hitTest(localPoint) { return hit }
-    if item.segments.count > 1 {
+    if showsSplitSegments {
       for segment in splitSegmentViews.values where !segment.isHidden {
         if let hit = segment.hitTest(localPoint) { return hit }
       }
@@ -1344,12 +1354,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     return self
   }
   override func isAccessibilityElement() -> Bool {
-    item.kind != .groupSpacer && item.segments.count <= 1 && !titleLabel.isEditing
+    item.kind != .groupSpacer && !showsSplitSegments && !titleLabel.isEditing
   }
   override func accessibilityChildren() -> [Any]? {
     if titleLabel.isEditing { return [titleLabel.renameField] }
     if item.kind == .groupHeader { return groupHeaderView?.accessibleControls }
-    guard item.segments.count > 1 else { return statusView.isHidden ? nil : [statusView] }
+    guard showsSplitSegments else { return statusView.isHidden ? nil : [statusView] }
     return item.segments.compactMap { splitSegmentViews[$0.id] }
   }
   override func accessibilityRole() -> NSAccessibility.Role? {
@@ -1407,7 +1417,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     let isSpacer = item.kind == .groupSpacer
     let isEmpty = item.kind == .groupEmpty
     let isGroupedTab = item.kind == .tab && item.groupId != nil
-    let isSplit = item.segments.count > 1
+    let isSplit = showsSplitSegments
     let variant: RadiusTabChromeVariant
     if isPinnedTile {
       variant = .pinned
@@ -1435,6 +1445,17 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     placeBackground()
     groupHeaderView?.frame = bounds
     iconView.frame = geometry.iconFrame
+    let stackTrailingWidth = RadiusNativeSplitFaviconStackView.trailingWidth
+    let stackOverflow = showsFaviconStack && !isPinnedTile ? stackTrailingWidth : 0
+    if showsFaviconStack {
+      let stackWidth = geometry.iconFrame.width + stackTrailingWidth
+      faviconStack?.frame = CGRect(
+        x: isPinnedTile ? bounds.midX - stackWidth / 2 : geometry.iconFrame.minX,
+        y: bounds.midY - RadiusNativeSplitFaviconStackView.height / 2,
+        width: stackWidth,
+        height: RadiusNativeSplitFaviconStackView.height
+      )
+    }
     closeButton.frame = geometry.closeFrame
     // Pinned tiles have no close control; keep their favicon and place a small
     // activity badge at its lower trailing edge.
@@ -1443,9 +1464,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       : geometry.closeFrame
     shortcutHintView.layoutBadge(anchor: isPinnedTile ? geometry.iconFrame : geometry.closeFrame,
       centered: isPinnedTile)
-    statusView.frame = geometry.statusFrame
-    titleLabel.frame = isPinnedTile ? geometry.titleFrame
-      : shortcutHintView.titleFrameAvoidingBadge(geometry.titleFrame)
+    statusView.frame = geometry.statusFrame.offsetBy(dx: stackOverflow, dy: 0)
+    var titleFrame = geometry.titleFrame
+    titleFrame.origin.x += stackOverflow
+    titleFrame.size.width = max(0, titleFrame.width - stackOverflow)
+    titleLabel.frame = isPinnedTile ? titleFrame
+      : shortcutHintView.titleFrameAvoidingBadge(titleFrame)
     if isPinnedTile && titleLabel.isEditing { titleLabel.frame = bounds.insetBy(dx: 5, dy: 0) }
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
     if isSplit {
@@ -1474,7 +1498,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     if hovered != next {
       hovered = next
       updatePresentation(animated: false)
-      if item.segments.count <= 1 { onHover?(item, self, next) }
+      if !showsSplitSegments { onHover?(item, self, next) }
     }
     groupHeaderView?.setPointerHovered(next)
     let segment = pointInWindow.flatMap { nearestSplitSegment(at: convert($0, from: nil)) }
@@ -1656,7 +1680,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     // A press selects the tab at once. If the same gesture then drags it out
     // of the sidebar, the shell restores the previously selected tab so the
     // page under the split targets is the one the drag is aimed at.
-    activatedOnMouseDown = (item.kind == .tab || item.kind == .pinnedTab) && item.segments.count <= 1
+    activatedOnMouseDown = (item.kind == .tab || item.kind == .pinnedTab) && !showsSplitSegments
     if activatedOnMouseDown { (onActivateOnPress ?? onActivate)?(item) }
     pointerGesture = RadiusPointerDragGesture(
       activationDistance: item.kind == .pinnedTab
@@ -1788,10 +1812,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     let isPinnedTile = item.kind == .pinnedTab
     let isSpacer = item.kind == .groupSpacer
     let isEmpty = item.kind == .groupEmpty
-    let isSplit = item.segments.count > 1
+    let isSplit = showsSplitSegments
     reconcileSplitSegments()
     iconView.isHidden = isSpacer || isEmpty
-    titleLabel.stringValue = item.title
+    titleLabel.stringValue = showsFaviconStack
+      ? tab.flatMap { $0.title.isEmpty ? nil : $0.title } ?? "New Tab"
+      : item.title
     titleLabel.font = NSFont.systemFont(
       ofSize: CGFloat(
         isHeader || isEmpty
@@ -1827,18 +1853,21 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       setAccessibilityIdentifier("radius.native-shell.group.\(groupId)")
     } else if isEmpty, let groupId = item.groupId {
       setAccessibilityIdentifier("radius.native-shell.group-empty.\(groupId)")
-    } else if item.segments.count <= 1, let tabId = item.tabIds.first {
+    } else if !showsSplitSegments, let tabId = item.tabIds.first {
       setAccessibilityIdentifier("radius.native-shell.tab.\(tabId)")
     } else {
       setAccessibilityIdentifier(nil)
     }
     iconView.contentTintColor = .secondaryLabelColor
 
+    updateFaviconStack()
     debugHasFaviconImage = false
     if isSpacer || isEmpty {
       iconView.image = nil
     } else if isHeader {
       iconView.image = nil // Dedicated native group chrome owns its exact glyphs/preview.
+    } else if showsFaviconStack {
+      iconView.image = nil
     } else if item.isPinnedSplit {
       // A pinned split is one collection tile. Its identity must not look like
       // whichever pane happens to supply a favicon or a streaming animation.
@@ -1868,7 +1897,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       iconView.contentTintColor = nil
     }
 
-    iconView.setLoading(!isHeader && !isSpacer && !isEmpty && !isSplit && !item.isPinnedSplit
+    iconView.setLoading(!showsFaviconStack && !isHeader && !isSpacer && !isEmpty && !isSplit && !item.isPinnedSplit
       && tab?.loading == true, hasFavicon: debugHasFaviconImage,
       dark: dark, reducedMotion: motionConfiguration.reducedMotion)
 
@@ -1879,9 +1908,15 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     shortcutHintView.textColor = visualStyle.secondaryText(dark: dark).nsColor
     let showsActivity = shortcutHintView.isHidden && !titleLabel.isEditing && !isHeader && !isSpacer && !isEmpty
       && !isSplit && !item.isPinnedSplit && tab?.faviconStatus == .streaming
-    closeButton.configure(kind:.closeTab,active:item.active,dark:dark,profileTint:radiusChromeTint(accentColor),
+    let closeLabel = showsFaviconStack ? "Close Pane" : "Close Tab"
+    closeButton.setAccessibilityLabel(closeLabel)
+    RadiusNativeTooltip.install(on: closeButton, title: closeLabel)
+    closeButton.configure(kind: showsFaviconStack ? .closeSplit : .closeTab,
+      active: item.active, dark: dark, profileTint: radiusChromeTint(accentColor),
       reducedMotion:motionConfiguration.reducedMotion,appearance:visualStyle)
-    iconView.isHidden = isHeader || isSpacer || isEmpty || isSplit || (isPinnedTile && (titleLabel.isEditing || !shortcutHintView.isHidden))
+    let hidesPinnedIcon = isPinnedTile && (titleLabel.isEditing || !shortcutHintView.isHidden)
+    iconView.isHidden = isHeader || isSpacer || isEmpty || isSplit || showsFaviconStack || hidesPinnedIcon
+    faviconStack?.isHidden = !showsFaviconStack || hidesPinnedIcon
     activityView.setActivity(showsActivity ? .streaming : nil,
       dark: dark, reducedMotion: motionConfiguration.reducedMotion)
     updateClosePresentation()
@@ -1896,10 +1931,27 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     updateBackground(animated: animated)
   }
 
+  private func updateFaviconStack() {
+    guard showsFaviconStack else { return }
+    let stack = faviconStack ?? RadiusNativeSplitFaviconStackView()
+    if faviconStack == nil {
+      faviconStack = stack
+      stack.wantsLayer = true
+      addSubview(stack, positioned: .above, relativeTo: iconView)
+    }
+    let images = zip(splitFaviconImageCaches, splitFaviconSources).map { cache, source in
+      cache.image(fromDataURI: source) ?? faviconImages.fallbackImage(
+        RadiusNativeFaviconFallbackResolver.resolve(
+          active: item.active, dark: dark, containerSize: 16, appearance: visualStyle))
+    }
+    stack.apply(images: images, dark: dark, frontTabId: tab?.tabId,
+      reducedMotion: motionConfiguration.reducedMotion)
+  }
+
   private func updateClosePresentation() {
     // Reconcile visibility as well as artwork on child hover/focus changes;
     // a parent-first hover exit may have painted with the previous child state.
-    let supportsClose = item.segments.count <= 1 && item.kind != .groupHeader
+    let supportsClose = !showsSplitSegments && item.kind != .groupHeader
       && item.kind != .pinnedTab && item.kind != .groupSpacer && item.kind != .groupEmpty
     closeButton.isHidden = !supportsClose || titleLabel.isEditing || !shortcutHintView.isHidden
       || !(hovered || draggingPresentation || window?.firstResponder === self || activityView.isStreaming
@@ -2019,8 +2071,8 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
   }
 
   private func reconcileSplitSegments() {
-    let nextIDs = Set(item.segments.count > 1 ? item.segments.map(\.id) : [])
-    for segment in item.segments where item.segments.count > 1 {
+    let nextIDs = Set(showsSplitSegments ? item.segments.map(\.id) : [])
+    for segment in item.segments where showsSplitSegments {
       let view = splitSegmentViews[segment.id] ?? RadiusNativeSplitSegmentView(segment: segment)
       if splitSegmentViews[segment.id] == nil {
         splitSegmentViews[segment.id] = view
@@ -2069,7 +2121,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     // Headers contain every group member ID, but are not tab input targets.
     guard item.kind == .tab || item.kind == .pinnedTab,
       item.tabIds.contains(tabId), !isHidden else { return nil }
-    if item.segments.count > 1,
+    if showsSplitSegments,
       let segment = item.segments.first(where: { $0.tabId == tabId }),
       let segmentView = splitSegmentViews[segment.id],
       !segmentView.isHidden
@@ -2081,7 +2133,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
 
   func inlineTitle(forTabId tabId: Int) -> RadiusNativeInlineTabTitle? {
     guard item.kind == .tab || item.kind == .pinnedTab, item.tabIds.contains(tabId) else { return nil }
-    if item.segments.count > 1 {
+    if showsSplitSegments {
       guard let segment = item.segments.first(where: { $0.tabId == tabId }) else { return nil }
       return splitSegmentViews[segment.id]?.titleLabel
     }
@@ -8026,11 +8078,13 @@ final class RadiusNativeBrowserShellController: NSObject {
       let sourceItem = scene.rows.first(where: { $0.tabIds.contains(preview.displayTabId) }),
       let remainder = sourceItem.previewExcludingPane(preview.displayTabId),
       let row = rowViews[sourceItem.id] {
+      let stack = splitFaviconPresentation(for: remainder, state: state)
       row.applyPresentation(item: remainder,
-        tab: remainder.tabIds.lazy.compactMap { id in self.state.tabs.first { $0.tabId == id } }.first,
+        tab: stack.frontTab ?? remainder.tabIds.lazy.compactMap { id in self.state.tabs.first { $0.tabId == id } }.first,
         group: row.group, accentColor: row.accentColor, dark: row.dark,
         metrics: row.metrics, visualStyle: row.visualStyle,
-        motion: row.motionConfiguration, selectionManagedExternally: row.selectionManagedExternally)
+        motion: row.motionConfiguration, selectionManagedExternally: row.selectionManagedExternally,
+        splitFaviconSources: stack.sources)
     }
 
     let slotRows = scene.rows
@@ -8166,10 +8220,12 @@ final class RadiusNativeBrowserShellController: NSObject {
     item: RadiusTabPresentationItem, tab: RadiusNativeTab?, group: RadiusNativeTabGroup?) {
     ghost.hitTestingEnabled = false
     ghost.dragPreviewOwnsSelection = false
-    ghost.applyPresentation(item: item, tab: tab, group: group,
+    let stack = splitFaviconPresentation(for: item, state: state)
+    ghost.applyPresentation(item: item, tab: stack.frontTab ?? tab, group: group,
       accentColor: NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor),
       dark: state.dark, metrics: metrics, visualStyle: style.appearance,
-      motion: motion, selectionManagedExternally: false)
+      motion: motion, selectionManagedExternally: false,
+      splitFaviconSources: stack.sources)
     ghost.setAccessibilityHidden(true)
   }
 
@@ -8821,16 +8877,20 @@ final class RadiusNativeBrowserShellController: NSObject {
       row.dragPreviewOwnsSelection = previewOwnsSelection && !rowKeepsSelectionDuringDrag(item)
       row.projectMenuSectionID = item.kind == .groupHeader
         ? item.groupId.flatMap { projectMenuSectionIDs[$0] } : nil
+      let stack = splitFaviconPresentation(for: item, enabled: renderState.stackSplitTabFavicons) {
+        tabsById[$0]
+      }
       row.applyPresentation(
         item: item,
-        tab: item.tabIds.lazy.compactMap { tabsById[$0] }.first,
+        tab: stack.frontTab ?? item.tabIds.lazy.compactMap { tabsById[$0] }.first,
         group: item.groupId.flatMap { groupsById[$0] },
         accentColor: accent,
         dark: renderState.dark,
         metrics: metrics,
         visualStyle: style.appearance,
         motion: motion,
-        selectionManagedExternally: sharedSelection && (item.kind == .tab || item.kind == .pinnedTab)
+        selectionManagedExternally: sharedSelection && (item.kind == .tab || item.kind == .pinnedTab),
+        splitFaviconSources: stack.sources
       )
       // Rows crossing the Projects/Tabs boundary travel above its divider and
       // section labels. Only a group header is itself the lifted drag owner; a
@@ -9418,9 +9478,30 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
+  private func splitFaviconPresentation(
+    for item: RadiusTabPresentationItem, state: RadiusNativeBrowserShellState
+  ) -> (sources: [String?], frontTab: RadiusNativeTab?) {
+    splitFaviconPresentation(for: item, enabled: state.stackSplitTabFavicons) { id in
+      state.tabs.first(where: { $0.tabId == id })
+    }
+  }
+
+  private func splitFaviconPresentation(
+    for item: RadiusTabPresentationItem, enabled: Bool, tab: (Int) -> RadiusNativeTab?
+  ) -> (sources: [String?], frontTab: RadiusNativeTab?) {
+    guard enabled, item.tabIds.count > 1,
+      item.kind == .tab || item.kind == .pinnedTab else { return ([], nil) }
+    let panes = hoverCardSelection.stackedTabIDs(in: item.tabIds).map(tab)
+    return (panes.map { $0?.favicons.first }, panes.first ?? nil)
+  }
+
   private func preferredTabId(for item: RadiusTabPresentationItem) -> Int? {
     if let activeTabId = state.activeTabId, item.tabIds.contains(activeTabId) {
       return activeTabId
+    }
+    if state.stackSplitTabFavicons && item.tabIds.count > 1,
+      let recentTabId = hoverCardSelection.lastActive(in: item.tabIds) {
+      return recentTabId
     }
     return item.tabIds.first
   }
@@ -9993,16 +10074,18 @@ final class RadiusNativeBrowserShellController: NSObject {
         )
         // Keep the logical item stable between insertion-boundary changes. Its
         // live window position belongs to the view, not the content/AX model.
+        let stack = splitFaviconPresentation(for: projection.ghostItem, state: projection.state)
         ghost.applyPresentation(
           item: projection.ghostItem,
-          tab: projection.ghostItem.tabIds.lazy.compactMap { tabId in
+          tab: stack.frontTab ?? projection.ghostItem.tabIds.lazy.compactMap { tabId in
             projection.state.tabs.first(where: { $0.tabId == tabId })
           }.first,
           group: projection.ghostItem.groupId.flatMap { groupId in
             projection.state.tabGroups.first(where: { $0.id == groupId })
           },
           accentColor: ghost.accentColor, dark: projection.state.dark, metrics: metrics,
-          visualStyle: style.appearance, motion: motion
+          visualStyle: style.appearance, motion: motion,
+          splitFaviconSources: stack.sources
         )
         if morphingShape {
           // Ease row/tile size and column changes from the current presentation.

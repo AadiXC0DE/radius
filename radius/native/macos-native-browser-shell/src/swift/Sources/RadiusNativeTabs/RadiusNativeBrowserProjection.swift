@@ -180,6 +180,7 @@ enum RadiusNativeBrowserProjection {
       shellId: base.shellId, profileName: base.profileName, spaces: base.spaces,
       spaceSwipeHaptics: base.spaceSwipeHaptics,
       animatePaneInsertion: base.animatePaneInsertion,
+      stackSplitTabFavicons: base.stackSplitTabFavicons,
       spaceCreation: base.spaceCreation, spaceLook: base.spaceLook, accentColor: base.accentColor, dark: base.dark,
       sidebarCollapsed: base.sidebarCollapsed, activeTabId: activeID, sidebarWidth: base.sidebarWidth,
       sidebarMinimumWidth: base.sidebarMinimumWidth, contentFullscreen: base.contentFullscreen,
