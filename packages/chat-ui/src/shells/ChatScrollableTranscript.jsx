@@ -1078,7 +1078,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
 function isDocumentHidden() {
     return typeof document !== 'undefined' && document.visibilityState === 'hidden';
 }
-const WorkedActivityDisclosure = ({ workItems, durationMsOverride, finalAnswerStartedAtMs, isActive, defaultOpen, hasError, hasFollowingContent: _hasFollowingContent, bodyClassName, segments, }) => {
+const WorkedActivityDisclosure = ({ workItems, durationMsOverride, finalAnswerStartedAtMs, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments, }) => {
     const [open, setOpen] = React.useState(defaultOpen);
     const playback = React.useContext(TranscriptPlaybackContext);
     const [settledClosed, setSettledClosed] = React.useState(false);
@@ -1224,7 +1224,12 @@ const WorkedActivityDisclosure = ({ workItems, durationMsOverride, finalAnswerSt
     // Completed turns expose a re-expandable disclosure toggle instead.
     const isInteractive = !isActive;
     const bodyVisible = isActive || open;
-    return (<div data-streaming-style-part="worked-disclosure" className="pb-1">
+    const lastVisibleSegment = [...segments].reverse()
+        .find(segment => bodyVisible || segment.kind === 'pinned');
+    // Pinned compaction already supplies the boundary while later work is hidden.
+    const endsWithCompaction = lastVisibleSegment?.kind === 'pinned' && lastVisibleSegment.isCompaction;
+    const showFooter = !isActive && hasFollowingContent && !endsWithCompaction;
+    return (<div data-streaming-style-part="worked-disclosure" className={clsx('pb-1', showFooter && 'border-b border-neutral-200/80 dark:border-neutral-800/80')}>
       {isInteractive ? (<button type="button" data-streaming-style-part="worked-disclosure-button" aria-expanded={open} className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-500 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100" onClick={(event) => {
                 const nextOpen = !open;
                 cancelPendingCollapseFrames();

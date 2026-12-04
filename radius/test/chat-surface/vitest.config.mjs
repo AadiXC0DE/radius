@@ -65,6 +65,8 @@ export default {
     'packages/chat-ui/src/tools/__tests__/PermissionApproval.test.tsx',
     'packages/chat-ui/src/shells/__tests__/ChatScrollableTranscript.actions.test.tsx',
     'packages/chat-ui/src/shells/__tests__/ChatScrollableTranscript.compaction.test.tsx',
+    'packages/chat-ui/src/shells/__tests__/ChatScrollableTranscript.footer.test.tsx',
+    'packages/chat-ui/src/visualization/__tests__/VisualizationPreview.capabilities.test.tsx',
     'packages/chat-ui/src/shells/__tests__/ChatScrollableTranscript.background-steer.test.tsx',
     'packages/chat-core/src/__tests__/chat-turn-render-manifest.test.ts',
     'packages/chat-core/src/__tests__/canonical-radius-events.test.ts',

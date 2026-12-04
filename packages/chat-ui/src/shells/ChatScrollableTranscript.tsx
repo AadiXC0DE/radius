@@ -1746,7 +1746,7 @@ const WorkedActivityDisclosure: React.FC<{
   isActive,
   defaultOpen,
   hasError,
-  hasFollowingContent: _hasFollowingContent,
+  hasFollowingContent,
   bodyClassName,
   segments,
 }) => {
@@ -1901,11 +1901,16 @@ const WorkedActivityDisclosure: React.FC<{
   // Completed turns expose a re-expandable disclosure toggle instead.
   const isInteractive = !isActive
   const bodyVisible = isActive || open
+  const lastVisibleSegment = [...segments].reverse()
+    .find(segment => bodyVisible || segment.kind === 'pinned')
+  // Pinned compaction already supplies the boundary while later work is hidden.
+  const endsWithCompaction = lastVisibleSegment?.kind === 'pinned' && lastVisibleSegment.isCompaction
+  const showFooter = !isActive && hasFollowingContent && !endsWithCompaction
 
   return (
     <div
       data-streaming-style-part="worked-disclosure"
-      className="pb-1"
+      className={clsx('pb-1', showFooter && 'border-b border-neutral-200/80 dark:border-neutral-800/80')}
     >
       {isInteractive ? (
         <button

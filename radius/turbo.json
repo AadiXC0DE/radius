@@ -36,6 +36,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/packages/radius-cli/src/protocol.ts",
         "$TURBO_ROOT$/packages/chat-ui/src/visualization/**",
+        "$TURBO_ROOT$/packages/chat-ui/src/shells/**",
         ".env*",
         "$TURBO_ROOT$/website/src/lib/**",
         "$TURBO_ROOT$/website/src/app/api/analytics/**",

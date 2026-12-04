@@ -42,6 +42,7 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }: {
   const [expansionStyle, setExpansionStyle] = React.useState<React.CSSProperties>()
   const [designOpen, setDesignOpen] = React.useState(false)
   const [groups, setGroups] = React.useState<DesignGroup[]>([])
+  const hasControls = groups.some(group => group.visible && group.controls.length > 0)
   const [annotations, setAnnotations] = React.useState<VisualizationAnnotation[]>([])
   const [annotating, setAnnotating] = React.useState(false)
   const [pendingAction, setPendingAction] = React.useState<PendingAction | null>(null)
@@ -140,6 +141,7 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }: {
     setError(null)
     setDesignOpen(false)
     setAnnotating(false)
+    setGroups([])
     setRetry(value => value + 1)
   }
 
@@ -209,6 +211,8 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }: {
     const frame = frameRef.current
     if (!frame?.contentWindow) return
     setReady(false)
+    setGroups([])
+    setAnnotating(false)
     portRef.current?.close()
     pendingRef.current = null
     setPendingAction(null)
@@ -300,7 +304,7 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }: {
       onCancel={event => { event.preventDefault(); setExpanded(false) }}>
       <div className="radius-viz-toolbar">
         <span className="radius-viz-title">{title}</span>
-        <button type="button" disabled={!ready} aria-expanded={designOpen} onClick={() => { setDesignOpen(!designOpen); setAnnotating(false); post({ type: 'annotate', enabled: false }); post({ type: 'design-preview', original: false }) }}>Design controls</button>
+        <button type="button" disabled={!ready} aria-expanded={designOpen} onClick={() => { setDesignOpen(!designOpen); setAnnotating(false); post({ type: 'annotate', enabled: false }); post({ type: 'design-preview', original: false }) }}>{hasControls ? 'Design controls' : 'Feedback'}</button>
         <button type="button" aria-label={expanded ? 'Collapse visualization' : 'Expand visualization'} onClick={() => { dialogRef.current?.close(); setExpanded(!expanded) }}>{expanded ? 'Collapse' : 'Expand'}</button>
       </div>
       {error && !(isStreaming && !snapshot) && <div className="radius-viz-error" role="alert">{error}{(!snapshot || !ready) && <button type="button" onClick={reloadPreview}>Retry</button>}</div>}
@@ -310,7 +314,7 @@ function VisualizationInstance({ host, reference, sourceId, isStreaming }: {
         src={frameUrl ?? undefined} srcDoc={frameUrl ? undefined : docRef.current ?? ''} style={{ height }} onLoad={initializeFrame}
         {...{ csp: VISUALIZATION_CSP }} />}
       {snapshot && !ready && !error && <p role="status">Starting visualization…</p>}
-      {designOpen && <VisualizationDesignPanel groups={groups} annotations={annotations} annotating={annotating}
+      {designOpen && <VisualizationDesignPanel groups={groups} hasControls={hasControls} annotations={annotations} annotating={annotating}
         onAnnotate={() => { setAnnotating(!annotating); post({ type: 'annotate', enabled: !annotating }) }}
         onChange={(id, value) => { if (saveDesign({ ...valuesRef.current, [id]: value })) post({ type: 'design-change', id, value }) }}
         onAnnotations={next => { saveDesign(valuesRef.current, next) }}

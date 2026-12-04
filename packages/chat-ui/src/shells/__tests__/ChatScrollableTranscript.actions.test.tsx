@@ -1150,15 +1150,15 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(pinnedSegments?.[0]?.className).not.toContain('-ml-3.5')
     expect(container.textContent?.includes('Steered conversation')).toBe(steeringSource !== 'question-answer')
     expect(pinnedSegments).toHaveLength(expectedPinnedContent.length)
-    // Worked disclosures stay borderless so worked activity and replies stay unified.
-    expect(disclosure?.classList.contains('border-b')).toBe(false)
+    // Completed work separates the following answer without changing pinned replies.
+    expect(disclosure?.classList.contains('border-b')).toBe(true)
 
     await act(async () => {
       disclosureButton?.click()
     })
 
     expect(disclosureButton?.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure?.classList.contains('border-b')).toBe(false)
+    expect(disclosure?.classList.contains('border-b')).toBe(true)
     expect(Array.from(disclosure?.querySelectorAll(
       '[data-streaming-style-part="worked-disclosure-pinned"]',
     ) ?? []).map((segment) => segment.textContent)).toEqual(expectedPinnedContent)
@@ -1219,7 +1219,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(container.querySelectorAll('[data-message-key="user-steer"]')).toHaveLength(1)
     expect(container.textContent?.match(/Steered conversation/g)).toHaveLength(1)
     const disclosure = container.querySelector('[data-streaming-style-part="worked-disclosure"]')
-    expect(disclosure?.classList.contains('border-b')).toBe(false)
+    expect(disclosure?.classList.contains('border-b')).toBe(!isStreaming)
     expect(pinned.at(-1)?.querySelector('.border-b')).toBeNull()
   })
 

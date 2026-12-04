@@ -3,6 +3,7 @@ import type { DesignGroup, VisualizationAnnotation } from './design-controls'
 
 interface Props {
   groups: DesignGroup[]
+  hasControls: boolean
   annotations: VisualizationAnnotation[]
   annotating: boolean
   onAnnotate: () => void
@@ -15,14 +16,22 @@ interface Props {
 
 export function VisualizationDesignPanel(props: Props) {
   const [original, setOriginal] = React.useState(false)
-  return <div className="radius-viz-design" aria-label="Visualization design controls">
+  React.useEffect(() => {
+    if (!props.hasControls && original) {
+      setOriginal(false)
+      props.onPreviewOriginal(false)
+    }
+  }, [props.hasControls, props.onPreviewOriginal, original])
+  return <div className="radius-viz-design" aria-label={props.hasControls ? 'Visualization design controls' : 'Visualization feedback'}>
     <div className="radius-viz-toolbar">
       <button type="button" aria-pressed={props.annotating} onClick={props.onAnnotate}>Annotate</button>
-      <button type="button" aria-pressed={original} onClick={() => { setOriginal(!original); props.onPreviewOriginal(!original) }}>View original</button>
-      <button type="button" onClick={() => { setOriginal(false); props.onPreviewOriginal(false); props.onReset() }}>Reset changes</button>
+      {props.hasControls && <>
+        <button type="button" aria-pressed={original} onClick={() => { setOriginal(!original); props.onPreviewOriginal(!original) }}>View original</button>
+        <button type="button" onClick={() => { setOriginal(false); props.onPreviewOriginal(false); props.onReset() }}>Reset changes</button>
+      </>}
     </div>
     {props.annotating && <p role="status">Select an element in the preview to add feedback.</p>}
-    {props.groups.filter(group => group.visible).map(group => <fieldset key={group.id} disabled={original}>
+    {props.groups.filter(group => group.visible && group.controls.length > 0).map(group => <fieldset key={group.id} disabled={original}>
       <legend>{group.label}</legend>
       {group.controls.map(control => <label className="radius-viz-field" key={control.id}>
         <span>{control.label}{control.kind === 'slider' ? ` · ${control.value}${control.unit ?? ''}` : ''}</span>
