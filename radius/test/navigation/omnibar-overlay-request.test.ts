@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 
@@ -22,6 +24,37 @@ function readContractsSource(): string {
 function readSource(relativePath: string): string {
   return readFileSync(resolve(repoRoot, relativePath), 'utf8')
 }
+
+test('the omnibar retries a negative preload check after native chrome attaches', async () => {
+  const source = readSource('src/preload/lib/browser-shell.ts')
+  const start = source.indexOf('let omnibarOverlayAvailabilityPromise')
+  const end = source.indexOf('const captureProductAnalyticsEvent', start)
+  assert.ok(start >= 0 && end > start)
+  const { outputText } = ts.transpileModule(source.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  })
+  let attached = false
+  let checks = 0
+  const context = {
+    OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL: 'availability',
+    ipcRenderer: {
+      invoke: async () => {
+        checks += 1
+        return attached
+      },
+    },
+  }
+  const getAvailability = runInNewContext(
+    `${outputText}\ngetOmnibarOverlayAvailability`, context,
+  ) as () => boolean | Promise<boolean>
+
+  assert.equal(await getAvailability(), false)
+  assert.equal(checks, 1, 'preload and concurrent requests share a check')
+  attached = true
+  assert.equal(await getAvailability(), true)
+  assert.equal(getAvailability(), true, 'a successful check is cached synchronously')
+  assert.equal(checks, 2)
+})
 
 test('native omnibar overlay width is capped by the window, not a fixed 1200px max', () => {
   const source = readMainOmnibarOverlaySource()

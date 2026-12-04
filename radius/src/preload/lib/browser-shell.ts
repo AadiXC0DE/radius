@@ -1520,26 +1520,26 @@ const pendingTabTearOutCache = createPendingTabTearOutCache(
 )
 
 let omnibarOverlayAvailabilityPromise: Promise<boolean> | null = null
-let omnibarOverlayAvailability: boolean | null = null
+let omnibarOverlayAvailable = false
 
 function getOmnibarOverlayAvailability(): boolean | Promise<boolean> {
-  if (omnibarOverlayAvailability !== null) return omnibarOverlayAvailability
+  if (omnibarOverlayAvailable) return true
   if (omnibarOverlayAvailabilityPromise) return omnibarOverlayAvailabilityPromise
   omnibarOverlayAvailabilityPromise = ipcRenderer
     .invoke(OMNIBAR_OVERLAY_AVAILABILITY_CHANNEL)
     .then((available) => {
-      omnibarOverlayAvailability = available === true
-      return omnibarOverlayAvailability
+      omnibarOverlayAvailable = available === true
+      return omnibarOverlayAvailable
     })
-    .catch(() => {
+    .catch(() => false)
+    .finally(() => {
       omnibarOverlayAvailabilityPromise = null
-      return false
     })
   return omnibarOverlayAvailabilityPromise
 }
 
-// Resolve the native addon once during preload so the first Cmd+T/Cmd+L does
-// not pay module discovery/loading on the focus-critical path.
+// Prewarm the fast path. A negative result can change once the native shell
+// attaches to this window, so the next activation must check again.
 void Promise.resolve(getOmnibarOverlayAvailability())
 
 const captureProductAnalyticsEvent: ProductAnalyticsCapture = (
