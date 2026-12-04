@@ -65,7 +65,8 @@ export default function ModelPickerPopoverContent({ groups, entries, visibleEntr
             }}/>
         </div>
         <Combobox.List className="t3-model-list" aria-label="Models">
-          {visibleEntries.map((entry, index) => <Combobox.Item key={entry.key} value={entry.key} index={index} disabled={entry.group.disabled || entry.option.disabled} className="t3-model-row">
+          {/* Let Base UI register DOM rows: its 1.5.0 explicit-index optimization loses scroll targets here. */}
+          {visibleEntries.map(entry => <Combobox.Item key={entry.key} value={entry.key} disabled={entry.group.disabled || entry.option.disabled} className="t3-model-row">
             <span className="t3-model-row-text"><span>{entry.option.label}</span>
               {(query || selectedProvider === 'favorites') && <small>{entry.group.label}</small>}
               {(entry.group.disabled || entry.option.disabled) && <small className="t3-model-description">{entry.option.description ?? `Unavailable. Check ${entry.group.label} in ${settingsLabel}.`}</small>}

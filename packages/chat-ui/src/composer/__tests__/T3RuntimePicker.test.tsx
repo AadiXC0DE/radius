@@ -31,6 +31,92 @@ describe('T3 runtime picker', () => {
   const click = async (selector: string) => act(async () => {
     const target = document.querySelector<HTMLElement>(selector); expect(target).not.toBeNull(); target!.click()
   })
+  const pressModelKey = async (key: string) => act(async () => {
+    const input = document.querySelector<HTMLInputElement>('[aria-label="Search models"]')!
+    input.focus()
+    input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  const expectHighlightedScroll = (label: string) => {
+    const row = document.querySelector<HTMLElement>('[role="option"][data-highlighted]')!
+    expect(row?.querySelector('.t3-model-row-text > span')?.textContent).toBe(label)
+    const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView)
+    expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest', inline: 'nearest' })
+    expect(scroll.mock.contexts.at(-1)).toBe(row)
+  }
+  it('reveals keyboard highlights down and up a long list, including after reopening', async () => {
+    const onChange = vi.fn()
+    await render({ value: 'model-0', onChange, groups: [{ id: 'codex', label: 'Codex', options:
+      Array.from({ length: 40 }, (_, index) => ({ id: `model-${index}`, label: `Model ${index}` })),
+    }] })
+    for (let cycle = 0; cycle < 2; cycle++) {
+      await click('[aria-label="Select model"]')
+      vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear()
+      for (let index = 0; index < 20; index++) await pressModelKey('ArrowDown')
+      expectHighlightedScroll('Model 19')
+      await pressModelKey('ArrowUp')
+      expectHighlightedScroll('Model 18')
+      expect(onChange).not.toHaveBeenCalled()
+      await pressModelKey('Escape')
+      expect(container.querySelector('[aria-label="Select model"]')?.getAttribute('aria-expanded')).toBe('false')
+    }
+  })
+  it('scrolls filtered/provider rows while keeping disabled models unselectable', async () => {
+    const onChange = vi.fn()
+    await render({ value: 'first', onChange, groups: [
+      { id: 'codex', label: 'Codex', options: [
+        { id: 'first', label: 'First' }, { id: 'disabled', label: 'Disabled', disabled: true }, { id: 'last', label: 'Last' },
+      ] },
+      { id: 'claude', label: 'Claude', options: [{ id: 'other', label: 'Other provider' }, { id: 'other-two', label: 'Other second' }] },
+    ] })
+    await click('[aria-label="Select model"]')
+    await pressModelKey('ArrowDown')
+    expectHighlightedScroll('First')
+    await pressModelKey('ArrowDown')
+    // Base UI allows highlighting disabled rows so their explanation is readable.
+    expectHighlightedScroll('Disabled')
+    await pressModelKey('Enter')
+    expect(onChange).not.toHaveBeenCalled()
+    await pressModelKey('ArrowDown')
+    expectHighlightedScroll('Last')
+    await pressModelKey('ArrowUp')
+    expectHighlightedScroll('Disabled')
+    const filter = (query: string) => act(async () => {
+      const input = document.querySelector<HTMLInputElement>('[aria-label="Search models"]')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, query)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await filter('Other')
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(2)
+    await pressModelKey('ArrowDown')
+    await pressModelKey('ArrowDown')
+    expectHighlightedScroll('Other second')
+    await pressModelKey('ArrowUp')
+    expectHighlightedScroll('Other provider')
+    await filter('')
+    await click('[aria-label="Claude"]')
+    await pressModelKey('ArrowDown')
+    expectHighlightedScroll('Other second')
+    await pressModelKey('ArrowUp')
+    expectHighlightedScroll('Other provider')
+    await pressModelKey('Enter')
+    expect(onChange).toHaveBeenCalledWith('other', expect.objectContaining({ provider: 'claude' }))
+  })
+  it('highlights hovered rows without scrolling and resumes scrolling on keyboard navigation', async () => {
+    await render()
+    await click('[aria-label="Select model"]')
+    await pressModelKey('ArrowDown')
+    const rows = document.querySelectorAll<HTMLElement>('[role="option"]')
+    const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView)
+    scroll.mockClear()
+    await act(async () => {
+      rows[1].dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
+      rows[1].dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+    })
+    expect(rows[1].hasAttribute('data-highlighted')).toBe(true)
+    expect(scroll).not.toHaveBeenCalled()
+    await pressModelKey('ArrowUp')
+    expectHighlightedScroll('6 Astra')
+  })
   it('shows separate model and effort controls without a slider', async () => {
     await render()
     expect(container.querySelector('[aria-label="Select model"]')).not.toBeNull()
