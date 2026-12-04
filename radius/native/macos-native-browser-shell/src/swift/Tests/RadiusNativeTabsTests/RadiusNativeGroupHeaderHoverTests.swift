@@ -15,7 +15,7 @@ final class RadiusNativeGroupHeaderHoverTests: XCTestCase {
     view.subviews.flatMap { [$0] + descendants($0) }
   }
 
-  private func withShell(project: Bool = true, _ body: (RadiusNativeBrowserShellController, HoverWindow,
+  private func withShell(project: Bool = true, collapsed: Bool = false, _ body: (RadiusNativeBrowserShellController, HoverWindow,
     [RadiusNativeGroupHeaderView], [RadiusNativeTabRowView]) throws -> Void) throws {
     _ = NSApplication.shared
     let window = HoverWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 640),
@@ -27,7 +27,8 @@ final class RadiusNativeGroupHeaderHoverTests: XCTestCase {
     let suite = "GroupHeaderHover.\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     let groups = (1...3).map {
-      RadiusNativeTabGroup(id: "group-\($0)", name: "Worktree \($0)", tabIds: [$0], projectId: project ? "project" : nil)
+      RadiusNativeTabGroup(id: "group-\($0)", name: "Worktree \($0)", tabIds: [$0],
+        collapsed: collapsed, projectId: project ? "project" : nil)
     }
     let state = RadiusNativeBrowserShellState(shellId: suite, activeTabId: 1, sidebarWidth: 300,
       tabs: (1...3).map { .init(tabId: $0, title: "Chat \($0)", active: $0 == 1) },
@@ -44,7 +45,7 @@ final class RadiusNativeGroupHeaderHoverTests: XCTestCase {
     let headers = views.compactMap { $0 as? RadiusNativeGroupHeaderView }
     let tabs = views.compactMap { $0 as? RadiusNativeTabRowView }.filter { $0.item.kind == .tab }
     XCTAssertEqual(headers.count, 3)
-    XCTAssertEqual(tabs.count, 3)
+    XCTAssertEqual(tabs.count, collapsed ? 1 : 3, "The active tab remains visible in a collapsed group")
     try body(controller, window, headers, tabs)
     XCTAssertFalse(window.isVisible, "Do not show a window or move the user's pointer")
   }
@@ -62,8 +63,42 @@ final class RadiusNativeGroupHeaderHoverTests: XCTestCase {
     file: StaticString = #filePath, line: UInt = #line) {
     for (index, header) in headers.enumerated() {
       for button in header.accessibleControls.dropFirst() {
-        let isDisclosure = button.accessibilityIdentifier().hasSuffix(".disclosure")
-        XCTAssertEqual(button.alphaValue, isDisclosure || index == visible ? 1 : 0, file: file, line: line)
+        XCTAssertEqual(button.alphaValue, index == visible ? 1 : 0, file: file, line: line)
+      }
+    }
+  }
+
+  func testDisclosureIdleHoverAndKeyboardFocusPreserveAccessibilityAndGeometry() throws {
+    for project in [false, true] {
+      for collapsed in [false, true] {
+        try withShell(project: project, collapsed: collapsed) { controller, window, headers, _ in
+          let header = headers[0]
+          let row = try XCTUnwrap(header.superview as? RadiusNativeTabRowView)
+          let disclosure = try XCTUnwrap(header.accessibleControls.first {
+            $0.accessibilityIdentifier().hasSuffix(".disclosure") })
+          let frame = disclosure.frame
+          let hitPoint = disclosure.convert(.init(x: disclosure.bounds.midX, y: disclosure.bounds.midY), to: row)
+          XCTAssertTrue(window.makeFirstResponder(nil)); header.refreshFocus()
+          assertControls(headers, visible: nil)
+          XCTAssertFalse(header.hitTest(hitPoint) === disclosure)
+          XCTAssertFalse(disclosure.isHidden, "Opacity-hidden controls remain AX reachable")
+          XCTAssertTrue(disclosure.isEnabled)
+          try move(to: header, controller: controller, window: window)
+          assertControls(headers, visible: 0)
+          XCTAssertTrue(header.hitTest(hitPoint) === disclosure)
+          header.setPointerHovered(false)
+          assertControls(headers, visible: nil)
+          for focus in [row as NSView, disclosure] {
+            XCTAssertTrue(window.makeFirstResponder(focus)); header.refreshFocus()
+            XCTAssertEqual(disclosure.alphaValue, 1, "Keyboard/AX focus reveals disclosure without hover")
+            XCTAssertTrue(header.hitTest(hitPoint) === disclosure)
+          }
+          XCTAssertEqual(disclosure.accessibilityLabel(), collapsed ? "Expand tab group" : "Collapse tab group")
+          XCTAssertTrue(header.accessibleControls.contains { $0 === disclosure })
+          XCTAssertTrue(window.makeFirstResponder(nil)); header.refreshFocus()
+          assertControls(headers, visible: nil)
+          XCTAssertEqual(disclosure.frame, frame)
+        }
       }
     }
   }

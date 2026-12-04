@@ -59,7 +59,7 @@ final class RadiusNativeGroupHeaderSpacingTests: XCTestCase {
     })
     XCTAssertEqual(header.accessibleControls.count, 4)
     let disclosure = header.accessibleControls[1]
-    XCTAssertEqual(disclosure.alphaValue, 1)
+    XCTAssertEqual(disclosure.alphaValue, 0)
     let menu = try XCTUnwrap(header.accessibleControls[2] as? RadiusNativeSidebarActionButton)
     XCTAssertTrue(menu === header.projectMenu)
     XCTAssertEqual(menu.accessibilityLabel(), "Project settings for Radius")

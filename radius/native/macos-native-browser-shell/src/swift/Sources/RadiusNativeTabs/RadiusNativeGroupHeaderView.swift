@@ -24,6 +24,7 @@ final class RadiusNativeGroupHeaderView: NSView {
   private var dragging = false
   private var draggingFromThisGroup = false
   private var reducedMotion = false
+  private var disclosureVisible = false
   private var projectMenuVisible = false
   private var actionVisible = false
   private var dark = false
@@ -192,8 +193,8 @@ final class RadiusNativeGroupHeaderView: NSView {
     let local = superview.map { convert(point, from: $0) } ?? point
     guard !isHidden, bounds.contains(local) else { return nil }
     for button in accessibleControls where !button.isHidden && button.isEnabled {
-      guard button === leading || button === disclosure ||
-        (button === trailing ? actionVisible : projectMenuVisible) else { continue }
+      guard button === leading || (button === disclosure ? disclosureVisible :
+        button === trailing ? actionVisible : projectMenuVisible) else { continue }
       if button.frame.contains(local) { return button }
     }
     return nil
@@ -309,10 +310,11 @@ final class RadiusNativeGroupHeaderView: NSView {
     if nameSkeleton.phase != .idle { needsLayout = true }
     let parentFocused = superview.map { window?.firstResponder === $0 } ?? false
     let controlFocused = (window?.firstResponder as? NSView).map { $0.isDescendant(of: self) } == true
-    // Every group keeps its disclosure visible beside the title. Project menus
-    // and trailing actions retain their independent hover/focus policies.
-    projectMenuVisible = RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused,
+    // Idle disclosures hide without changing layout or keyboard/AX reachability.
+    // Destructive trailing actions retain their separate pointer-focus policy.
+    disclosureVisible = RadiusNativeGroupHeaderChrome.controlsVisible(rowFocused: parentFocused,
       controlFocused: controlFocused, hovered: hovered, dragging: dragging)
+    projectMenuVisible = disclosureVisible
     // Clicking a row/disclosure leaves it first responder after expanding.
     // That pointer-origin focus must not latch the destructive close action.
     // Keyboard input or focus transferred to another control still reveals it;
@@ -323,7 +325,7 @@ final class RadiusNativeGroupHeaderView: NSView {
       controlFocused: controlFocused && focusRevealsAction, hovered: hovered, dragging: dragging,
       sourceGroupHover: draggingFromThisGroup)
     for button in [disclosure, projectMenu, trailing] {
-      let visible = button === disclosure || (button === trailing ? actionVisible : projectMenuVisible)
+      let visible = button === disclosure ? disclosureVisible : (button === trailing ? actionVisible : projectMenuVisible)
       let target: CGFloat = visible ? 1 : 0
       // Opacity-hidden controls remain keyboard/AX reachable, like production
       // buttons. Pointer hit testing is separately gated above.

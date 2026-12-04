@@ -141,6 +141,59 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
     XCTAssertTrue(controller.handleSidebarOverlayEvent(event) === event)
   }
 
+  func testCloseChildExitReconcilesImmediatelyWithoutAnotherRowUpdate() throws {
+    for reducedMotion in [false, true] {
+      try withShell { controller, window, _, _, rows, intents in
+        controller.debugSetReducedMotion(reducedMotion)
+        let row = rows[1]
+        let close = try XCTUnwrap(row.subviews.compactMap { $0 as? RadiusNativeTabChromeButton }.first)
+        try move(row.convert(.init(x: 50, y: row.bounds.midY), to: nil), controller: controller, window: window)
+        try move(close.convert(.init(x: close.bounds.midX, y: close.bounds.midY), to: nil), controller: controller, window: window)
+        XCTAssertTrue(close.isPointerHovered)
+        XCTAssertTrue(try closeVisible(row))
+        for _ in 0..<2 {
+          try move(.init(x: 700, y: 300), controller: controller, window: window)
+          XCTAssertFalse(row.debugIsPointerHovered)
+          XCTAssertFalse(close.isPointerHovered)
+          XCTAssertFalse(close.isKeyboardFocused)
+          XCTAssertFalse(window.firstResponder === row)
+          XCTAssertFalse(try closeVisible(row), "Child exit must repaint Close after parent hover has already cleared")
+        }
+        XCTAssertTrue(rows[0].item.active); XCTAssertFalse(row.item.active)
+        XCTAssertFalse(intents().contains { $0["action"] as? String == "activate-tab" })
+      }
+    }
+  }
+
+  func testCloseChildExitPreservesKeyboardFocusAndStreamingArtwork() throws {
+    try withShell { controller, window, _, _, rows, _ in
+      let row = rows[1]
+      let close = try XCTUnwrap(row.subviews.compactMap { $0 as? RadiusNativeTabChromeButton }.first)
+      XCTAssertTrue(window.makeFirstResponder(row))
+      try move(close.convert(.init(x: close.bounds.midX, y: close.bounds.midY), to: nil), controller: controller, window: window)
+      try move(.init(x: 700, y: 300), controller: controller, window: window)
+      XCTAssertTrue(try closeVisible(row), "Keyboard row focus intentionally keeps Close visible")
+      XCTAssertTrue(window.makeFirstResponder(nil))
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+      try move(close.convert(.init(x: close.bounds.midX, y: close.bounds.midY), to: nil), controller: controller, window: window)
+      XCTAssertTrue(window.makeFirstResponder(close))
+      try move(.init(x: 700, y: 300), controller: controller, window: window)
+      XCTAssertTrue(try closeVisible(row), "Keyboard control focus also survives pointer exit")
+      XCTAssertTrue(window.makeFirstResponder(nil))
+      XCTAssertFalse(try closeVisible(row), "Releasing control focus removes the last visibility owner")
+      row.tab = .init(tabId: 2, title: row.item.title, faviconStatus: .streaming)
+      let activity = try XCTUnwrap(row.subviews.compactMap { $0 as? RadiusNativeChatActivityView }.first)
+      XCTAssertTrue(activity.isStreaming); XCTAssertFalse(activity.isHidden)
+      try move(close.convert(.init(x: close.bounds.midX, y: close.bounds.midY), to: nil), controller: controller, window: window)
+      XCTAssertTrue(activity.isHidden)
+      try move(.init(x: 700, y: 300), controller: controller, window: window)
+      XCTAssertFalse(activity.isHidden, "Exit returns to streaming dots")
+      XCTAssertTrue(window.makeFirstResponder(close)); XCTAssertTrue(activity.isHidden)
+      XCTAssertTrue(window.makeFirstResponder(nil)); XCTAssertFalse(activity.isHidden)
+      XCTAssertTrue(rows[0].item.active); XCTAssertFalse(row.item.active)
+    }
+  }
+
   func testEveryPointBetweenRowsHighlightsAndHitsTheNearestTabImmediately() throws {
     for grouped in [false, true] {
       try withShell(grouped: grouped) { controller, window, canvas, _, rows, intents in

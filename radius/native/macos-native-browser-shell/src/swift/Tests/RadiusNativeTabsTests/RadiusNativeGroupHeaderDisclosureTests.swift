@@ -110,6 +110,7 @@ final class RadiusNativeGroupHeaderDisclosureTests: XCTestCase {
   func testDisclosureIsCenteredInHoverBackgroundAndKeepsRotationPivotStable() throws {
     try withHeader { header, _ in
       apply(model(), to: header, reducedMotion: true)
+      header.setPointerHovered(true)
       let arrow = try disclosure(in: header)
       let layer = try glyph(in: arrow)
       let pivot = layer.position
@@ -175,13 +176,13 @@ final class RadiusNativeGroupHeaderDisclosureTests: XCTestCase {
             XCTAssertEqual(label.frame.width, min(naturalWidth, availableWidth), accuracy: 0.001)
             XCTAssertEqual(arrow.frame.minX, label.frame.maxX, accuracy: 0.001,
               "Disclosure follows the visible title, not the trailing action column")
-            XCTAssertEqual(arrow.alphaValue, 1, "Disclosure remains discoverable without hovering Close")
+            XCTAssertEqual(arrow.alphaValue, 0, "Idle disclosure is paint-hidden without changing geometry")
             XCTAssertFalse(arrow.isHidden)
             XCTAssertEqual(action.alphaValue, 0, "Do not change close-hover behavior")
             XCTAssertEqual(arrow.accessibilityLabel(), collapsed ? "Expand tab group" : "Collapse tab group")
             XCTAssertEqual(arrow.accessibilityValue() as? Int, collapsed ? 0 : 1)
             let point = arrow.convert(.init(x: arrow.bounds.midX, y: arrow.bounds.midY), to: header.superview)
-            XCTAssertTrue(header.hitTest(point) === arrow)
+            XCTAssertFalse(header.hitTest(point) === arrow)
             XCTAssertNil(model(collapsed: collapsed).leadingGlyph,
               "The left favicon identity must not become a second chevron")
           }
@@ -210,9 +211,12 @@ final class RadiusNativeGroupHeaderDisclosureTests: XCTestCase {
           XCTAssertEqual(action.frame.maxX, width - 7, accuracy: 0.001)
           XCTAssertEqual(leading.frame, CGRect(x: 4, y: 5, width: 26, height: 24))
           XCTAssertGreaterThanOrEqual(arrow.frame.minX, leading.frame.maxX)
-          XCTAssertEqual(arrow.alphaValue, 1)
+          XCTAssertTrue(window.makeFirstResponder(nil)); header.refreshFocus()
+          XCTAssertEqual(arrow.alphaValue, 0)
           XCTAssertEqual(arrow.accessibilityRole(), .disclosureTriangle)
           XCTAssertTrue(window.makeFirstResponder(arrow), "Moved disclosure remains keyboard focusable")
+          header.refreshFocus()
+          XCTAssertEqual(arrow.alphaValue, 1)
           XCTAssertTrue(window.firstResponder === arrow)
           let point = arrow.convert(.init(x: arrow.bounds.midX, y: arrow.bounds.midY), to: header.superview)
           XCTAssertTrue(header.hitTest(point) === arrow)
@@ -300,19 +304,19 @@ final class RadiusNativeGroupHeaderDisclosureTests: XCTestCase {
   func testProjectMenuAndCloseVisibilityArePreservedWhenHeaderIsReused() throws {
     try withHeader { header, _ in
       apply(model(), to: header)
-      XCTAssertEqual(try disclosure(in: header).alphaValue, 1)
+      XCTAssertEqual(try disclosure(in: header).alphaValue, 0)
       for collapsed in [false, true] {
         apply(model(collapsed: collapsed, project: true, menu: true), to: header)
         let arrow = try disclosure(in: header)
         XCTAssertFalse(arrow.isHidden)
-        XCTAssertEqual(arrow.alphaValue, 1)
+        XCTAssertEqual(arrow.alphaValue, 0)
         XCTAssertEqual(arrow.accessibilityValue() as? Int, collapsed ? 0 : 1)
         XCTAssertTrue(header.accessibleControls[2] === header.projectMenu)
       }
       XCTAssertEqual(header.projectMenu.alphaValue, 0)
       XCTAssertEqual(header.accessibleControls.last?.alphaValue, 0)
       apply(model(), to: header)
-      XCTAssertEqual(try disclosure(in: header).alphaValue, 1)
+      XCTAssertEqual(try disclosure(in: header).alphaValue, 0)
       XCTAssertEqual(header.accessibleControls.last?.alphaValue, 0)
     }
   }

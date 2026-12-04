@@ -726,8 +726,8 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
 
     closeButton.target = self
     closeButton.action = #selector(closePressed)
-    closeButton.onHoverChanged = { [weak self] _ in self?.updateCloseActivity() }
-    closeButton.onFocusChanged = { [weak self] in self?.updateCloseActivity() }
+    closeButton.onHoverChanged = { [weak self] _ in self?.updateClosePresentation() }
+    closeButton.onFocusChanged = { [weak self] in self?.updateClosePresentation() }
     addSubview(closeButton)
     addSubview(activityView)
     addSubview(shortcutHintView)
@@ -955,22 +955,22 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
     shortcutHintView.dark = dark
     shortcutHintView.textColor = visualStyle.secondaryText(dark: dark).nsColor
     let showsActivity = shortcutHintView.isHidden && !titleLabel.isEditing && segment.faviconStatus == .streaming
-    let revealsClose = closeButton.isPointerHovered || closeButton.isKeyboardFocused
     activityView.setActivity(showsActivity ? .streaming : nil, dark: dark, reducedMotion: reducedMotion)
-    let closeVisible = shortcutHintView.isHidden && !titleLabel.isEditing
-      && (showsActivity || hovered || rowHovered || revealsClose || window?.firstResponder === self)
-    closeButton.isHidden = false
-    closeButton.isEnabled = closeVisible
-    closeButton.alphaValue = closeVisible ? 1 : 0
     closeButton.configure(kind:.closeSplit,active:segment.active,dark:dark,profileTint:.clear,
       reducedMotion:reducedMotion,appearance:visualStyle)
-    updateCloseActivity()
+    updateClosePresentation()
     layer?.backgroundColor = NSColor.clear.cgColor
     needsLayout = true
   }
 
-  private func updateCloseActivity() {
+  private func updateClosePresentation() {
     let revealsClose = closeButton.isPointerHovered || closeButton.isKeyboardFocused
+    // Child hover can clear after its parent has already repainted.
+    let closeVisible = shortcutHintView.isHidden && !titleLabel.isEditing
+      && (activityView.isStreaming || hovered || rowHovered || revealsClose || window?.firstResponder === self)
+    closeButton.isHidden = false
+    closeButton.isEnabled = closeVisible
+    closeButton.alphaValue = closeVisible ? 1 : 0
     closeButton.setGlyphHidden(activityView.isStreaming && !revealsClose)
     activityView.isHidden = !activityView.isStreaming || revealsClose
   }
@@ -1274,8 +1274,8 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     RadiusNativeTooltip.install(on: closeButton, title: "Close Tab")
     closeButton.target = self
     closeButton.action = #selector(closePressed)
-    closeButton.onHoverChanged = { [weak self] _ in self?.updateCloseActivity() }
-    closeButton.onFocusChanged = { [weak self] in self?.updateCloseActivity() }
+    closeButton.onHoverChanged = { [weak self] _ in self?.updateClosePresentation() }
+    closeButton.onFocusChanged = { [weak self] in self?.updateClosePresentation() }
     addSubview(closeButton)
     addSubview(activityView)
     addSubview(shortcutHintView)
@@ -1879,15 +1879,12 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     shortcutHintView.textColor = visualStyle.secondaryText(dark: dark).nsColor
     let showsActivity = shortcutHintView.isHidden && !titleLabel.isEditing && !isHeader && !isSpacer && !isEmpty
       && !isSplit && !item.isPinnedSplit && tab?.faviconStatus == .streaming
-    let revealsClose = closeButton.isPointerHovered || closeButton.isKeyboardFocused
-    closeButton.isHidden = !(visualState.closeVisible || (supportsClose && (showsActivity || revealsClose)))
-      || titleLabel.isEditing || !shortcutHintView.isHidden
     closeButton.configure(kind:.closeTab,active:item.active,dark:dark,profileTint:radiusChromeTint(accentColor),
       reducedMotion:motionConfiguration.reducedMotion,appearance:visualStyle)
     iconView.isHidden = isHeader || isSpacer || isEmpty || isSplit || (isPinnedTile && (titleLabel.isEditing || !shortcutHintView.isHidden))
     activityView.setActivity(showsActivity ? .streaming : nil,
       dark: dark, reducedMotion: motionConfiguration.reducedMotion)
-    updateCloseActivity()
+    updateClosePresentation()
     titleLabel.isHidden = (isPinnedTile && !titleLabel.isEditing) || isSpacer || isSplit || (isHeader && groupHeaderView?.isHidden == false)
     statusView.configure(kind: .closeTab, active: item.active, dark: dark,
       profileTint: radiusChromeTint(accentColor), reducedMotion: motionConfiguration.reducedMotion,
@@ -1899,7 +1896,14 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
     updateBackground(animated: animated)
   }
 
-  private func updateCloseActivity() {
+  private func updateClosePresentation() {
+    // Reconcile visibility as well as artwork on child hover/focus changes;
+    // a parent-first hover exit may have painted with the previous child state.
+    let supportsClose = item.segments.count <= 1 && item.kind != .groupHeader
+      && item.kind != .pinnedTab && item.kind != .groupSpacer && item.kind != .groupEmpty
+    closeButton.isHidden = !supportsClose || titleLabel.isEditing || !shortcutHintView.isHidden
+      || !(hovered || draggingPresentation || window?.firstResponder === self || activityView.isStreaming
+        || closeButton.isPointerHovered || closeButton.isKeyboardFocused)
     let revealsClose = !closeButton.isHidden
       && (closeButton.isPointerHovered || closeButton.isKeyboardFocused)
     closeButton.setGlyphHidden(activityView.isStreaming && !revealsClose)

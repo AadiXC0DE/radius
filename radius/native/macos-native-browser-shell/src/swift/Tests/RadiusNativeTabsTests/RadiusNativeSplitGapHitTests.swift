@@ -52,6 +52,31 @@ final class RadiusNativeSplitGapHitTests: XCTestCase {
         window.pointer = row.convert(point, to: nil)
         _ = controller.handleSidebarOverlayEvent(try event(.mouseMoved))
       }
+      // Reconcile parent before child through the production event path.
+      // Neither active selection nor a stale child hover may latch Close.
+      for segment in segments {
+        let close = try XCTUnwrap(segment.subviews.compactMap { $0 as? RadiusNativeTabChromeButton }.first)
+        try hover(segment.convert(.init(x: 30, y: segment.bounds.midY), to: row))
+        try hover(close.convert(.init(x: close.bounds.midX, y: close.bounds.midY), to: row))
+        XCTAssertTrue(close.isPointerHovered)
+        XCTAssertEqual(close.alphaValue, 1)
+        for _ in 0..<2 {
+          window.pointer = .init(x: 700, y: 300)
+          _ = controller.handleSidebarOverlayEvent(try event(.mouseMoved))
+          XCTAssertFalse(close.isPointerHovered)
+          XCTAssertFalse(close.isKeyboardFocused)
+          XCTAssertFalse(window.firstResponder === segment)
+          XCTAssertEqual(close.alphaValue, 0)
+          XCTAssertFalse(close.isEnabled)
+        }
+        try hover(close.convert(.init(x: close.bounds.midX, y: close.bounds.midY), to: row))
+        XCTAssertTrue(window.makeFirstResponder(close))
+        window.pointer = .init(x: 700, y: 300)
+        _ = controller.handleSidebarOverlayEvent(try event(.mouseMoved))
+        XCTAssertEqual(close.alphaValue, 1, "Keyboard control focus survives pointer exit")
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(close.alphaValue, 0)
+      }
       func verifyClick(_ point: CGPoint, pane: Int) throws {
         window.pointer = .init(x: -100, y: -100)
         _ = controller.handleSidebarOverlayEvent(try event(.mouseMoved))
