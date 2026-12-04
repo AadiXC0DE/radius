@@ -215,6 +215,7 @@ import { isBrowserShellSkillSuggestionSendBlocked } from '@renderer/features/cha
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
+  clampPermissionModeForRuntimeProvider,
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
   capabilitiesForRuntimeProvider,
@@ -3964,7 +3965,7 @@ function ChatInternalPage({
   )
   const permissionsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
-      value: runtime.permissionMode ?? 'default',
+      value: clampPermissionModeForRuntimeProvider(runtime.provider, runtime.permissionMode ?? 'default'),
       options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,

@@ -8688,6 +8688,8 @@ async function runAppQuitCleanup(): Promise<void> {
     // Persistent Claude Code SDK sessions (and their background tasks) die with the app.
     quitDiagnostics.step('claude-sessions', () => import('@main/lib/claude-code/session-manager.ts')
       .then(({ closeAllClaudeCodeSessions }) => closeAllClaudeCodeSessions())),
+    quitDiagnostics.step('antigravity-sessions', () => import('@main/lib/antigravity/runner.ts')
+      .then(({ closeAllAntigravitySessions }) => closeAllAntigravitySessions())),
     // Let chat turns that are already being reported to the backend land.
     quitDiagnostics.step('chat-telemetry', () => import('@main/lib/observability/chat-telemetry/chat-turn-recorder.ts')
       .then(({ chatTurnTelemetryRecorder }) => chatTurnTelemetryRecorder.flush(2_000))),

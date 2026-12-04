@@ -1,9 +1,9 @@
 import type {
   BrowserShellChatMode,
-  BrowserShellPermissionMode,
   BrowserShellRuntimeProvider,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
+import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import type { PiCodexIntelligenceLevel, PiCodexSpeed } from '@shared/pi/codex-runtime-settings'
 import type { BrandIconName } from '@inspector/brand-icons/glyphs'
 
@@ -75,10 +75,6 @@ function isColorHex(value: string): boolean {
   return /^#[\da-f]{6}$/iu.test(value)
 }
 
-function isPermissionMode(value: unknown): value is BrowserShellPermissionMode {
-  return value === 'auto-approve' || value === 'ask' || value === 'default' || value === 'bypass'
-}
-
 export function normalizeRuntimeSelection(value: unknown): BrowserShellRuntimeSelection | null {
   if (!isRecord(value)) return null
   const provider = readString(value.provider)
@@ -99,7 +95,7 @@ export function normalizeRuntimeSelection(value: unknown): BrowserShellRuntimeSe
   const credentialSource = readString(value.credentialSource)
   const chatMode: BrowserShellChatMode | undefined =
     value.chatMode === 'agent' || value.chatMode === 'plan' ? value.chatMode : undefined
-  const permissionMode = isPermissionMode(value.permissionMode) ? value.permissionMode : undefined
+  const permissionMode = isBrowserShellPermissionMode(value.permissionMode) ? value.permissionMode : undefined
 
   return {
     provider: provider as BrowserShellRuntimeProvider,

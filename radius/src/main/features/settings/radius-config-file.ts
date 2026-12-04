@@ -1,4 +1,5 @@
 import { isAppIconId, type AppIconId } from '@shared/settings/app-icons'
+import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import { constants, copyFileSync, existsSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse } from 'smol-toml'
@@ -83,7 +84,7 @@ export function validateRadiusConfiguration(config: unknown): asserts config is 
     for (const [key, value] of Object.entries(config.chat)) {
       if (['default_model', 'effort', 'speed', 'permissions'].includes(key) && typeof value !== 'string') throw new Error(`chat.${key} must be a string.`)
     }
-    if (config.chat.permissions !== undefined && !['manual', 'auto', 'full', 'bypass'].includes(String(config.chat.permissions))) throw new Error('Invalid chat.permissions.')
+    if (config.chat.permissions !== undefined && !isAgentPermissionSetting(config.chat.permissions)) throw new Error('Invalid chat.permissions.')
   }
   if (config.actions !== undefined) validateActionsConfiguration(config.actions)
   const actions = config.actions as ActionsConfiguration | undefined

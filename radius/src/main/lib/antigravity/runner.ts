@@ -1,34 +1,47 @@
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { Readable, Writable } from 'node:stream'
+import { createHash } from 'node:crypto'
 import {
-  ClientSideConnection,
-  PROTOCOL_VERSION,
   RequestError,
-  ndJsonStream,
+  type ContentBlock,
+  type PromptResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
+  type SessionNotification,
 } from '@agentclientprotocol/sdk'
-import type { AgentPermissionDecisionId } from '@inspector/chat-core'
 
 import { acpRequestError } from '@main/lib/agent-runtime/acp-login.ts'
-import type { RuntimeAgentTurnStartInput } from '@main/lib/agent-runtime/extensions/types.ts'
+import type { RuntimeAgentTurnStartInput, RuntimeAgentTurnSteerInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import { redactHarnessLogText } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import { defaultAgentChatDbPath, ensureAgentChatSchema, openAgentChatDatabase, type AgentChatDatabase } from '@main/lib/chat/chat-sqlite.ts'
-import type { BrowserShellPermissionReplyPayload } from '@shared/chat/contracts'
+import type { BrowserShellChatEndPayload, BrowserShellPermissionReplyPayload } from '@shared/chat/contracts'
 import { startAntigravityBrowserMcp } from './browser-mcp.ts'
 import { antigravityPrompt } from './input.ts'
+import { applyAntigravityApprovalMode, applyAntigravityModel } from './session-config.ts'
 import { AntigravityTranscript } from './transcript.ts'
+import { AntigravitySession, type AntigravitySpawn } from './session.ts'
+import { AntigravityBackgroundWork } from './background-work.ts'
+import { requestAntigravityPermission, type PermissionReply } from './permissions.ts'
 
-type PermissionReply = (decision?: AgentPermissionDecisionId) => void
+type StartAgentTurn = typeof import('@main/lib/chat/chat-turn-service.ts').chatTurnService.startAgentInitiatedTurn
 
 interface ActiveRun {
   abort(): void
+  steer(input: RuntimeAgentTurnSteerInput): Promise<void>
   permissions: Map<string, PermissionReply>
 }
 
 const activeRuns = new Map<string, ActiveRun>()
 const sessionDatabases = new Map<string, AgentChatDatabase>()
+const sessions = new Map<string, AntigravitySession>()
+const checkedOutSessions = new Map<string, Promise<void>>()
+
+function holdSession(key: string): () => void {
+  let release!: () => void
+  checkedOutSessions.set(key, new Promise(resolve => { release = resolve }))
+  return () => {
+    checkedOutSessions.delete(key)
+    release()
+  }
+}
 
 function getSessionDatabase(): AgentChatDatabase {
   const dbPath = defaultAgentChatDbPath()
@@ -40,15 +53,10 @@ function getSessionDatabase(): AgentChatDatabase {
   return db
 }
 
-function decisionId(kind: RequestPermissionRequest['options'][number]['kind']): AgentPermissionDecisionId {
-  if (kind === 'reject_once' || kind === 'reject_always') return 'deny'
-  return kind
-}
-
 export function replyToAntigravityPermission(input: BrowserShellPermissionReplyPayload): boolean {
   const reply = activeRuns.get(input.requestId)?.permissions.get(input.permissionId)
   if (!reply) return false
-  reply(input.decision)
+  reply(input)
   return true
 }
 
@@ -56,9 +64,153 @@ export function abortAntigravityTurn(requestId: string): void {
   activeRuns.get(requestId)?.abort()
 }
 
+export async function steerAntigravityTurn(input: RuntimeAgentTurnSteerInput): Promise<void> {
+  const run = activeRuns.get(input.requestId)
+  if (!run) throw new Error('The Antigravity turn has ended.')
+  await run.steer(input)
+}
+
+export async function closeAllAntigravitySessions(): Promise<void> {
+  await Promise.allSettled([...sessions.values()].map(session => session.close()))
+}
+
+function parkAntigravitySession(
+  key: string,
+  peer: AntigravitySession,
+  base: Pick<RuntimeAgentTurnStartInput, 'chatId' | 'cwd' | 'request'>,
+  startAgentTurn?: StartAgentTurn,
+): void {
+  peer.idle()
+  if (!peer.sessionId) return
+  const sessionId: string = peer.sessionId
+  type BackgroundTurn = {
+    update(notification: SessionNotification): void
+    permission(params: RequestPermissionRequest): Promise<RequestPermissionResponse>
+  }
+  let starting: Promise<BackgroundTurn | undefined> | undefined
+  function wake(): Promise<BackgroundTurn | undefined> {
+    return starting ??= start().catch(() => undefined)
+  }
+  async function start(): Promise<BackgroundTurn | undefined> {
+    const service = startAgentTurn ? undefined : (await import('@main/lib/chat/chat-turn-service.ts')).chatTurnService
+    if (sessions.get(key) !== peer || checkedOutSessions.has(key) || peer.sessionUpdate !== receive) return undefined
+    const args: Parameters<StartAgentTurn>[0] = {
+      conversationId: base.request.conversationId,
+      source: 'antigravity',
+      modelId: base.request.context.runtime.model,
+      baseRequest: base.request,
+      reason: 'task-notification',
+    }
+    const handle = startAgentTurn ? startAgentTurn(args) : service?.startAgentInitiatedTurn(args)
+    if (!handle) return undefined
+    const release = holdSession(key)
+    const input = {
+      ...base,
+      requestId: handle.requestId,
+      request: { ...base.request, requestId: handle.requestId },
+      browserHarnessControlLease: handle.controlLease,
+      sink: handle.sink,
+    }
+    const transcript = new AntigravityTranscript(input, handle.runId)
+    const permissions = new Map<string, PermissionReply>()
+    let ended = false
+    let steerPending = false
+    let replyEnded = false
+    const timer = setTimeout(() => finish({ ok: false, reason: 'error', message: 'Antigravity stopped reporting progress.' }),
+      15 * 60_000).unref()
+    const processClosed = () => finish({ ok: false, reason: 'error', message: 'Antigravity exited.' })
+    const finish = (result: BrowserShellChatEndPayload) => {
+      if (ended) return
+      ended = true
+      clearTimeout(timer)
+      peer.child.off('close', processClosed)
+      for (const reply of permissions.values()) reply()
+      transcript.finish()
+      activeRuns.delete(handle.requestId)
+      release()
+      if (result.ok && sessions.get(key) === peer) parkAntigravitySession(key, peer, base, startAgentTurn)
+      else void peer.close().catch(() => {})
+      handle.sink.end(result)
+    }
+    try {
+      peer.attach(input)
+    } catch {
+      finish({ ok: false, reason: 'error', message: 'Could not attach to Antigravity background work.' })
+      return undefined
+    }
+    peer.child.once('close', processClosed)
+    const updateSession: BackgroundTurn['update'] = ({ update, sessionId: id }) => {
+      if (id !== sessionId || ended) return
+      timer.refresh()
+      transcript.update(update)
+      if (update.sessionUpdate === 'usage_update') {
+        replyEnded = true
+        if (!steerPending) finish({ ok: true, reason: 'completed' })
+      }
+    }
+    const permission: BackgroundTurn['permission'] = params => params.sessionId === sessionId && !ended
+      ? requestAntigravityPermission(params, input, transcript, permissions, () => !ended)
+      : Promise.resolve({ outcome: { outcome: 'cancelled' } })
+    peer.sessionUpdate = updateSession
+    peer.requestPermission = permission
+    activeRuns.set(handle.requestId, {
+      permissions,
+      abort() {
+        void peer.acp.cancel({ sessionId }).catch(() => {})
+        finish({ ok: false, reason: 'aborted' })
+      },
+      async steer({ message, images }) {
+        if (!peer.supportsSteering || ended || steerPending || permissions.size) {
+          throw new Error('Antigravity is waiting for a response.')
+        }
+        steerPending = true
+        try {
+          const result = await peer.call(peer.acp.prompt({
+            sessionId, prompt: [{ type: 'text', text: message }, ...(images ?? [])],
+          }))
+          setImmediate(() => finish(result.stopReason === 'end_turn'
+            ? { ok: true, reason: 'completed' }
+            : { ok: false, reason: 'error', message: `Antigravity stopped: ${result.stopReason}.` }))
+        } catch (error) {
+          if (replyEnded) setImmediate(() => finish({ ok: true, reason: 'completed' }))
+          throw error
+        } finally {
+          steerPending = false
+        }
+      },
+    })
+    if (peer.supportsSteering) handle.sink.readyForSteer?.()
+    return { update: updateSession, permission }
+  }
+  async function receive(notification: SessionNotification) {
+    if (notification.sessionId !== sessionId) return
+    switch (notification.update.sessionUpdate) {
+      case 'agent_message_chunk':
+      case 'agent_thought_chunk':
+      case 'tool_call':
+      case 'tool_call_update': {
+        const turn = await wake()
+        turn?.update(notification)
+        break
+      }
+      case 'usage_update': {
+        const turn = await starting
+        turn?.update(notification)
+        break
+      }
+    }
+  }
+  peer.sessionUpdate = receive
+  peer.requestPermission = async params => {
+    const turn = params.sessionId === sessionId ? await wake() : undefined
+    return turn?.permission(params) ?? { outcome: { outcome: 'cancelled' } }
+  }
+}
+
 type AntigravityTurnOptions = {
-  spawnAcp: (cwd: string, environment?: NodeJS.ProcessEnv) => Promise<ChildProcessWithoutNullStreams> | ChildProcessWithoutNullStreams
+  spawnAcp: AntigravitySpawn
   onAuthRequired?: () => Promise<void>
+  startAgentTurn?: StartAgentTurn
 }
 
 export async function runAntigravityTurn(input: RuntimeAgentTurnStartInput, options: AntigravityTurnOptions): Promise<void> {
@@ -66,24 +218,61 @@ export async function runAntigravityTurn(input: RuntimeAgentTurnStartInput, opti
   const runId = input.runId ?? requestId
   const transcript = new AntigravityTranscript(input, runId)
   const permissions = new Map<string, PermissionReply>()
+  const background = new AntigravityBackgroundWork()
+  const key = JSON.stringify([defaultAgentChatDbPath(), request.conversationId, cwd])
+  const environmentKey = createHash('sha256')
+    .update(JSON.stringify(Object.entries(input.environment ?? {}).sort(([a], [b]) => a.localeCompare(b))))
+    .digest('hex')
+  let releaseCheckout: (() => void) | undefined
   let sessionId: string | undefined
   let streaming = false
   let aborted = false
   let cancellationTimer: NodeJS.Timeout | undefined
-  let proc: ChildProcessWithoutNullStreams | undefined
-  let browserMcp: Awaited<ReturnType<typeof startAntigravityBrowserMcp>> | undefined
-  let connection: ClientSideConnection | undefined
+  let peer: AntigravitySession | undefined
+  let reusable = false
+  let latestPrompt: Promise<PromptResponse> | undefined
+  let prompt: ((content: ContentBlock[]) => Promise<PromptResponse>) | undefined
+  let supportsSteering = false
+  let steering = false
 
   activeRuns.set(requestId, {
     permissions,
+    async steer({ message, images }) {
+      if (!supportsSteering || !streaming || !prompt || !latestPrompt || aborted) {
+        throw new Error('Antigravity has no active prompt that accepts steering.')
+      }
+      if (permissions.size || steering) throw new Error('Antigravity is waiting for a response.')
+      const previous = latestPrompt
+      const replacement = prompt([{ type: 'text', text: message }, ...(images ?? [])])
+      // Give the chat service a chance to record the accepted steer before
+      // this response finishes the turn. The old prompt can finish on its own.
+      const candidate: Promise<PromptResponse> = replacement.then(
+        result => new Promise(resolve => setImmediate(() => resolve(result))),
+        error => {
+          if (latestPrompt === candidate) latestPrompt = previous
+          throw error
+        },
+      )
+      // A refusal can arrive while the turn is still awaiting the old prompt.
+      void candidate.catch(() => {})
+      latestPrompt = candidate
+      background.interrupt()
+      steering = true
+      try {
+        await replacement
+      } finally {
+        steering = false
+      }
+    },
     abort() {
       if (aborted) return
       aborted = true
-      if (streaming && sessionId && connection) {
-        void connection.cancel({ sessionId }).catch(() => proc?.kill())
-        cancellationTimer = setTimeout(() => proc?.kill('SIGKILL'), 5000)
+      background.interrupt()
+      if (streaming && sessionId && peer) {
+        void peer.acp.cancel({ sessionId }).catch(() => peer?.child.kill())
+        cancellationTimer = setTimeout(() => peer?.child.kill('SIGKILL'), 5000)
       } else {
-        proc?.kill()
+        peer?.child.kill()
       }
       for (const reply of permissions.values()) reply()
     },
@@ -99,79 +288,85 @@ export async function runAntigravityTurn(input: RuntimeAgentTurnStartInput, opti
     const replacingLast = Boolean(request.request.restartPolicy === 'replace-active' || request.request.replacesMessageId
       || (userMessageId && existing?.last_message_id === userMessageId))
     const previousSession = replacingLast ? undefined : existing?.session_id
-    const prompt = await antigravityPrompt(request, !previousSession)
-    if (prompt.length === 0) throw new Error('Enter a message or attach a file to send to Antigravity.')
-    if (aborted) throw new Error('Antigravity turn cancelled.')
-    const spawned = options.spawnAcp(cwd, input.environment)
-    const child = spawned instanceof Promise ? await spawned : spawned
-    proc = child
-    child.stderr.resume()
-    const terminated = new Promise<never>((_, reject) => {
-      child.once('error', reject)
-      child.once('close', (code, signal) => {
-        reject(new Error(`Antigravity exited (${code ?? signal ?? 'unknown'}).`))
-      })
-    })
-    if (aborted) {
-      child.kill()
-      await terminated
+    let checkout = checkedOutSessions.get(key)
+    while (checkout) {
+      if (!replacingLast) throw new Error('This Antigravity session already has an active turn.')
+      await checkout
+      if (aborted) throw new Error('Antigravity turn cancelled.')
+      checkout = checkedOutSessions.get(key)
     }
-    const call = <T>(response: Promise<T>): Promise<T> => Promise.race([response, terminated])
-    const acp = new ClientSideConnection(() => ({
-      async sessionUpdate(update) {
-        // session/load replays the agent’s history. Radius already journals its own history.
-        if (streaming && update.sessionId === sessionId) transcript.update(update.update)
-      },
-      async requestPermission(params): Promise<RequestPermissionResponse> {
-        if (!streaming || aborted || params.sessionId !== sessionId) {
-          return { outcome: { outcome: 'cancelled' } }
-        }
-        const permissionId = randomUUID()
-        // Use the one-time rejection if the agent offers both rejection scopes.
-        const options = new Map<AgentPermissionDecisionId, RequestPermissionRequest['options'][number]>()
-        for (const option of params.options) {
-          const id = decisionId(option.kind)
-          if (!options.has(id) || option.kind === 'reject_once') options.set(id, option)
-        }
-        return new Promise((resolve) => {
-          permissions.set(permissionId, (decision) => {
-            permissions.delete(permissionId)
-            const option = decision && options.get(decision)
-            transcript.resolvePermission(params.toolCall, permissionId, option ? decision : undefined)
-            resolve({ outcome: option
-              ? { outcome: 'selected', optionId: option.optionId }
-              : { outcome: 'cancelled' } })
-          })
-          transcript.requestPermission(params.toolCall, permissionId, [...options].map(([id, option]) => ({
-            id, label: option.name,
-          })))
-        })
-      },
-    }), ndJsonStream(
-      Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
-      Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
-    ))
-    void acp.closed.catch(() => {})
-    connection = acp
-    const initialized = await call(acp.initialize({
-      protocolVersion: PROTOCOL_VERSION,
-      clientInfo: { name: 'radius', title: 'Radius', version: '1' },
-      clientCapabilities: {},
-    }))
-    if (initialized.protocolVersion !== PROTOCOL_VERSION) throw new Error('Unsupported Antigravity protocol version.')
-
-    browserMcp = await startAntigravityBrowserMcp(input)
+    releaseCheckout = holdSession(key)
+    const content = await antigravityPrompt(request, !previousSession)
+    if (content.length === 0) throw new Error('Enter a message or attach a file to send to Antigravity.')
     if (aborted) throw new Error('Antigravity turn cancelled.')
-    const params = { cwd, mcpServers: browserMcp ? [browserMcp.server] : [] }
-    const session = previousSession
-      ? await call(acp.loadSession({ ...params, sessionId: previousSession }))
-      : await call(acp.newSession(params))
-    sessionId = previousSession ?? ('sessionId' in session ? session.sessionId as string : undefined)
+    const existingPeer = sessions.get(key)
+    if (existingPeer && previousSession && existingPeer.sessionId === previousSession
+        && existingPeer.environmentKey === environmentKey) {
+      peer = existingPeer
+      peer.attach(input)
+    } else {
+      await existingPeer?.close()
+      const browserMcp = await startAntigravityBrowserMcp(input)
+      try {
+        if (aborted) throw new Error('Antigravity turn cancelled.')
+        const spawned = options.spawnAcp(cwd, input.environment)
+        const child = spawned instanceof Promise ? await spawned : spawned
+        const created = new AntigravitySession(child, browserMcp, environmentKey, () => {
+          if (sessions.get(key) === created) sessions.delete(key)
+        })
+        sessions.set(key, created)
+        peer = created
+      } catch (error) {
+        await browserMcp.close()
+        throw error
+      }
+      if (aborted) throw new Error('Antigravity turn cancelled.')
+      await peer.initialize(cwd, previousSession)
+    }
+    sessionId = peer.sessionId
     if (!sessionId) throw new Error('Antigravity did not return a session ID.')
-
+    const currentPeer = peer
+    const { acp } = currentPeer
+    supportsSteering = currentPeer.supportsSteering
+    currentPeer.sessionUpdate = update => {
+      if (update.sessionId !== sessionId || !streaming) return
+      transcript.update(update.update)
+      background.update(update.update)
+    }
+    currentPeer.requestPermission = async (params): Promise<RequestPermissionResponse> => {
+      if (!streaming || aborted || params.sessionId !== sessionId) {
+        return { outcome: { outcome: 'cancelled' } }
+      }
+      return requestAntigravityPermission(params, input, transcript, permissions, () => streaming && !aborted)
+    }
+    currentPeer.configuration = await currentPeer.call(applyAntigravityApprovalMode(
+      acp, sessionId, currentPeer.configuration, request.context.runtime.permissionMode,
+    ))
+    currentPeer.configuration = await currentPeer.call(applyAntigravityModel(acp, sessionId, currentPeer.configuration,
+      request.context.runtime.model?.trim() || request.request.model?.trim(),
+      request.context.runtime.intelligenceLevel))
     if (aborted) throw new Error('Antigravity turn cancelled.')
     streaming = true
-    const result = await call(acp.prompt({ sessionId, prompt }))
+    const activeSessionId = sessionId
+    prompt = content => currentPeer.call(acp.prompt({ sessionId: activeSessionId, prompt: content }))
+    latestPrompt = prompt(content)
+    if (supportsSteering) sink.readyForSteer?.()
+    let result: PromptResponse
+    for (;;) {
+      const current = latestPrompt
+      try {
+        result = await current
+      } catch (error) {
+        if (latestPrompt === current) throw error
+        continue
+      }
+      if (latestPrompt !== current) continue
+      if (!aborted && result.stopReason === 'end_turn') {
+        const pending = background.wait()
+        if (pending) await currentPeer.call(pending)
+      }
+      if (latestPrompt === current) break
+    }
     streaming = false
     transcript.finish()
     db.prepare(`
@@ -180,6 +375,7 @@ export async function runAntigravityTurn(input: RuntimeAgentTurnStartInput, opti
       ON CONFLICT(conversation_id, cwd) DO UPDATE SET
         session_id = excluded.session_id, last_message_id = excluded.last_message_id
     `).run(request.conversationId, cwd, sessionId, userMessageId)
+    reusable = !aborted && result.stopReason !== 'cancelled'
     if (aborted || result.stopReason === 'cancelled') {
       sink.end({ ok: false, reason: 'aborted' })
     } else if (result.stopReason === 'max_tokens' || result.stopReason === 'max_turn_requests') {
@@ -210,12 +406,9 @@ export async function runAntigravityTurn(input: RuntimeAgentTurnStartInput, opti
     if (cancellationTimer) clearTimeout(cancellationTimer)
     for (const reply of permissions.values()) reply()
     activeRuns.delete(requestId)
-    await browserMcp?.close().catch(() => undefined)
-    const child = proc
-    if (child) {
-      child.stdin?.end()
-      const timer = setTimeout(() => child.kill('SIGKILL'), 5000).unref()
-      child.once('close', () => clearTimeout(timer))
-    }
+    background.interrupt()
+    if (reusable && peer) parkAntigravitySession(key, peer, { chatId: input.chatId, request, cwd }, options.startAgentTurn)
+    else await peer?.close().catch(() => {})
+    releaseCheckout?.()
   }
 }

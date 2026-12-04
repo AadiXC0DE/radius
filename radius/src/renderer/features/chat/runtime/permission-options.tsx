@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Hand, ShieldCheck, ShieldOff, ShieldQuestion } from 'lucide-react'
+import { Hand, Lock, PenLine, ShieldCheck, ShieldOff, ShieldQuestion } from 'lucide-react'
 
 import type { ChatInputPermissionOption } from '@inspector/chat-ui'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
@@ -54,6 +54,27 @@ export function permissionOptionsForRuntimeProvider(
 ): ReadonlyArray<ChatInputPermissionOption> {
   const catalog = runtimeCatalogForProvider(provider as BrowserShellRuntimeProvider | undefined)
   const unsupported = new Set<string>(catalog?.permissions?.unsupportedModes ?? [])
+  if (provider === 'antigravity') {
+    return [
+      {
+        id: 'default', label: 'Supervised', description: 'Ask before commands and file changes.',
+        icon: <Lock className="size-3.5" strokeWidth={1.8} />,
+      },
+      {
+        id: 'auto-accept-edits', label: 'Auto-accept edits', description: 'Approve edits in this workspace and ask before other actions.',
+        icon: <PenLine className="size-3.5" strokeWidth={1.8} />,
+      },
+      ...(catalog && !unsupported.has('auto-approve') ? [{
+        id: 'auto-approve', label: 'Auto', description: 'Antigravity approves routine actions and may still ask.',
+        icon: <ShieldCheck className="size-3.5" strokeWidth={1.8} />,
+      }] : []),
+      {
+        id: 'bypass', label: 'Full access', description: 'Allow commands and edits without approval prompts.',
+        tone: 'warning',
+        icon: <ShieldOff className="size-3.5" strokeWidth={1.8} />,
+      },
+    ]
+  }
   if (unsupported.size === 0) return BROWSER_SHELL_CHAT_PERMISSION_OPTIONS
   const reason = `${catalog?.label ?? 'This provider'} SDK does not support this mode. `
     + 'Switch to default permissions or auto approve to get started.'

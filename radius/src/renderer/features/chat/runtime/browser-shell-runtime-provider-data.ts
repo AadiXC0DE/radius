@@ -601,8 +601,13 @@ export function clampPermissionModeForRuntimeProvider(
   provider: BrowserShellRuntimeProvider | undefined,
   mode: BrowserShellPermissionMode,
 ): BrowserShellPermissionMode {
-  const unsupported = runtimeCatalogForProvider(provider)?.permissions?.unsupportedModes
-  return unsupported?.includes(mode) ? 'default' : mode
+  const catalog = runtimeCatalogForProvider(provider)
+  if (provider === 'antigravity') {
+    if (mode === 'ask' || (mode === 'auto-approve' && !catalog)) return 'default'
+  } else if (mode === 'auto-accept-edits') {
+    mode = 'ask'
+  }
+  return catalog?.permissions?.unsupportedModes?.includes(mode) ? 'default' : mode
 }
 
 export function clampRuntimeSpeedForRuntimeModel(

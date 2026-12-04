@@ -8,6 +8,11 @@ import {
   permissionPickMatchesSetting,
 } from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
 import { runtimeGlobalSnapshotFromSettings } from '../../src/renderer/internal-pages/newtab/use-newtab-snapshot.ts'
+import {
+  applyRuntimeProviderModelsFromSettingsPreferences,
+  clampPermissionModeForRuntimeProvider,
+} from '../../src/renderer/features/chat/runtime/browser-shell-runtime-provider-data.ts'
+import { permissionOptionsForRuntimeProvider } from '../../src/renderer/features/chat/runtime/permission-options.tsx'
 
 const repoRoot = join(import.meta.dirname, '../..')
 
@@ -68,6 +73,27 @@ test('optimistic new tab permissions survive stale snapshots until the setting m
   assert.equal(permissionPickMatchesSetting('Auto approve', 'auto'), false)
   assert.equal(permissionPickMatchesSetting('Auto approve', 'full'), true)
   assert.equal(permissionPickMatchesSetting(null, 'full'), false)
+  assert.equal(permissionPickMatchesSetting('Supervised', 'auto'), true)
+  assert.equal(permissionPickMatchesSetting('Auto-accept edits', 'edits'), true)
+})
+
+test('Antigravity exposes its specific policy choices and gates Auto on the session catalog', t => {
+  t.after(() => applyRuntimeProviderModelsFromSettingsPreferences(null))
+  const antigravity = {
+    provider: 'antigravity', label: 'Antigravity', shortLabel: 'Antigravity',
+    defaultModel: 'antigravity-default', models: [{ id: 'antigravity-default', label: 'Default' }],
+  }
+  applyRuntimeProviderModelsFromSettingsPreferences({
+    agentHarnessRuntimeCatalogs: { antigravity: { ...antigravity, permissions: { unsupportedModes: ['auto-approve'] } } },
+  })
+  assert.deepEqual(permissionOptionsForRuntimeProvider('antigravity').map(option => option.label),
+    ['Supervised', 'Auto-accept edits', 'Full access'])
+  assert.equal(clampPermissionModeForRuntimeProvider('antigravity', 'auto-approve'), 'default')
+  applyRuntimeProviderModelsFromSettingsPreferences({ agentHarnessRuntimeCatalogs: { antigravity } })
+  assert.deepEqual(permissionOptionsForRuntimeProvider('antigravity').map(option => option.label),
+    ['Supervised', 'Auto-accept edits', 'Auto', 'Full access'])
+  assert.equal(clampPermissionModeForRuntimeProvider('antigravity', 'ask'), 'default')
+  assert.equal(clampPermissionModeForRuntimeProvider('codex-bridge', 'auto-accept-edits'), 'ask')
 })
 
 test('new tab permission choices persist through the shared Settings default', async () => {

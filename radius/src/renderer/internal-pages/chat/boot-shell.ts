@@ -196,20 +196,23 @@ function speedToggleMarkup(speed: string): string {
 
 // Static replica of the closed PermissionSelector used by the internal chat
 // surface. The selected policy stays visible until the compact breakpoint.
-function permissionSelectorMarkup(permissionMode: string): string {
-  let label = 'Default permissions'
+function permissionSelectorMarkup(permissionMode: string, antigravity: boolean): string {
+  let label = antigravity ? 'Supervised' : 'Default permissions'
   let iconPaths =
     '<path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/>'
     + '<path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/>'
     + '<path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/>'
     + '<path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>'
 
-  if (permissionMode === 'ask') {
+  if (permissionMode === 'auto-accept-edits' && antigravity) {
+    label = 'Auto-accept edits'
+    iconPaths = '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/>'
+  } else if ((permissionMode === 'ask' && !antigravity) || (permissionMode === 'auto-accept-edits' && !antigravity)) {
     label = 'Ask every time'
     iconPaths = SHIELD_ICON_PATH
       + '<path d="M9.1 9a3 3 0 0 1 5.82 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'
   } else if (permissionMode === 'auto-approve') {
-    label = 'Auto approve'
+    label = antigravity ? 'Auto' : 'Auto approve'
     iconPaths = SHIELD_ICON_PATH + '<path d="m9 12 2 2 4-4"/>'
   } else if (permissionMode === 'bypass') {
     label = 'Full access'
@@ -287,7 +290,7 @@ function composerCardMarkup(presentationSeed?: BootRuntimePresentation | null, p
     + `<button type="button" aria-label="Add context" title="Add context" `
     + `class="inline-flex items-center justify-center size-8 rounded-full text-[var(--chat-toolbar-icon)] transition-colors">${PLUS_ICON}</button>`
     + `</div>`
-    + permissionSelectorMarkup(permissionMode)
+    + permissionSelectorMarkup(permissionMode, presentationSeed?.runtime.selection.provider === 'antigravity')
     + `</div>`
     + `<div data-chat-runtime-effort="${showIntelligence}" class="chat-input-toolbar-trailing flex min-w-0 items-center justify-end gap-1">`
     + (showSpeed ? speedToggleMarkup(speed) : '')

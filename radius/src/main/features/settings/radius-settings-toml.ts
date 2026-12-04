@@ -25,7 +25,7 @@ import {
  *   default_model = "claude-code/opus-4-8"
  *   effort = "xhigh"
  *   speed = "fast"
- *   permissions = "auto"   # manual | auto | full | bypass
+ *   permissions = "auto"   # manual | auto | edits | full | bypass
  *
  * Parsing is deliberately forgiving: unknown sections/keys are ignored and a
  * malformed file yields `null` rather than an error, because a typo in a

@@ -3,17 +3,24 @@ import type { AgentHarnessExtensionModule } from '@main/lib/agent-runtime/extens
 export const antigravityAgentHarnessExtensionModule: AgentHarnessExtensionModule = {
   activate(host, manifest) {
     host.requireCapability('chat.turn.start')
+    host.requireCapability('chat.turn.steer')
     host.requireCapability('chat.turn.abort')
     host.requireCapability('permissions.radius-ui')
     host.requireCapability('browser.dynamic-tools')
-    const catalog = manifest.runtimeCatalog
-    if (!catalog) throw new Error('Antigravity manifest is missing its runtime catalog.')
+    if (!manifest.runtimeCatalog) throw new Error('Antigravity manifest is missing its runtime catalog.')
+    const catalog = { ...manifest.runtimeCatalog, credentialSource: 'ambient' }
     return {
       id: manifest.id,
       provider: manifest.runtime.provider,
       rawAdapter: manifest.runtime.rawAdapter,
       metadata: { label: manifest.runtime.label, harness: manifest.runtime.harness },
-      models: { list: () => catalog },
+      models: {
+        list: () => catalog,
+        async fetch() {
+          const { fetchAntigravityModelCatalog } = await import('@main/lib/antigravity/runtime.ts')
+          return await fetchAntigravityModelCatalog(catalog)
+        },
+      },
       settings: {
         async status() {
           const { getAntigravityAuthStatus } = await import('@main/lib/antigravity/runtime.ts')
@@ -21,8 +28,12 @@ export const antigravityAgentHarnessExtensionModule: AgentHarnessExtensionModule
         },
         async execute({ actionId, signal }) {
           if (actionId !== 'antigravity.login') throw new Error('Unknown Antigravity settings action.')
-          const { runAntigravityLogin } = await import('@main/lib/antigravity/runtime.ts')
-          await runAntigravityLogin(signal)
+          const [{ runAntigravityLogin }, { antigravityCatalogFromModels }] = await Promise.all([
+            import('@main/lib/antigravity/runtime.ts'),
+            import('@main/lib/antigravity/model-catalog.ts'),
+          ])
+          const session = await runAntigravityLogin(signal)
+          return { modelCatalog: antigravityCatalogFromModels(catalog, session) ?? catalog }
         },
       },
       permissions: {
@@ -32,6 +43,10 @@ export const antigravityAgentHarnessExtensionModule: AgentHarnessExtensionModule
         },
       },
       turn: {
+        async steer(input) {
+          const { steerAntigravityTurn } = await import('@main/lib/antigravity/runner.ts')
+          await steerAntigravityTurn(input)
+        },
         async start(input) {
           const { runAntigravityTurn } = await import('@main/lib/antigravity/runner.ts')
           const { spawnAntigravityAcp, invalidateAntigravityAuthStatus } = await import('@main/lib/antigravity/runtime.ts')

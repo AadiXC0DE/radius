@@ -12,6 +12,7 @@ runtime:
     interleavedTools: all
 capabilities:
   - chat.turn.start
+  - chat.turn.steer
   - chat.turn.abort
   - permissions.radius-ui
   - browser.dynamic-tools
@@ -24,7 +25,7 @@ runtimeCatalog:
   defaultModel: antigravity-default
   chatModes: [agent]
   permissions:
-    unsupportedModes: [auto-approve, bypass]
+    unsupportedModes: [auto-approve]
   capabilities:
     images: true
     attachments: true

@@ -9,6 +9,7 @@ import {
   GitBranch,
   Hand,
   LoaderCircle,
+  PenLine,
   Plus,
   ShieldCheck,
   ShieldOff,
@@ -31,6 +32,8 @@ import {
 import { buildRadiusCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
+import { clampPermissionModeForRuntimeProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
+import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { connectPageFocus, pageFocus } from '../shared/page-focus'
 import {
@@ -96,6 +99,7 @@ import { RadiusLogoMark } from './components/RadiusLogoMark'
 import { WorktreeSetupStatus } from './components/worktree-setup-status'
 import { logNewtabSplitDebug, summarizeDebugElement } from './debug-log'
 import {
+  ANTIGRAVITY_PERMISSION_OPTIONS,
   PERMISSION_OPTIONS,
   chatModeForLabel,
   clampIntelligenceForModelId,
@@ -316,14 +320,16 @@ function revokeAttachedFilePreview(attachment: NewtabAttachedFile): void {
 }
 
 function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
-  switch (option) {
-    case 'Default permissions':
+  switch (permissionModeForLabel(option)) {
+    case 'default':
       return <Hand size={14} strokeWidth={1.8} />
-    case 'Ask every time':
+    case 'ask':
       return <ShieldQuestion size={14} strokeWidth={1.8} />
-    case 'Auto approve':
+    case 'auto-approve':
       return <ShieldCheck size={14} strokeWidth={1.8} />
-    case 'Bypass permissions':
+    case 'auto-accept-edits':
+      return <PenLine size={14} strokeWidth={1.8} />
+    case 'bypass':
       return <ShieldOff size={14} strokeWidth={1.8} />
   }
 }
@@ -549,8 +555,22 @@ export default function NewTab() {
     intelligenceLevel ?? defaultRuntimeSelection.intelligenceLevel,
   )
   const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed ?? defaultRuntimeSelection.speed)
-  const effectivePermissionLabel = permissionPick
+  const requestedPermissionLabel = permissionPick
     ?? permissionLabelForSetting(global.permissions)
+  const requestedPermissionMode = permissionModeForLabel(requestedPermissionLabel)
+  const antigravityOptions = newtabProvider === 'antigravity'
+    ? permissionOptionsForRuntimeProvider(newtabProvider)
+    : undefined
+  const permissionOptions = antigravityOptions
+    ? ANTIGRAVITY_PERMISSION_OPTIONS.filter(label => antigravityOptions.some(option => option.label === label))
+    : PERMISSION_OPTIONS
+  const permissionMode = antigravityOptions || requestedPermissionMode === 'auto-accept-edits'
+    ? clampPermissionModeForRuntimeProvider(newtabProvider, requestedPermissionMode)
+    : requestedPermissionMode
+  const effectivePermissionLabel = permissionOptions.find(label => permissionModeForLabel(label) === permissionMode)
+    ?? permissionOptions[0]
+  const permissionIcon = (label: PermissionOption) =>
+    antigravityOptions?.find(option => option.label === label)?.icon ?? renderPermissionOptionIcon(label)
   React.useEffect(() => {
     if (!permissionPickMatchesSetting(permissionPick, global.permissions)) return
     setPermissionPick(null)
@@ -1251,11 +1271,11 @@ export default function NewTab() {
 
                   <NewtabMenuAnchor
                     isOpen={activeMenu === 'permissions'}
-                    options={PERMISSION_OPTIONS}
+                    options={permissionOptions}
                     selectedValue={effectivePermissionLabel}
                     menuId="permissions"
                     portalOwnerId={portalOwnerId}
-                    getOptionIcon={renderPermissionOptionIcon}
+                    getOptionIcon={permissionIcon}
                     onSelect={selectPermission}
                   >
                     <button
@@ -1264,7 +1284,7 @@ export default function NewTab() {
                       onClick={() => toggleMenu('permissions')}
                       aria-expanded={activeMenu === 'permissions'}
                     >
-                      {renderPermissionOptionIcon(effectivePermissionLabel)}
+                      {permissionIcon(effectivePermissionLabel)}
                       <span className="newtab-control-label">{effectivePermissionLabel}</span>
                       <ChevronDown size={14} strokeWidth={1.8} />
                     </button>

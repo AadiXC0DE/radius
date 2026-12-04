@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { SessionUpdate, ToolCallUpdate } from '@agentclientprotocol/sdk'
-import type { AgentPermissionDecisionOption, AgentPermissionDecisionId, ToolMetadata } from '@inspector/chat-core'
+import type { AgentPermissionDecisionOption, AgentPermissionDecisionId, AgentPermissionRequest, ToolMetadata } from '@inspector/chat-core'
 import * as canonicalEvents from '@inspector/chat-core/agent/canonical-radius-events'
 import type { RuntimeAgentCanonicalEventInput, RuntimeAgentTurnStartInput } from '@main/lib/agent-runtime/extensions/types.ts'
 
@@ -15,6 +15,10 @@ export class AntigravityTranscript {
   private readonly tools = new Map<string, ToolCallUpdate>()
 
   constructor(private readonly input: RuntimeAgentTurnStartInput, private readonly runId: string) {}
+
+  trackedToolCall(toolCallId: string): ToolCallUpdate | undefined {
+    return this.tools.get(toolCallId)
+  }
 
   private emit(kind: RuntimeAgentCanonicalEventInput['kind'], payload: Record<string, unknown>,
     status?: RuntimeAgentCanonicalEventInput['status'], parentId?: string): void {
@@ -154,7 +158,9 @@ export class AntigravityTranscript {
     }
   }
 
-  requestPermission(tool: ToolCallUpdate, permissionId: string, decisions: AgentPermissionDecisionOption[]): void {
+  requestPermission(tool: ToolCallUpdate, permissionId: string, decisions: AgentPermissionDecisionOption[],
+    question?: AgentPermissionRequest,
+  ): void {
     this.closeThinking()
     this.closeMessage()
     const merged = { ...this.tools.get(tool.toolCallId), ...tool }
@@ -162,7 +168,7 @@ export class AntigravityTranscript {
     this.emit('permission.requested', {
       ...this.toolPayload(merged),
       permissionId,
-      request: {
+      request: question ?? {
         permissionId,
         requestId: this.input.requestId,
         provider: 'antigravity',

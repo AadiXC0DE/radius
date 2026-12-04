@@ -36,6 +36,7 @@ export {
   capabilitiesForRuntimeProvider,
   defaultModelForPiInferenceProvider,
   defaultModelForProvider,
+  clampPermissionModeForRuntimeProvider,
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
   credentialSourceForRuntimeModel,

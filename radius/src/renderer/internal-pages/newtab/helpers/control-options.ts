@@ -37,7 +37,9 @@ export const PERMISSION_OPTIONS = [
   'Bypass permissions',
 ] as const
 
-export type PermissionOption = typeof PERMISSION_OPTIONS[number]
+export const ANTIGRAVITY_PERMISSION_OPTIONS = ['Supervised', 'Auto-accept edits', 'Auto', 'Full access'] as const
+
+export type PermissionOption = typeof PERMISSION_OPTIONS[number] | typeof ANTIGRAVITY_PERMISSION_OPTIONS[number]
 export type ModeOption = 'Agent' | 'Plan'
 
 const PERMISSION_OPTION_TO_MODE: Record<PermissionOption, BrowserShellPermissionMode> = {
@@ -45,6 +47,10 @@ const PERMISSION_OPTION_TO_MODE: Record<PermissionOption, BrowserShellPermission
   'Ask every time': 'ask',
   'Auto approve': 'auto-approve',
   'Bypass permissions': 'bypass',
+  'Supervised': 'default',
+  'Auto-accept edits': 'auto-accept-edits',
+  'Auto': 'auto-approve',
+  'Full access': 'bypass',
 }
 
 export function permissionModeForLabel(label: PermissionOption): BrowserShellPermissionMode {
@@ -57,6 +63,7 @@ export function permissionLabelForMode(
   for (const option of PERMISSION_OPTIONS) {
     if (PERMISSION_OPTION_TO_MODE[option] === mode) return option
   }
+  if (mode === 'auto-accept-edits') return 'Auto-accept edits'
   return PERMISSION_OPTIONS[0]
 }
 
@@ -68,7 +75,7 @@ export function permissionPickMatchesSetting(
   pick: PermissionOption | null,
   setting?: string | null,
 ): boolean {
-  return pick !== null && pick === permissionLabelForSetting(setting)
+  return pick !== null && permissionModeForLabel(pick) === permissionModeForLabel(permissionLabelForSetting(setting))
 }
 
 const MODE_OPTION_TO_CHAT_MODE: Record<ModeOption, BrowserShellChatMode> = {

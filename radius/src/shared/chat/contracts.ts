@@ -133,7 +133,7 @@ export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
  *   layer is disabled too (Claude Code `bypassPermissions`, Codex
  *   `approvalPolicy: never` + `sandbox: danger-full-access`).
  */
-export type BrowserShellPermissionMode = 'auto-approve' | 'ask' | 'default' | 'bypass'
+export type BrowserShellPermissionMode = 'auto-approve' | 'auto-accept-edits' | 'ask' | 'default' | 'bypass'
 
 /**
  * User reply to a single permission prompt. Provider-agnostic.

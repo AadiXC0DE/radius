@@ -4,6 +4,7 @@ import type {
   BrowserShellRuntimeProvider,
 } from '../chat/contracts.ts'
 import type { BrowserShellChatCapabilities } from '../chat/capabilities.ts'
+import { isBrowserShellPermissionMode } from '../chat/agent-permission-settings.ts'
 import type { PiCodexIntelligenceLevel } from '../pi/codex-runtime-settings.ts'
 import {
   normalizeAgentHarnessSlashCommands,
@@ -196,9 +197,7 @@ function normalizePermissions(value: unknown): AgentHarnessRuntimePermissionCapa
   if (!isRecord(value)) return undefined
   const raw = value.unsupportedModes
   if (!Array.isArray(raw)) return undefined
-  const unsupportedModes = raw.filter((entry): entry is BrowserShellPermissionMode =>
-    entry === 'default' || entry === 'ask' || entry === 'auto-approve' || entry === 'bypass',
-  )
+  const unsupportedModes = raw.filter(isBrowserShellPermissionMode)
   return unsupportedModes.length > 0 ? { unsupportedModes: [...new Set(unsupportedModes)] } : undefined
 }
 

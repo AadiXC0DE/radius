@@ -11,11 +11,15 @@ import { browserToolMcpDescription, mcpCallToolResultFromToolResult } from '@mai
 
 const SERVER_NAME = 'radius_browser'
 
+function browserDefinitions(input: RuntimeAgentTurnStartInput) {
+  return createRadiusBrowserToolDefinitions(toRadiusBrowserHarnessContext(input.request, input.browserHarnessControlLease))
+}
+
 export async function startAntigravityBrowserMcp(input: RuntimeAgentTurnStartInput) {
-  const context = toRadiusBrowserHarnessContext(input.request, input.browserHarnessControlLease)
-  const definitions = createRadiusBrowserToolDefinitions(context)
+  let definitions = browserDefinitions(input)
   const mcp = new Server({ name: SERVER_NAME, version: '1' }, { capabilities: { tools: {} } })
   const lifetime = new AbortController()
+  let turnLifetime = new AbortController()
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: definitions.map((tool) => ({
       name: tool.name,
@@ -25,11 +29,12 @@ export async function startAntigravityBrowserMcp(input: RuntimeAgentTurnStartInp
   }))
   mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const definition = definitions.find((tool) => tool.name === params.name)
-    if (!definition || lifetime.signal.aborted) {
+    const signal = AbortSignal.any([lifetime.signal, turnLifetime.signal])
+    if (!definition || signal.aborted) {
       return { isError: true, content: [{ type: 'text', text: 'Radius browser tool is unavailable.' }] }
     }
     const args = definition.prepareArguments(params.arguments ?? {})
-    return mcpCallToolResultFromToolResult(await definition.execute(randomUUID(), args, lifetime.signal))
+    return mcpCallToolResultFromToolResult(await definition.execute(randomUUID(), args, signal))
   })
   const path = '/' + randomUUID()
   const transport = new StreamableHTTPServerTransport({
@@ -61,6 +66,12 @@ export async function startAntigravityBrowserMcp(input: RuntimeAgentTurnStartInp
     host = `127.0.0.1:${address.port}`
     return {
       server: { type: 'http' as const, name: SERVER_NAME, url: `http://${host}${path}`, headers: [] },
+      attach(input: RuntimeAgentTurnStartInput) {
+        turnLifetime.abort()
+        turnLifetime = new AbortController()
+        definitions = browserDefinitions(input)
+      },
+      detach() { turnLifetime.abort() },
       async close() {
         lifetime.abort()
         http.close()

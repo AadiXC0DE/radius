@@ -5,8 +5,10 @@ import { app } from 'electron'
 import { runAcpLogin } from '@main/lib/agent-runtime/acp-login.ts'
 import type { RuntimeAgentSettingsStatus } from '@main/lib/agent-runtime/extensions/types.ts'
 import { ensureAgentRuntimeReadyForProvider } from '@main/lib/agent-runtime/runtime-provisioner.ts'
+import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog.ts'
 
 import { launchAntigravityAcp } from './launch.ts'
+import { discoverAntigravityModels, type AntigravitySessionCatalog } from './model-catalog.ts'
 
 const PROJECT_AUTH_VARIABLES = [
   'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
@@ -49,9 +51,15 @@ export async function spawnAntigravityAcp(cwd: string, environment?: NodeJS.Proc
   return launchAntigravityAcp(executable, cwd, profileDirectory(), env, signal)
 }
 
-export async function runAntigravityLogin(signal?: AbortSignal): Promise<void> {
+export function fetchAntigravityModelCatalog(catalog: AgentHarnessRuntimeProviderModelCatalog) {
+  const cwd = profileDirectory()
+  return discoverAntigravityModels(catalog, cwd, signal => spawnAntigravityAcp(cwd, undefined, signal))
+}
+
+export async function runAntigravityLogin(signal?: AbortSignal): Promise<AntigravitySessionCatalog | undefined> {
   const cwd = profileDirectory()
   await mkdir(cwd, { recursive: true, mode: 0o700 })
+  let configuration: AntigravitySessionCatalog | undefined
   await runAcpLogin({
     label: 'Antigravity',
     signal,
@@ -65,8 +73,10 @@ export async function runAntigravityLogin(signal?: AbortSignal): Promise<void> {
     async verify(acp) {
       const session = await acp.newSession({ cwd, mcpServers: [] })
       if (!session.sessionId) throw new Error('Antigravity signed in, but could not start a chat session.')
+      configuration = { models: session.models, configOptions: session.configOptions, modes: session.modes }
     },
   })
   signal?.throwIfAborted()
   await writeFile(verifiedSignInPath(), '', { mode: 0o600 })
+  return configuration
 }

@@ -7,11 +7,12 @@ import type { BrowserShellPermissionMode } from './contracts'
  * are kept separate so the hand-edited TOML reads as policy ("manual") while
  * the runtime keeps its historical mode ids ("ask").
  */
-export type AgentPermissionSetting = 'manual' | 'auto' | 'full' | 'bypass'
+export type AgentPermissionSetting = 'manual' | 'auto' | 'edits' | 'full' | 'bypass'
 
 export const AGENT_PERMISSION_SETTINGS: readonly AgentPermissionSetting[] = [
   'manual',
   'auto',
+  'edits',
   'full',
   'bypass',
 ]
@@ -19,6 +20,7 @@ export const AGENT_PERMISSION_SETTINGS: readonly AgentPermissionSetting[] = [
 const SETTING_TO_MODE: Record<AgentPermissionSetting, BrowserShellPermissionMode> = {
   manual: 'ask',
   auto: 'default',
+  edits: 'auto-accept-edits',
   full: 'auto-approve',
   bypass: 'bypass',
 }
@@ -26,6 +28,7 @@ const SETTING_TO_MODE: Record<AgentPermissionSetting, BrowserShellPermissionMode
 const MODE_TO_SETTING: Record<BrowserShellPermissionMode, AgentPermissionSetting> = {
   'ask': 'manual',
   'default': 'auto',
+  'auto-accept-edits': 'edits',
   'auto-approve': 'full',
   'bypass': 'bypass',
 }
@@ -36,7 +39,8 @@ export function isAgentPermissionSetting(value: unknown): value is AgentPermissi
 }
 
 export function isBrowserShellPermissionMode(value: unknown): value is BrowserShellPermissionMode {
-  return value === 'auto-approve' || value === 'ask' || value === 'default' || value === 'bypass'
+  return value === 'auto-approve' || value === 'auto-accept-edits'
+    || value === 'ask' || value === 'default' || value === 'bypass'
 }
 
 export function permissionModeFromAgentPermissionSetting(
