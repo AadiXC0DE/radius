@@ -66,6 +66,22 @@ let updateInstallInFlight: Promise<BrowserShellUpdateActionResult> | null = null
 let armUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardArm | null = null
 let disarmUpdateRestartWindowCloseGuard: UpdateRestartWindowCloseGuardDisarm | null = null
 let closeWindowsBeforeBrowserShellUpdateInstall: (() => Promise<boolean>) | null = null
+// Intent belongs to an operation, not the last caller or the SDK's `manual`
+// hint (the SDK also uses that hint for automatic download failures).
+let downloadRequest: {
+  userInitiated: boolean
+  result: Promise<BrowserShellUpdateActionResult>
+} | null = null
+let explicitCheckRequests = 0
+let installPresentationRequest: { userInitiated: boolean } | null = null
+const explicitInstallErrors = new WeakSet<ReleaseKitElectronUpdateState>()
+
+function syncUpdateProgressPresentation(next: BrowserShellUpdateState): void {
+  syncUpdateProgressWindow(next, {
+    showProgress: downloadRequest?.userInitiated === true ||
+      (next.status === 'installing' && installPresentationRequest?.userInitiated === true) || next.forced === true,
+  })
+}
 
 function logRadiusUpdateDebug(message: string, metadata?: unknown): void {
   if (!updateDebugLoggingEnabled) return
@@ -142,7 +158,7 @@ function syncControllerState(next: ReleaseKitElectronUpdateState): BrowserShellU
     cancelPreparedBrowserShellUpdate()
   }
   if (app.isReady()) autoUpdater.autoInstallOnAppQuit = getNativeSettingsPreferences().updateAutomatically
-  syncUpdateProgressWindow(state)
+  syncUpdateProgressPresentation(state)
   broadcastState(state)
   for (const listener of stateListeners) {
     try {
@@ -195,7 +211,18 @@ const releaseKitUpdates = createReleaseKitElectronProductUpdates(radiusReleaseKi
     }
   },
   ui: {
-    onPrompt: (next, options) => maybeShowNativeUpdatePrompt(withRadiusUpdateState(next), options),
+    onPrompt: (next, options) => {
+      // Optional errors/results are presented by their explicit caller below.
+      // A concurrent Check must not turn a background download failure into a
+      // user-initiated dialog. Forced policy prompts retain their own authority.
+      const forced = next.forced === true || next.status === 'forced-update-required'
+      if (explicitInstallErrors.delete(next)) {
+        maybeShowNativeUpdatePrompt(withRadiusUpdateState(next), { manual: true })
+        return
+      }
+      if (!forced && (options?.manual || downloadRequest || explicitCheckRequests)) return
+      maybeShowNativeUpdatePrompt(withRadiusUpdateState(next), options)
+    },
   },
   onState: syncControllerState,
   logger: console,
@@ -426,7 +453,12 @@ export async function checkForBrowserShellUpdatesManually(options: {
     options,
     state,
   })
-  return toRadiusActionResult(await observeOperation('update.check', () => releaseKitUpdates.checkManually(options)))
+  explicitCheckRequests++
+  try {
+    const result = toRadiusActionResult(await observeOperation('update.check', () => releaseKitUpdates.checkManually({ showNativePrompt: false })))
+    if (options.showNativePrompt !== false) maybeShowNativeUpdatePrompt(result.state, { manual: true })
+    return result
+  } finally { explicitCheckRequests-- }
 }
 
 export async function setBrowserShellUpdateChannel(
@@ -438,7 +470,12 @@ export async function setBrowserShellUpdateChannel(
     options,
     state,
   })
-  return toRadiusActionResult(await releaseKitUpdates.setChannel(channel, options))
+  explicitCheckRequests++
+  try {
+    const result = toRadiusActionResult(await releaseKitUpdates.setChannel(channel, { showNativePrompt: false }))
+    if (options.showNativePrompt !== false) maybeShowNativeUpdatePrompt(result.state, { manual: true })
+    return result
+  } finally { explicitCheckRequests-- }
 }
 
 async function prepareBrowserShellUpdateInstall(targetVersion?: string): Promise<boolean | void> {
@@ -456,39 +493,64 @@ async function prepareBrowserShellUpdateInstall(targetVersion?: string): Promise
   }
 }
 
-function updateStateCanInstall(next: ReleaseKitElectronUpdateState): boolean {
+function updateStateCanInstall(next: Pick<BrowserShellUpdateState, 'status' | 'canInstall'>): boolean {
   return next.canInstall === true ||
     next.status === 'ready-to-install' ||
     next.status === 'downloaded'
 }
 
-function installPreparedBrowserShellUpdate(): BrowserShellUpdateActionResult {
+function installPreparedBrowserShellUpdate(userInitiated: boolean): BrowserShellUpdateActionResult {
+  // The SDK settles this exact attempt after cancellation/failure (including
+  // async integrity recovery). Display-state checks cannot end its ownership.
+  const request = { userInitiated }
+  installPresentationRequest = request
   try {
     if (!disarmUpdateRestartWindowCloseGuard) {
       disarmUpdateRestartWindowCloseGuard = armUpdateRestartWindowCloseGuard?.() ?? null
     }
-    const result = toRadiusActionResult(releaseKitUpdates.install())
+    const result = toRadiusActionResult(releaseKitUpdates.install({ onSettled: next => {
+      if (installPresentationRequest !== request) return
+      installPresentationRequest = null
+      if (request.userInitiated && next.error) explicitInstallErrors.add(next)
+      syncUpdateProgressPresentation(state)
+    } }))
     if (!result.ok || shouldDisarmUpdateRestartWindowCloseGuard(result.state)) {
+      if (installPresentationRequest === request) installPresentationRequest = null
       cancelPreparedBrowserShellUpdate()
     }
     return result
   } catch (error) {
+    if (installPresentationRequest === request) installPresentationRequest = null
     cancelPreparedBrowserShellUpdate()
     throw error
   }
 }
 
 export async function downloadBrowserShellUpdate(
-  options: { installAfterDownload?: boolean } = { installAfterDownload: true },
+  options: { installAfterDownload?: boolean; intent?: 'user' | 'background' } = {},
 ): Promise<BrowserShellUpdateActionResult> {
   const installAfterDownload = options.installAfterDownload !== false
-  if (!installAfterDownload) {
-    return toRadiusActionResult(await observeOperation('update.download', () => releaseKitUpdates.download({ installAfterDownload: false })))
+  const userInitiated = options.intent !== 'background'
+  if (!downloadRequest) {
+    // Set ownership before calling the SDK, which can publish synchronously.
+    const request = { userInitiated, result: Promise.resolve().then(async (): Promise<BrowserShellUpdateActionResult> => {
+      const result = toRadiusActionResult(await observeOperation('update.download', () => releaseKitUpdates.download({ installAfterDownload: false })))
+      if (!result.ok && request.userInitiated) maybeShowNativeUpdatePrompt(result.state, { manual: true })
+      return result
+    }).finally(() => {
+      if (downloadRequest === request) downloadRequest = null
+      syncUpdateProgressPresentation(state)
+    }) }
+    downloadRequest = request
+  } else if (userInitiated) {
+    // Promote an existing background transfer. A background join can never
+    // demote it, and every caller waits for the same actual download result.
+    downloadRequest.userInitiated = true
   }
-
-  const downloadResult = await observeOperation('update.download', () => releaseKitUpdates.download({ installAfterDownload: false }))
-  if (!downloadResult.ok || !updateStateCanInstall(downloadResult.state)) {
-    return toRadiusActionResult(downloadResult)
+  syncUpdateProgressPresentation(state)
+  const downloadResult = await downloadRequest.result
+  if (!installAfterDownload || !downloadResult.ok || !updateStateCanInstall(downloadResult.state)) {
+    return downloadResult
   }
 
   return installBrowserShellUpdate()
@@ -522,7 +584,7 @@ export function installBrowserShellUpdate(options: { automatic?: boolean } = {})
       cancelPreparedBrowserShellUpdate()
       return { ok: false, state, error: 'Automatic restart deferred while Radius is in use.' }
     }
-    return installPreparedBrowserShellUpdate()
+    return installPreparedBrowserShellUpdate(options.automatic !== true)
   }).finally(() => { updateInstallInFlight = null })
   return updateInstallInFlight
 }
@@ -590,21 +652,21 @@ export function showBrowserShellDevUpdateProgressWindowPreview(): void {
     canInstall: false,
   }
 
-  syncUpdateProgressWindow(previewState)
+  syncUpdateProgressWindow(previewState, { showProgress: true })
   devUpdateProgressPreviewTimers.push(
     setTimeout(() => {
       syncUpdateProgressWindow({
         ...previewState,
         progress: 38,
         message: 'Downloading update 38%',
-      })
+      }, { showProgress: true })
     }, 900),
     setTimeout(() => {
       syncUpdateProgressWindow({
         ...previewState,
         progress: 82,
         message: 'Downloading update 82%',
-      })
+      }, { showProgress: true })
     }, 1800),
     setTimeout(() => {
       syncUpdateProgressWindow({
@@ -612,10 +674,10 @@ export function showBrowserShellDevUpdateProgressWindowPreview(): void {
         status: 'installing',
         progress: 100,
         message: 'Installing update',
-      })
+      }, { showProgress: true })
     }, 2900),
     setTimeout(() => {
-      syncUpdateProgressWindow(state)
+      syncUpdateProgressPresentation(state)
       devUpdateProgressPreviewTimers = []
     }, 5200),
   )
@@ -661,7 +723,7 @@ async function processAutomaticUpdate(): Promise<void> {
   try {
     if (state.canDownload && automaticDownloadAttempt !== version && state.status !== 'downloading') {
       automaticDownloadAttempt = version
-      await downloadBrowserShellUpdate({ installAfterDownload: false })
+      await downloadBrowserShellUpdate({ installAfterDownload: false, intent: 'background' })
     } else if (automaticInstallAttempt !== version && mayInstallAutomatically({ enabled, idleSeconds,
       busy: !canInstallAutomatically(), canInstall: state.canInstall === true && !state.installInProgress })) {
       automaticInstallAttempt = version

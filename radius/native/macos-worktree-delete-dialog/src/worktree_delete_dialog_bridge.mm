@@ -588,6 +588,12 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, strong) NSArray<NSView*>* focusableControls;
 @property(nonatomic, assign) BOOL resolved;
 @property(nonatomic, assign) BOOL persistentActions;
+@property(nonatomic, assign) BOOL stableRestartPresentation;
+@property(nonatomic, weak) NSTextField* restartTitle;
+@property(nonatomic, weak) NSTextField* restartDetail;
+@property(nonatomic, weak) NSScrollView* restartDetailScroll;
+@property(nonatomic, weak) BSWorktreeDialogButton* restartCancel;
+@property(nonatomic, weak) NSResponder* restartPendingResponder;
 @property(nonatomic, assign) BOOL actionPending;
 @property(nonatomic, assign) NSInteger actionRevision;
 @property(nonatomic, assign) BOOL dark;
@@ -618,6 +624,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, strong) id parentResizeObserver;
 - (void)resolveWithDecision:(NSString*)decision;
 - (void)resolveWithDecision:(NSString*)decision value:(NSString*)value;
+- (void)beginPersistentAction;
 - (void)closeWithoutCallback;
 - (void)setAccessibilityVisible:(BOOL)visible;
 - (void)updateInputAppearanceFocused:(BOOL)focused;
@@ -743,14 +750,24 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
   [self resolveWithDecision:decision value:nil];
 }
 
+- (void)beginPersistentAction {
+  self.actionPending = YES;
+  NSResponder* responder = self.parentWindow.firstResponder;
+  if (self.stableRestartPresentation &&
+      (responder == self.primaryButton || responder == self.restartCancel)) {
+    self.restartPendingResponder = responder;
+    [self.parentWindow makeFirstResponder:self.overlayView];
+  }
+  for (NSButton* button in self.actionButtons) button.enabled = NO;
+}
+
 - (void)resolveWithDecision:(NSString*)decision value:(NSString*)value {
   if (self.resolved) return;
   // Restart is one persistent modal: buttons report actions without dismissing
   // its scrim or returning focus to a tab between asynchronous phases.
   if (self.persistentActions && ![decision isEqualToString:@"dismiss"]) {
     if (self.actionPending || !self.tsfn) return;
-    self.actionPending = YES;
-    for (NSButton* button in self.actionButtons) button.enabled = NO;
+    [self beginPersistentAction];
     NSData* data = [NSJSONSerialization dataWithJSONObject:
         @{@"decision" : decision, @"revision" : @(self.actionRevision)}
                                                    options:0
@@ -1569,11 +1586,15 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                               ? 500.0
                               : 420.0;
   const CGFloat padding = settingsModalStyle ? RadiusDialogStyle::padding : 20.0;
-  const CGFloat topPadding = settingsModalStyle ? RadiusDialogStyle::topPadding : padding;
+  const CGFloat topPadding = session.stableRestartPresentation ? padding
+                             : settingsModalStyle              ? RadiusDialogStyle::topPadding
+                                                               : padding;
   const CGFloat closeSize = 28.0;
   const CGFloat inputHeight = settingsModalStyle ? 36.0 : 40.0;
   const CGFloat buttonHeight = settingsModalStyle ? RadiusDialogStyle::buttonHeight : 32.0;
-  const CGFloat bottomPadding = settingsModalStyle ? RadiusDialogStyle::bottomPadding : padding;
+  const CGFloat bottomPadding = session.stableRestartPresentation ? padding
+                                : settingsModalStyle              ? RadiusDialogStyle::bottomPadding
+                                                                  : padding;
   const CGFloat contentWidth = cardWidth - (padding * 2.0);
   NSFont* titleFont =
     [NSFont systemFontOfSize:settingsModalStyle ? 16.0 : 19.0
@@ -1587,8 +1608,12 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                          : contentWidth - closeSize - 12.0;
   CGFloat titleHeight = settingsModalStyle ? 20.0 : 24.0;
   CGFloat detailY = topPadding + titleHeight +
-                    (settingsModalStyle ? 22.0 : 7.0);
-  CGFloat measuredDetailHeight = TextHeight(detail, detailFont, contentWidth);
+                    (session.stableRestartPresentation ? 12.0 : settingsModalStyle ? 22.0
+                                                                                   : 7.0);
+  // Measure at the actual document width, including the restart scroll gutter.
+  // Fit the initial warning; later native updates retain this bounded geometry.
+  CGFloat measuredDetailHeight = TextHeight(detail, detailFont,
+    session.stableRestartPresentation ? contentWidth - 16.0 : contentWidth);
   CGFloat detailHeight =
     detail.length == 0
       ? 0.0
@@ -1622,7 +1647,8 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                              : hasTechnicalDetails
                                ? technicalDetailsToggleY +
                                    technicalDetailsToggleHeight + 12.0
-                               : contentBottom + (settingsModalStyle ? 28.0 : 16.0);
+                               : contentBottom + (session.stableRestartPresentation ? 20.0 : settingsModalStyle ? 28.0
+                                                                                                                : 16.0);
   CGFloat formY = contentBottom + 20.0;
   CGFloat formBottom = formY + MIN(fields.count, 4u) * 66.0;
   if (choices) formBottom += 48.0;
@@ -1662,13 +1688,14 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   titleLabel.frame =
     NSMakeRect(padding, topPadding, titleWidth, titleHeight);
   [card addSubview:titleLabel];
+  if (session.stableRestartPresentation) session.restartTitle = titleLabel;
 
   if (detailHeight > 0.0) {
     NSTextField* detailLabel =
       Label(detail, detailFont, DetailColor(dark), YES);
     detailLabel.selectable = YES;
     detailLabel.refusesFirstResponder = NO;
-    if (measuredDetailHeight > detailHeight) {
+    if (session.stableRestartPresentation || measuredDetailHeight > detailHeight) {
       NSScrollView* detailScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(padding, detailY, contentWidth, detailHeight)];
       detailScroll.drawsBackground = NO;
       detailScroll.hasVerticalScroller = YES;
@@ -1680,6 +1707,10 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
       [document addSubview:detailLabel];
       detailScroll.documentView = document;
       [card addSubview:detailScroll];
+      if (session.stableRestartPresentation) {
+        session.restartDetail = detailLabel;
+        session.restartDetailScroll = detailScroll;
+      }
     } else {
       detailLabel.frame = NSMakeRect(padding, detailY, contentWidth, detailHeight);
       [card addSubview:detailLabel];
@@ -1970,7 +2001,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
                               cancelShortcut, YES, settingsModalStyle ? 110.0 : 76.0)
                           : 0.0;
   const NSInteger secondaryButtonCount = session.hasSecondary ? 1 : 0;
-  const NSInteger cancelButtonCount = session.hasCancel ? 1 : 0;
+  const NSInteger cancelButtonCount = session.hasCancel || session.stableRestartPresentation ? 1 : 0;
   const CGFloat gap = 12.0;
   CGFloat actionWidth = primaryWidth + secondaryWidth + cancelWidth +
                         gap * (secondaryButtonCount + cancelButtonCount);
@@ -1985,7 +2016,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   CGFloat nextButtonX = cardWidth - padding - actionWidth;
   NSMutableArray<NSButton*>* actionButtons = [[NSMutableArray alloc] init];
 
-  if (session.hasCancel) {
+  if (session.hasCancel || session.stableRestartPresentation) {
     NSButton* cancelButton = StyledButton(
       cancelLabel, session, @selector(cancelClicked:),
       NSMakeRect(nextButtonX, collapsedActionY, cancelWidth, buttonHeight),
@@ -2005,6 +2036,11 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     }
     [card addSubview:cancelButton];
     [actionButtons addObject:cancelButton];
+    if (session.stableRestartPresentation) {
+      session.restartCancel = (BSWorktreeDialogButton*)cancelButton;
+      cancelButton.hidden = !session.hasCancel;
+      cancelButton.enabled = session.hasCancel;
+    }
     if ([defaultAction isEqualToString:@"cancel"]) session.defaultButton = cancelButton;
     nextButtonX += cancelWidth + gap;
   }
@@ -2212,6 +2248,8 @@ bool ShowDialogImpl(NSString* promptId,
     [[BSWorktreeDeleteDialogSession alloc] init];
   session.promptId = promptId;
   session.persistentActions = BoolFromPayload(payload, @"persistentActions", NO);
+  session.stableRestartPresentation = session.persistentActions &&
+                                      BoolFromPayload(payload, @"stableRestartPresentation", NO);
   session.parentWindow = parentWindow;
   session.sourceView = sourceView;
   session.containerView = containerView;
@@ -2281,6 +2319,64 @@ bool HideDialogImpl(NSString* promptId) {
 bool UpdateDialogImpl(NSString* promptId, NSDictionary* payload) {
   BSWorktreeDeleteDialogSession* session = WorktreeDialogSessions()[promptId];
   if (!session || session.resolved || !session.persistentActions || !payload) return false;
+  if (session.stableRestartPresentation) {
+    // Do not replace the card/controls or overwrite the original focus-return
+    // target on every phase. In-flight actions remain revision fenced.
+    NSResponder* responder = session.parentWindow.firstResponder;
+    const BOOL restorePending = responder == session.overlayView && session.restartPendingResponder;
+    if (restorePending) responder = session.restartPendingResponder;
+    session.restartPendingResponder = nil;
+    session.actionRevision = [payload[@"actionRevision"] integerValue];
+    session.actionPending = NO;
+    NSString* title = StringFromPayload(payload, @"title", @"Restart Radius");
+    NSString* detail = StringFromPayload(payload, @"detail", @"");
+    session.restartTitle.stringValue = title;
+    session.overlayView.accessibilityLabel = title;
+    if (![session.restartDetail.stringValue isEqualToString:detail]) {
+      session.restartDetail.stringValue = detail;
+      const CGFloat width = session.restartDetail.frame.size.width;
+      const CGFloat height = MAX(session.restartDetailScroll.bounds.size.height,
+        TextHeight(detail, session.restartDetail.font, width));
+      session.restartDetail.frame = NSMakeRect(0, 0, width, height);
+      session.restartDetailScroll.documentView.frame = NSMakeRect(0, 0, width, height);
+      [session.restartDetailScroll.contentView scrollToPoint:NSZeroPoint];
+      [session.restartDetailScroll reflectScrolledClipView:session.restartDetailScroll.contentView];
+    }
+    NSString* cancelLabel = StringFromPayload(payload, @"cancelLabel", @"");
+    session.hasCancel = cancelLabel.length > 0;
+    session.restartCancel.labelText = cancelLabel;
+    session.restartCancel.hidden = !session.hasCancel;
+    session.restartCancel.enabled = session.hasCancel;
+    const BOOL defaultCancel = session.hasCancel &&
+                               [StringFromPayload(payload, @"defaultAction", @"primary") isEqualToString:@"cancel"];
+    session.restartCancel.shortcutText = defaultCancel ? @"esc / ↵" : @"esc";
+    BSWorktreeDialogButton* primary = (BSWorktreeDialogButton*)session.primaryButton;
+    primary.labelText = StringFromPayload(payload, @"primaryLabel", @"");
+    primary.enabled = BoolFromPayload(payload, @"primaryEnabled", YES);
+    primary.shortcutText = defaultCancel ? @"" : @"↵";
+    const BOOL danger = IsDangerPayload(payload);
+    NSColor* fill = !primary.enabled ? DisabledPrimaryButtonBackground(session.dark)
+                    : danger         ? DangerButtonBackground()
+                                     : PrimaryButtonBackground(session.dark);
+    NSColor* text = !primary.enabled ? DisabledPrimaryButtonText(session.dark)
+                    : danger         ? NSColor.whiteColor
+                                     : PrimaryButtonText(session.dark);
+    primary.normalFill = fill;
+    primary.hoverFill = [fill blendedColorWithFraction:0.10 ofColor:text];
+    primary.normalTextColor = primary.hoverTextColor = text;
+    [primary updateAppearanceIncludingDisabled];
+    session.defaultButton = defaultCancel ? session.restartCancel : primary;
+    if ((responder == session.restartCancel && !session.hasCancel) ||
+        (responder == primary && !primary.enabled)) {
+      [session.parentWindow makeFirstResponder:session.defaultButton.enabled
+                                                 ? (NSResponder*)session.defaultButton
+                                                 : session.overlayView];
+    } else if (restorePending) {
+      [session.parentWindow makeFirstResponder:responder];
+    }
+    NSAccessibilityPostNotification(session.overlayView, NSAccessibilityLayoutChangedNotification);
+    return true;
+  }
   [session.parentWindow makeFirstResponder:nil];
   [session.overlayView.cardView removeFromSuperview];
   session.defaultButton = nil;

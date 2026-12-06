@@ -200,9 +200,12 @@ function closeProgressWindow(options: { preservePendingState?: boolean } = {}): 
   progressWindow = null
 }
 
-export function syncUpdateProgressWindow(state: BrowserShellUpdateState): void {
+export function syncUpdateProgressWindow(
+  state: BrowserShellUpdateState,
+  options: { showProgress: boolean } = { showProgress: false },
+): void {
   if (suppressed) return
-  const shouldShow = state.status === 'downloading' || state.status === 'installing'
+  const shouldShow = options.showProgress && (state.status === 'downloading' || state.status === 'installing')
   if (!shouldShow) {
     closeProgressWindow()
     return

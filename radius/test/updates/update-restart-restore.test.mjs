@@ -231,12 +231,12 @@ test('rejected install then profile switch restores the latest profile on ordina
   assert.equal(h.prepareCount, 0, 'an unavailable update must not prepare a restart snapshot')
 })
 
-test('a failed Space flush prevents installation and leaves no restart marker', async t => {
+test('a failed Space flush preserves the last saved snapshot and does not veto restart', async t => {
   const h = harness(t, { ready: true, flushAccepted: false })
-  await assert.rejects(h.controller.installBrowserShellUpdate(), /could not save every Space/)
-  assert.equal(h.installCount, 0)
-  assert.equal(existsSync(h.intentPath), false)
-  assert.equal(h.guarded, false)
+  assert.equal((await h.controller.installBrowserShellUpdate()).ok, true)
+  assert.equal(h.installCount, 1)
+  assert.equal(existsSync(h.intentPath), true)
+  assert.equal(h.guarded, true)
 })
 
 test('installer rejection after preparation cancels the restore snapshot and close guard', async t => {

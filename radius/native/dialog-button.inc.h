@@ -20,6 +20,9 @@
 @property(nonatomic, assign) BOOL shortcutBadge;
 @property(nonatomic, assign) BOOL darkAppearance;
 - (void)updateAppearance;
+// Explicit presentation owners can refresh disabled controls without enabling
+// them or changing focus. Existing callers retain their disabled-style policy.
+- (void)updateAppearanceIncludingDisabled;
 @end
 
 @implementation RADIUS_DIALOG_BUTTON_CLASS
@@ -257,11 +260,17 @@
 }
 
 - (void)updateAppearance {
-  if (!self.layer || !self.enabled) return;
-  NSColor* fill = self.hovering && self.hoverFill ? self.hoverFill
-                                                  : self.normalFill;
+  if (!self.enabled) return;
+  [self updateAppearanceIncludingDisabled];
+}
+
+- (void)updateAppearanceIncludingDisabled {
+  if (!self.layer) return;
+  const BOOL hover = self.enabled && self.hovering;
+  NSColor* fill = hover && self.hoverFill ? self.hoverFill
+                                          : self.normalFill;
   self.layer.backgroundColor = (fill ?: NSColor.clearColor).CGColor;
-  NSColor* textColor = self.hovering && self.hoverTextColor
+  NSColor* textColor = hover && self.hoverTextColor
                          ? self.hoverTextColor
                          : self.normalTextColor;
   self.contentTintColor = textColor ?: NSColor.labelColor;
@@ -278,7 +287,7 @@
                                                   weight:self.labelWeight],
           NSParagraphStyleAttributeName : paragraphStyle,
         }];
-  NSColor* borderColor = self.hovering && self.hoverBorderColor
+  NSColor* borderColor = hover && self.hoverBorderColor
                            ? self.hoverBorderColor
                            : self.normalBorderColor;
   self.layer.borderColor = (borderColor ?: NSColor.clearColor).CGColor;

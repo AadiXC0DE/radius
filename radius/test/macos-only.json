@@ -117,6 +117,7 @@
     "test/terminal/terminal-drop-radius-e2e.test.mjs",
     "test/terminal/terminal-subscription-lifecycle-electron.test.mjs",
     "test/terminal/terminal-theme-electron.test.mjs",
+    "test/updates/restart-presentation-native.test.mjs",
     "test/updates/update-restart-restore.test.mjs",
     "test/windows/app-quit-lifecycle-electron.test.mjs",
     "test/windows/packaged-close-update-radius-e2e.test.mjs",

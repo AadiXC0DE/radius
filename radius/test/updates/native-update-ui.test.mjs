@@ -1,8 +1,44 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
+
+test('install capability predicate accepts actual Radius and SDK state types', () => {
+  const parse = path => ts.createSourceFile(path, readFileSync(new URL(path, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
+  const controller = parse('../../src/main/lib/updates/update-controller.ts')
+  const sdk = parse('../../../release-kit/packages/desktop-updates/src/electron.ts')
+  const declaration = (source, name) => {
+    const node = source.statements.find(node => node.name?.text === name)
+    assert(node, `Missing production declaration: ${name}`)
+    return node.getText(source)
+  }
+  const file = fileURLToPath(new URL('./__install-state-contract__.ts', import.meta.url))
+  const code = `
+    import type { BrowserShellUpdateState } from '../../src/shared/updates/contracts'
+    import type { DesktopUpdateChannel, DesktopUpdatePolicyResponse, ReleaseKitBuildMetadata } from '@sandbox-technologies/release-kit/desktop'
+    ${declaration(sdk, 'ReleaseKitElectronUpdateStatus')}
+    ${declaration(sdk, 'ReleaseKitElectronUpdateState')}
+    ${declaration(controller, 'updateStateCanInstall')}
+    declare const radiusState: BrowserShellUpdateState
+    declare const sdkState: ReleaseKitElectronUpdateState
+    updateStateCanInstall(radiusState)
+    updateStateCanInstall(sdkState)
+    updateStateCanInstall({ status: 'idle' })
+  `
+  const options = { noEmit: true, strict: true, types: [], target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    paths: { '@sandbox-technologies/release-kit/desktop': [fileURLToPath(new URL('../../../release-kit/packages/desktop-updates/src/index.ts', import.meta.url))] } }
+  const host = ts.createCompilerHost(options)
+  const getSourceFile = host.getSourceFile.bind(host)
+  host.getSourceFile = (name, ...args) => name === file
+    ? ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true)
+    : getSourceFile(name, ...args)
+  const diagnostics = ts.getPreEmitDiagnostics(ts.createProgram([file], options, host))
+  assert.deepEqual(diagnostics.map(d => `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`), [])
+})
 
 function loadModule(path, mocks = {}, platform = 'darwin') {
   const source = readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8')
@@ -181,10 +217,12 @@ test('native progress refresh avoids auth probes and slow snapshots cannot rewin
   assert.equal(closed, true)
 })
 
-function controllerHarness(initial = state(), runtime = { enabled: false, idleSeconds: 0 }, { telemetryDisabled = false } = {}) {
+function controllerHarness(initial = state(), runtime = { enabled: false, idleSeconds: 0 }, { telemetryDisabled = false, ready = false, download, check } = {}) {
   let current = initial
   let options
+  let settleInstall
   const calls = []
+  const progress = [], prompts = []
   const publish = (patch) => {
     current = { ...current, ...patch }
     options.onState(current)
@@ -196,32 +234,37 @@ function controllerHarness(initial = state(), runtime = { enabled: false, idleSe
     start() {},
     async checkManually(input) {
       calls.push(['check', input])
+      if (check) return check({ publish, result, prompt: patch => options.ui.onPrompt({ ...current, ...patch }, { manual: true }) })
       publish({ status: 'checking' })
       publish({ status: 'update-available', canDownload: true, version: '0.1.90-nightly.5' })
       return result()
     },
     async download(input) {
       calls.push(['download', input])
+      if (download) return download({ publish, result, prompt: patch => options.ui.onPrompt({ ...current, ...patch }, { manual: true }) })
       publish({ status: 'downloading', canDownload: false })
       publish({ status: 'ready-to-install', canInstall: true })
       return result()
     },
-    install() {
+    install(input) {
+      settleInstall = input?.onSettled
       calls.push(['install'])
-      publish({ status: 'installing', canInstall: false })
+      publish({ status: 'installing', canInstall: false, installInProgress: true })
       return result()
     },
   }
   const controller = loadModule('main/lib/updates/update-controller.ts', {
     electron: {
-      app: { getVersion: () => current.currentVersion, isReady: () => false, once() {} },
-      BrowserWindow: { getAllWindows: () => [] },
+      app: { getVersion: () => current.currentVersion, isReady: () => ready, once() {}, focus() { calls.push(['focus']) }, quit() { calls.push(['quit']) } },
+      BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
+      dialog: { async showMessageBox(_parent, options) { prompts.push(options); return { response: 1 } } },
       ipcMain: { handle() {} },
       powerMonitor: { getSystemIdleTime: () => runtime.idleSeconds },
     },
     'electron-updater': { __esModule: true, default: { autoUpdater: {} } },
     '@sandbox-technologies/release-kit/electron': {
       createReleaseKitElectronProductUpdates(_product, input) { options = input; return sdk },
+      truncateReleaseKitElectronUpdateDetail: detail => detail,
     },
     '@shared/updates/contracts': {},
     '@shared/updates/native-update-presentation': presentationModule,
@@ -234,10 +277,239 @@ function controllerHarness(initial = state(), runtime = { enabled: false, idleSe
     '@main/lib/observability/sentry-runtime': { withSentryMain() {} },
     '@main/lib/workos-auth/scoped-vm-session': { resolveActiveScopedVmClaims: () => null },
     './release-kit-product': { radiusReleaseKitProduct: {} },
-    './update-progress-window': { syncUpdateProgressWindow() {} },
+    './update-progress-window': { syncUpdateProgressWindow(next, options) { progress.push({ status: next.status, show: options?.showProgress === true }) } },
   })
-  return { controller, publish, calls, updaterOptions: () => options }
+  return { controller, publish, calls, progress, prompts, updaterOptions: () => options,
+    settleInstall: next => settleInstall?.(next), installSettlement: () => settleInstall }
 }
+
+const turn = () => new Promise(setImmediate)
+function pendingDownload() {
+  let finish
+  const download = async ({ publish, result, prompt }) => {
+    publish({ status: 'downloading', canDownload: false })
+    const ok = await new Promise(resolve => { finish = ok => {
+      if (ok) publish({ status: 'ready-to-install', canInstall: true })
+      else {
+        publish({ status: 'error', error: 'Download offline', canDownload: true })
+        prompt({}) // SDK incorrectly calls every failed transfer manual.
+      }
+      resolve(ok)
+    } })
+    return { ...result(), ok, ...(!ok ? { error: 'Download offline' } : {}) }
+  }
+  return { download, finish: ok => finish(ok) }
+}
+
+test('background download success/error stays silent, including late SDK manual prompts', async () => {
+  for (const ok of [true, false]) {
+    const pending = pendingDownload()
+    const h = controllerHarness(state({ canDownload: true }), { enabled: true }, { ready: true, download: pending.download })
+    const action = h.controller.downloadBrowserShellUpdate({ installAfterDownload: false, intent: 'background' })
+    await turn(); pending.finish(ok); await action; await turn()
+    h.updaterOptions().ui.onPrompt(state({ status: 'error', error: 'Late recovery error' }), { manual: true })
+    assert.equal(h.progress.some(p => p.show), false)
+    assert.equal(h.prompts.length, 0)
+    assert.equal(h.calls.some(([name]) => name === 'focus'), false)
+  }
+})
+
+test('explicit download shows progress and its error even with automatic updates enabled', async () => {
+  const pending = pendingDownload()
+  const h = controllerHarness(state({ canDownload: true }), { enabled: true }, { ready: true, download: pending.download })
+  const action = h.controller.downloadBrowserShellUpdate({ installAfterDownload: false })
+  await turn()
+  assert(h.progress.some(p => p.status === 'downloading' && p.show))
+  pending.finish(false); await action; await turn()
+  assert.equal(h.prompts.length, 1)
+  assert.match(h.prompts[0].detail, /Download offline/)
+})
+
+test('manual joins promote one background download; background joins and checks cannot demote it', async () => {
+  const pending = pendingDownload()
+  const h = controllerHarness(state({ canDownload: true }), { enabled: true }, { ready: true, download: pending.download,
+    check: async ({ result }) => result() })
+  const background = h.controller.downloadBrowserShellUpdate({ installAfterDownload: false, intent: 'background' })
+  await turn()
+  await h.controller.checkForBrowserShellUpdatesManually({ showNativePrompt: false })
+  assert.equal(h.progress.some(p => p.show), false, 'Check alone must not promote the transfer')
+  const manual = h.controller.downloadBrowserShellUpdate({ installAfterDownload: false })
+  const secondBackground = h.controller.downloadBrowserShellUpdate({ installAfterDownload: false, intent: 'background' })
+  await h.controller.checkForBrowserShellUpdatesManually({ showNativePrompt: false })
+  assert.equal(h.progress.at(-1).show, true)
+  assert.equal(h.calls.filter(([name]) => name === 'download').length, 1)
+  pending.finish(true)
+  assert((await Promise.all([background, manual, secondBackground])).every(result => result.state.canInstall))
+  assert.equal(h.progress.at(-1).show, false, 'Completed intent must not leak into another download')
+  h.publish({ status: 'downloading' }); assert.equal(h.progress.at(-1).show, false)
+})
+
+test('a manual Check during a background failure presents only its own result', async () => {
+  const pending = pendingDownload()
+  let completeCheck
+  const h = controllerHarness(state({ canDownload: true }), { enabled: true }, { ready: true, download: pending.download,
+    check: () => new Promise(resolve => { completeCheck = () => resolve({ ok: true, state: state({ status: 'no-update' }) }) }) })
+  const background = h.controller.downloadBrowserShellUpdate({ installAfterDownload: false, intent: 'background' })
+  await turn()
+  const check = h.controller.checkForBrowserShellUpdatesManually()
+  pending.finish(false); await background; await turn()
+  assert.equal(h.prompts.length, 0)
+  completeCheck(); await check; await turn()
+  assert.equal(h.prompts.length, 1)
+  assert.equal(h.prompts[0].message, 'Radius is up to date')
+})
+
+test('background joins cannot hide a manual transfer or install before its shared completion', async () => {
+  for (const firstIntent of ['user', 'background']) {
+    const pending = pendingDownload()
+    const h = controllerHarness(state({ canDownload: true }), { enabled: true }, { ready: true, download: pending.download })
+    h.controller.setupBrowserShellAutoUpdater({ beforeInstall: async () => { h.calls.push(['prepare']) } })
+    const first = h.controller.downloadBrowserShellUpdate({ intent: firstIntent, installAfterDownload: false })
+    await turn()
+    const manual = h.controller.downloadBrowserShellUpdate()
+    const anotherManual = h.controller.downloadBrowserShellUpdate()
+    const background = h.controller.downloadBrowserShellUpdate({ intent: 'background', installAfterDownload: false })
+    await turn()
+    assert.equal(h.progress.at(-1).show, true)
+    assert.equal(h.calls.filter(([name]) => name === 'download').length, 1)
+    assert.equal(h.calls.some(([name]) => name === 'prepare' || name === 'install'), false)
+    pending.finish(true)
+    await Promise.all([first, manual, anotherManual, background])
+    assert.equal(h.calls.filter(([name]) => name === 'prepare').length, 1)
+    assert.equal(h.calls.filter(([name]) => name === 'install').length, 1)
+  }
+})
+
+test('failed manual intent is retired before the next background transfer', async () => {
+  const pending = pendingDownload()
+  const h = controllerHarness(state({ canDownload: true }), { enabled: true }, { ready: true, download: pending.download })
+  const manual = h.controller.downloadBrowserShellUpdate({ installAfterDownload: false })
+  await turn(); pending.finish(false); await manual; await turn()
+  assert.equal(h.prompts.length, 1)
+  h.progress.length = 0
+  const background = h.controller.downloadBrowserShellUpdate({ installAfterDownload: false, intent: 'background' })
+  await turn(); pending.finish(false); await background; await turn()
+  assert.equal(h.progress.some(p => p.show), false)
+  assert.equal(h.prompts.length, 1)
+})
+
+test('explicit install recovery errors retain their intent after state cleanup', async () => {
+  const h = controllerHarness(state({ canInstall: true }), { enabled: true }, { ready: true })
+  // Simulate the real SDK's delayed install lifecycle and same-state prompt.
+  h.controller.setupBrowserShellAutoUpdater({ beforeInstall: async () => {} })
+  await h.controller.installBrowserShellUpdate()
+  const failed = h.publish({ status: 'error', installInProgress: false, error: 'Integrity failed' })
+  h.settleInstall(failed)
+  h.updaterOptions().ui.onPrompt(failed, { manual: true })
+  assert.equal(h.prompts.length, 1)
+  assert.match(h.prompts[0].detail, /Integrity failed/)
+})
+
+test('install recovery owns its error across concurrent check transitions, then retires intent', async () => {
+  for (const checkStatus of ['checking', 'no-update', 'error']) {
+    const h = controllerHarness(state({ canInstall: true }), { enabled: true }, { ready: true })
+    h.controller.setupBrowserShellAutoUpdater({ beforeInstall: async () => {} })
+    await h.controller.installBrowserShellUpdate()
+    // SDK recovery has cancelled its install timer and is awaiting cache I/O.
+    const unrelated = h.publish({ status: checkStatus, installInProgress: false,
+      error: checkStatus === 'error' ? 'Check offline' : undefined })
+    h.updaterOptions().ui.onPrompt(unrelated, {})
+    assert.equal(h.prompts.length, 0, 'The check must not inherit install intent')
+    const failed = h.publish({ status: 'error', installInProgress: false, error: 'Integrity failed' })
+    h.settleInstall(failed)
+    h.updaterOptions().ui.onPrompt(failed, { manual: true })
+    assert.equal(h.prompts.length, 1, checkStatus)
+    await turn()
+    h.updaterOptions().ui.onPrompt(failed, { manual: true })
+    assert.equal(h.prompts.length, 1, 'A terminal error marker is consumed once')
+    h.publish({ status: 'downloading', error: undefined })
+    assert.equal(h.progress.at(-1).show, false, 'Settled install intent must not authorize another transfer')
+  }
+})
+
+test('SDK forced-update-required errors preserve existing downloadable and unavailable behavior', async () => {
+  for (const canDownload of [true, false]) {
+    const h = controllerHarness(state(), { enabled: true }, { ready: true })
+    h.updaterOptions().ui.onPrompt(state({ status: 'forced-update-required', forced: true,
+      canDownload, error: 'Required update failed' }), { manual: true })
+    assert.equal(h.prompts.length, canDownload ? 1 : 0)
+    if (canDownload) {
+      assert.equal(h.prompts[0].message, 'Update required')
+      assert.deepEqual(Array.from(h.prompts[0].buttons), ['Update and Restart', 'Quit'])
+    }
+    await turn()
+    assert.equal(h.calls.some(([name]) => name === 'quit'), canDownload)
+  }
+})
+
+test('cancelled install ownership cannot leak into a background retry or a later attempt', async () => {
+  const h = controllerHarness(state({ canInstall: true }), { enabled: true, idleSeconds: 3600 }, { ready: true })
+  h.controller.setupBrowserShellAutoUpdater({ beforeInstall: async () => true, canInstallAutomatically: () => true })
+  await h.controller.installBrowserShellUpdate()
+  const firstSettlement = h.installSettlement()
+  const cancelled = h.publish({ status: 'ready-to-install', canInstall: true, installInProgress: false, error: undefined })
+  firstSettlement(cancelled)
+  await h.controller.installBrowserShellUpdate({ automatic: true })
+  const late = state({ status: 'error', error: 'Late old install error', installInProgress: false })
+  firstSettlement(late)
+  h.updaterOptions().ui.onPrompt(late, { manual: true })
+  assert.equal(h.prompts.length, 0)
+  const failed = h.publish({ status: 'error', error: 'Automatic retry failed', installInProgress: false })
+  h.settleInstall(failed)
+  h.updaterOptions().ui.onPrompt(failed, { manual: true })
+  assert.equal(h.prompts.length, 0)
+  h.publish({ status: 'ready-to-install', canInstall: true, error: undefined })
+  await h.controller.installBrowserShellUpdate()
+  const manualFailure = h.publish({ status: 'error', error: 'New manual retry failed', installInProgress: false })
+  h.settleInstall(manualFailure)
+  h.updaterOptions().ui.onPrompt(manualFailure, { manual: true })
+  assert.equal(h.prompts.length, 1)
+  assert.match(h.prompts[0].detail, /New manual retry failed/)
+})
+
+test('progress window requires explicit presentation and ignores a late ready callback after dismissal', () => {
+  const windows = []
+  const parent = { isDestroyed: () => false, isVisible: () => true,
+    getBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }) }
+  class Window extends EventEmitter {
+    static getAllWindows() { return [parent] }
+    constructor(options) {
+      super(); this.options = options; this.destroyed = false; this.shown = false
+      this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, executeJavaScript: async () => {} })
+      windows.push(this)
+    }
+    isDestroyed() { return this.destroyed }
+    getParentWindow() { return parent }
+    isVisible() { return this.shown }
+    async loadURL() {}
+    showInactive() { this.shown = true }
+    close() { this.destroyed = true; this.emit('closed') }
+  }
+  const { syncUpdateProgressWindow: sync } = loadModule('main/lib/updates/update-progress-window.ts', {
+    electron: { app: { getAppPath: () => '' }, BrowserWindow: Window, nativeTheme: {}, screen: {
+      getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
+    } },
+    fs: { existsSync: () => false }, path: { join: (...parts) => parts.join('/') },
+    '@main/lib/browser-shell-windows': { findHostBrowserShellWindow: () => parent },
+  })
+  const downloading = state({ status: 'downloading' })
+  sync(downloading); assert.equal(windows.length, 0)
+  sync(downloading, { showProgress: true }); assert.equal(windows.length, 1)
+  sync(downloading, { showProgress: false })
+  windows[0].webContents.emit('did-finish-load')
+  assert.equal(windows[0].shown, false)
+  sync(downloading, { showProgress: true })
+  windows[1].webContents.emit('did-finish-load')
+  assert.equal(windows[1].shown, true)
+  sync(state({ status: 'ready-to-install' }), { showProgress: true })
+  assert.equal(windows[1].destroyed, true)
+})
+
+test('forced error policy retains prompt authority without optional user intent', async () => {
+  const h = controllerHarness(state(), { enabled: true }, { ready: true })
+  h.updaterOptions().ui.onPrompt(state({ status: 'error', forced: true, canDownload: true, error: 'Required update failed' }), {})
+  assert.equal(h.prompts.length, 1)
+})
 
 test('native actions check nightly, download, preserve the session, then install exactly once', async () => {
   const { controller, calls } = controllerHarness()

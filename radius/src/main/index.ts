@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileS
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
-import { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
+import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, Menu, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type Rectangle, type SaveDialogOptions, type WebContents } from 'electron'
 import { configureDevelopmentKeychain } from '@main/lib/development-keychain'
 import { electronClipboard } from '@main/lib/electron-clipboard'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
@@ -1136,7 +1136,8 @@ import { beginWindowCloseTransaction } from '@main/windows/window-close-transact
 import { UpdateRestartWindowClose } from '@main/windows/update-restart-window-close'
 import { observeWindowSessionRetention } from '@main/windows/window-close-session-retention'
 import { appQuitPresentation } from '@main/windows/app-quit-presentation'
-import { configureRestartModal, globalRestart, prepareGlobalRestart } from '@main/lib/updates/restart-modal'
+import { globalRestart, prepareGlobalRestart } from '@main/lib/updates/restart-modal'
+import { UpdateRestartExitGuard, createShipItProofReader } from '@main/lib/updates/restart-exit-guard'
 import {
   applyTrafficLightPositionForPagePopup,
   applyTrafficLightPositionForLayout,
@@ -1979,6 +1980,21 @@ const appQuitLifecycle = new AppQuitLifecycle({
   },
 })
 let updateRestartWindowCloseGuarded = false
+const updateRestartExitGuard = new UpdateRestartExitGuard({
+  readProof: createShipItProofReader({
+    targetBundlePath: dirname(dirname(dirname(process.execPath))),
+    homeDirectory: app.getPath('home'),
+  }),
+  requestQuit: () => app.quit(),
+  forceExit: () => app.exit(0),
+  verificationFailed: () => {
+    console.warn('[updates] Relaunch acknowledgement could not be verified; cancelling this restart without forcing exit.')
+    cancelBrowserShellUpdateRestart()
+  },
+})
+if (process.platform === 'darwin') {
+  nativeAutoUpdater.on('before-quit-for-update', () => updateRestartExitGuard.noteNativeHandoff())
+}
 let updateRestartCloseGeneration = 0
 let startupNativeNuxInProgress = false
 let startupNativeNuxAuthOnly = false
@@ -6521,7 +6537,8 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string, signal
   recordUpdateRestartReadiness('flushed', { windowCount: windows.length, success: flushed.every(Boolean) })
   if (flushed.some(ok => !ok)) {
     reportTabSessionFailure('flush', 'failed')
-    throw new Error('Radius could not save every Space. Nothing was closed. Please try again.')
+    // The single restart warning already covers unsaved changes. Preserve the
+    // latest available snapshots even when a Space cannot acknowledge a flush.
   }
 
   const skipped = { inactive: 0, withoutSessionId: 0, withoutSnapshot: 0 }
@@ -6560,21 +6577,16 @@ async function prepareUpdateRestartBrowserRestore(targetVersion?: string, signal
   throw new Error('Radius could not save the restart session. Nothing was closed.')
 }
 
-// Every backing window must receive a close request: an earlier yes voter
-// remains alive until the native transaction receives the complete quorum.
-// Asking only hosts would wait for that voter before asking the next member.
+// Confirmed updates destroy every backing window as well as its presentation
+// host. No native vote quorum or beforeunload prompt may hold this handoff open.
 const updateRestartWindowClose = new UpdateRestartWindowClose(() => BrowserWindow.getAllWindows())
 
 function armUpdateRestartWindowCloseGuard(): () => void {
-  const cancelCloseTransaction = beginAppWindowCloseTransaction()
   const generation = ++updateRestartCloseGeneration
   updateRestartWindowCloseGuarded = true
-  // Backing windows can vote before their host's sequential close pass. Give
-  // their unload prompts the same visible-host fallback as ordinary Quit.
-  appQuitPresentation.begin(BrowserWindow.getAllWindows()
-    .filter(window => !window.isDestroyed() && getWindowContext(window).mode === 'browser'))
+  // Explicit restart consent bypasses the ordinary quit transaction entirely;
+  // enrolling Spaces here would reintroduce a quorum and another unload prompt.
   return () => {
-    cancelCloseTransaction()
     if (generation !== updateRestartCloseGeneration) return
     updateRestartWindowCloseGuarded = false
     ++updateRestartCloseGeneration
@@ -7452,18 +7464,27 @@ app.whenReady().then(async () => {
   scheduleHarnessModelCatalogRefresh()
   onBrowserShellUpdateStateChanged(syncApplicationUpdateMenu)
   initializeGeneralRuntimeSettings()
-  configureRestartModal({ labelForWindow: window => spaceForWindow(window)?.name ?? window.getTitle() ?? 'Browser window' })
   setupBrowserShellAutoUpdater({
     canInstallAutomatically: () => !hasActivePiRuns() && !appQuitRequested && !deletingSpaceIds.size
       && !downloadService.list().some(download => download.status === 'progressing'),
-    beforeInstall: targetVersion => prepareGlobalRestart(signal => prepareUpdateRestartBrowserRestore(targetVersion, signal), targetVersion),
+    beforeInstall: async targetVersion => {
+      const accepted = await prepareGlobalRestart(signal => prepareUpdateRestartBrowserRestore(targetVersion, signal), targetVersion)
+      if (accepted && process.platform === 'darwin' && app.isPackaged) await updateRestartExitGuard.arm(targetVersion)
+      return accepted
+    },
     cancelInstall: () => {
+      updateRestartExitGuard.disarm()
       recordUpdateRestartReadiness('cancelled')
       clearUpdateRestartRestoreIntent()
       if (globalRestart.committing) globalRestart.fail('Restart was cancelled before Radius could finish closing. The update is still downloaded.')
     },
     armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard,
-    closeWindowsBeforeInstall: () => updateRestartWindowClose.closeAll(),
+    closeWindowsBeforeInstall: () => {
+      // Capture session handles before destroying their owning windows. This
+      // flush is best effort and cannot introduce another user decision.
+      flushSessionsStorage(liveWindowSessions())
+      return updateRestartWindowClose.closeAll({ force: globalRestart.committing })
+    },
   })
   onAgentAuthChanged(() => {
     scheduleHarnessModelCatalogRefresh()
@@ -8724,6 +8745,7 @@ async function runAppQuitCleanup(): Promise<void> {
 
 app.on('before-quit', (event) => {
   if (globalRestart.active && !globalRestart.committing) { event.preventDefault(); return }
+  if (updateRestartExitGuard.beforeQuit(event)) return
   if (appQuitLifecycle.phase === 'idle') quitDiagnostics.begin()
   quitDiagnostics.record('before-quit', { lifecyclePhase: appQuitLifecycle.phase, defaultPrevented: event.defaultPrevented })
   startupDebug('main:before-quit', {

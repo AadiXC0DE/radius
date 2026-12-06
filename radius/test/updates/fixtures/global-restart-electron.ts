@@ -1,243 +1,241 @@
+// Disposable Tart guest ONLY. Real native warning + production force-close;
+// app.relaunch is an explicit SDK stand-in, never a real update installation.
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { app, BrowserWindow, screen } from 'electron'
-import { configureRestartModal, globalRestart, prepareGlobalRestart } from '../../../src/main/lib/updates/restart-modal'
-import { configureProfileSpacePresentation, attachProfileSpacePresentation, createProfileSpaceSurface,
-  installProfileSurfaceCloseHandler, isProfileSpacePresentationHost, forgetProfileSpacePresentation,
-  cancelProfileSurfaceClosePasses } from '../../../src/main/features/profiles/window-manager/profile-space-presentation'
-import { beginWindowCloseTransaction } from '../../../src/main/windows/window-close-transaction'
-import { UpdateRestartWindowClose } from '../../../src/main/windows/update-restart-window-close'
-import { observeWindowQuitCancellation } from '../../../src/main/windows/app-quit-lifecycle'
-import { appQuitPresentation } from '../../../src/main/windows/app-quit-presentation'
+import { app, BrowserWindow, dialog, screen, session } from 'electron'
 
-const dir = process.env.RADIUS_RESTART_TEST_DIR!
-const root = process.env.RADIUS_APP_ROOT!
+const vmName = 'radius-slack-weekly-b-20261204'
+assert.equal(process.platform, 'darwin', 'macOS Tart guest required')
+assert.equal(process.env.RADIUS_RESTART_DISPOSABLE_GUEST, '1')
+assert.equal(process.env.RADIUS_RESTART_TART_VM, vmName)
+assert.match(execFileSync('/usr/sbin/sysctl', ['-n', 'hw.model'], { encoding: 'utf8' }).trim(), /^VirtualMac/)
+assert.equal(process.versions.electron, '44.2.0-sandbox.2.0.55')
+assert.equal(realpathSync(process.execPath), realpathSync(process.env.RADIUS_ELECTRON_EXEC_PATH!))
+assert.equal(createHash('sha256').update(readFileSync(process.execPath)).digest('hex'),
+  '66c9709da2f4238ab5d49f33ea923d3aab9a902784cd03ac12ef9e12ba5332f0')
+const dir = realpathSync(process.env.RADIUS_RESTART_TEST_DIR!)
+const token = process.env.RADIUS_RESTART_RUN_TOKEN!
+assert.match(token, /^[a-f0-9-]{36}$/)
+const phase2 = process.argv.includes('--radius-restart-phase=2')
+if (phase2) assert(process.argv.includes(`--radius-restart-token=${token}`))
 app.setPath('userData', join(dir, 'profile'))
 process.env.RADIUS_HOME = join(dir, 'radius-home')
-app.getAppPath = () => root // load the actual rebuilt addon, not a test double
-const report = { passed: false, nativePrompts: 0, saves: 0, cancelledIntact: false, lateReplySafe: false, requestIdentitySafe: false, changedDocumentSafe: false, committedIntact: false,
-  separateHost: false, productionCloseOrder: false, modalCleanedUp: false, installerCalls: 0, error: '' }
-const promptHistory: Array<{ window: BrowserWindow; tabId: number; requestId: string }> = []
-const timeout = setTimeout(() => finish(new Error('Global restart runtime test timed out')), 60000)
-const status = setInterval(() => console.log('Restart state', JSON.stringify(globalRestart.snapshot())), 5000)
-function finish(error?: unknown) {
+app.getAppPath = () => process.env.RADIUS_APP_ROOT!
+function event(type: string, data: unknown = {}) {
+  const entry = { type, pid: process.pid, epochMs: Date.now(), monotonicSeconds: Number(process.hrtime.bigint()) / 1e9, data }
+  appendFileSync(join(dir, 'events.jsonl'), JSON.stringify(entry) + '\n')
+  console.log(type, JSON.stringify(data))
+}
+const report = {
+  passed: false, token, firstPid: process.pid, secondPid: 0,
+  scope: 'Actual native warning and production coordinator/force closer on two owned fixture BrowserWindows; not full Radius. app.relaunch replaces the SDK boundary; no actual update installation.',
+  nativeWarnings: 0, nativeHides: 0, nativeUpdates: 0, fallbackDialogs: 0,
+  prepareBrowserWindowCloseCalls: 0, closeEventsDuringForce: 0,
+  cancelledIntact: false, immutableWarning: false, persistenceCalls: 0,
+  persistenceAborted: false, persistenceElapsedMs: 0, allOwnedWindowsDestroyed: false,
+  relaunchRequested: false, actualProcessRestart: false, realSDKInstallCalls: 0,
+  error: '',
+}
+const write = (name: string, value: unknown) => writeFileSync(join(dir, name), JSON.stringify(value, null, 2))
+const timeout = setTimeout(() => fail(new Error('Owned guest fixture deadline exceeded')), 45000)
+function fail(error: unknown) {
   clearTimeout(timeout)
-  clearInterval(status)
-  report.error = error ? String(error instanceof Error ? error.stack : error) : ''
-  report.passed = !error
-  writeFileSync(join(dir, 'result.json'), JSON.stringify(report, null, 2))
-  app.exit(error ? 1 : 0)
+  report.error = String(error instanceof Error ? error.stack : error)
+  event('FIXTURE_FAILED', { error: report.error })
+  write('result.json', report)
+  app.exit(1)
 }
 async function until(check: () => boolean, message: string, ms = 10000) {
   const deadline = Date.now() + ms
-  while (!check()) { assert(Date.now() < deadline, message); await delay(20) }
+  while (!check()) { assert(Date.now() < deadline, message); await delay(25) }
 }
-const click = (action: 'accept' | 'cancel') => globalRestart.action(action, globalRestart.snapshot()!.revision)
 
 app.whenReady().then(async () => {
   app.setActivationPolicy('accessory')
-  const display = screen.getAllDisplays().find(d => d.id === Number(process.env.CODEX_VIRTUAL_DISPLAY_ID))
-  assert(display, 'An exact leased virtual display is required')
-  const bounds = { x: display.bounds.x + 60, y: display.bounds.y + 60, width: 1000, height: 740 }
-  process.env.BROWSER_SHELL_INITIAL_WINDOW_BOUNDS = `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`
-  process.env.BROWSER_SHELL_SUPPRESS_WINDOW_ACTIVATION = '1'
-  // Import after isolating both userData and RADIUS_HOME: host creation reads
-  // real settings and must never migrate the developer's Radius configuration.
-  const { createPresentationWindow } = await import('../../../src/main/windows/create-presentation-window')
-  const host = createPresentationWindow(bounds)
-  const windows: BrowserWindow[] = []
-  const allWindows = () => [host, ...windows]
-  const closedOrder: number[] = []
-  let updateClosing = false
-  let cancelTransaction = () => {}
-  const closer = new UpdateRestartWindowClose(() => BrowserWindow.getAllWindows())
-  const cancelClose = () => {
-    if (!updateClosing) return
-    updateClosing = false
-    cancelTransaction()
-    cancelProfileSurfaceClosePasses()
-    appQuitPresentation.cancel()
-    closer.cancelled()
-  }
-  const wireClose = (w: BrowserWindow) => {
-    installProfileSurfaceCloseHandler(w, () => true, () => updateClosing, finish)
-    observeWindowQuitCancellation(w, cancelClose)
-    w.once('closed', () => { closedOrder.push(w.id); forgetProfileSpacePresentation(w.id) })
-  }
-  const closeForUpdate = () => {
-    // Same participant filter as beginAppWindowCloseTransaction(): the neutral
-    // host is closed by the surface coordinator, never enrolled as a vote.
-    cancelTransaction = beginWindowCloseTransaction(BrowserWindow.getAllWindows()
-      .filter(w => !w.isDestroyed() && !isProfileSpacePresentationHost(w)))
-    updateClosing = true
-    appQuitPresentation.begin(BrowserWindow.getAllWindows())
-    return closer.closeAll()
-  }
-  configureProfileSpacePresentation({ present: () => true, focus: () => {} }, {
-    cancelSwitches: () => {}, ready: async () => {}, hide: w => w.hide(), show: w => w.showInactive(),
-    selected: () => {}, rehost: () => {}, reportError: finish,
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: !/^(data:|about:|devtools:)/.test(details.url) })
   })
-  wireClose(host)
-  app.on('window-all-closed', () => {
-    assert.equal(report.installerCalls, 0, 'The installer cannot run before window-all-closed')
-    assert(closer.allClosed(), 'The updater close flow must own window-all-closed')
-  })
-  app.on('before-quit', () => assert.fail('Closing update windows must not call app.quit()'))
-  const createdListenersBeforeModal = app.listenerCount('browser-window-created')
-  async function makeWindow(name: string, drafts: boolean) {
-    console.log('Creating Space', name)
-    const url = `data:text/html;charset=utf-8,${encodeURIComponent(`<title>${name} draft</title><input id=draft value="keep this draft"><h1>${name}</h1>`)}`
-    const w = new BrowserWindow({ show: false, title: name, width: 1000, height: 740,
-      x: display!.bounds.x + 60, y: display!.bounds.y + 60,
-      webPreferences: { nodeIntegration: true, contextIsolation: false, contentviewTag: true, partition: `${name}-shell` },
-      browserTabSessionOptions: { partition: `${name}-guest`, maxTabs: 2 },
-      browserTabSessionWindow: { version: 3, groups: [], activeTabId: name,
-        tabs: [{ id: name, url }, { id: `${name}-2`, url }] },
-    } as unknown as Electron.BrowserWindowConstructorOptions)
-    windows.push(w)
-    if (windows.length === 1) createProfileSpaceSurface(host, w)
-    else attachProfileSpacePresentation(windows[0], w)
-    wireClose(w)
-    await w.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(`<body style="background:#edf0f4;font:22px system-ui;padding:40px"><title>${name}</title><h1>Radius · ${name}</h1><p>All Spaces remain open while restart is prepared.</p></body>`)}`)
-    await until(() => w.getBrowserTabs().length === 2 && w.getBrowserTabs().every(tab => tab.webContents && !tab.webContents.isLoading()), 'Restored tabs must load')
-    for (const tab of w.getBrowserTabs()) {
-      assert(tab.webContents, 'Fixture tabs must be materialized')
-      console.log('Loading draft', name, tab.id, tab.webContents.getURL())
-      w.setBrowserTabFrozen(tab.id, false)
-      await tab.webContents.loadURL(url)
-      await tab.webContents.executeJavaScript(`window.onbeforeunload = ${drafts ? '() => false' : 'null'}; void 0`)
-    }
-    const activeTab = w.getBrowserTabs()[0]
-    if (process.env.RADIUS_RESTART_PREVIEW_SHELL_ONLY !== '1') {
-      assert(w.setBrowserTabViewports([{ webContentsHandleId: activeTab.id,
-        bounds: { x: 40, y: 210, width: 920, height: 440 }, visible: true, cornerRadii: [8, 8, 8, 8] }]))
-    }
-    console.log('Space ready', name)
-    w.on('browser-window-close-preflight-prompt' as 'close', ((_event: unknown, id: number, requestId: string) => {
-      assert.equal(typeof requestId, 'string')
-      assert(requestId.length > 0)
-      promptHistory.push({ window: w, tabId: id, requestId })
-      report.nativePrompts++; console.log('Native prompt', name, id)
-    }) as never)
-    return w
-  }
-  await makeWindow('Personal', false)
-  const work = await makeWindow('Work', true)
-  await makeWindow('Research', true)
-  assert(isProfileSpacePresentationHost(host))
-  assert.equal(host.getBrowserTabs().length, 0, 'The presentation host must not own a Space session')
-  assert.equal(BrowserWindow.getAllWindows().length, 4)
-  report.separateHost = true
-  configureRestartModal({ labelForWindow: w => w.getTitle() })
-  host.showInactive()
-  const persist = async (signal: AbortSignal) => { signal.throwIfAborted(); report.saves++ }
+  const displays = screen.getAllDisplays()
+  assert.equal(displays.length, 1, 'Use the existing single Tart display, not a host virtual-display lease')
+  const display = displays[0]
+  event('guest-identity', { vmName, electron: process.versions.electron, display: { id: display.id, bounds: display.bounds, refreshHz: display.displayFrequency } })
+  app.on('window-all-closed', () => { /* Relaunch is explicit; never implicit quit. */ })
+  app.on('before-quit', () => assert.fail('Fixture must use app.exit, never app.quit'))
 
-  const cancelled = prepareGlobalRestart(persist, 'test.2')
-  assert.equal(globalRestart.snapshot()?.phase, 'confirm')
-  assert.deepEqual(allWindows().filter(w => w.isVisible()), [host], 'The modal must not surface hidden backing windows')
-  if (process.env.RADIUS_RESTART_INTERACTIVE === '1') {
+  if (phase2) {
+    const marker = JSON.parse(readFileSync(join(dir, 'relaunch-marker.json'), 'utf8'))
+    assert.equal(marker.token, token)
+    assert.notEqual(marker.firstPid, process.pid, 'Relaunch must create a different process')
+    write('phase2-started.json', { token, pid: process.pid, firstPid: marker.firstPid })
+    await until(() => {
+      try { process.kill(marker.firstPid, 0); return false } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true
+        throw error
+      }
+    }, 'First process must exit before relaunch acceptance')
+    const first = JSON.parse(readFileSync(join(dir, 'phase1-result.json'), 'utf8'))
+    assert.equal(first.token, token)
+    assert.equal(first.firstPid, marker.firstPid)
+    assert.equal(first.allOwnedWindowsDestroyed, true)
+    assert.equal(first.relaunchRequested, true)
+    assert.equal(first.prepareBrowserWindowCloseCalls, 0)
+    Object.assign(report, first, { secondPid: process.pid, actualProcessRestart: true, passed: true })
+    event('SECOND_PROCESS_VERIFIED', { firstPid: marker.firstPid, secondPid: process.pid, token })
+    const w = new BrowserWindow({ show: false, width: 850, height: 520,
+      x: display.workArea.x + 40, y: display.workArea.y + 40 })
+    await w.loadURL('data:text/html,' + encodeURIComponent('<body style="font:24px system-ui;padding:48px"><h1>Owned fixture restarted</h1><p>New Electron process verified. SDK relaunch stand-in only; no update installed.</p></body>'))
+    w.showInactive()
+    event('RELAUNCHED_WINDOW_VISIBLE', { secondPid: process.pid })
+    await delay(3000)
+    w.destroy()
+    event('GLOBAL_RESTART_COMPLETE', { firstPid: marker.firstPid, secondPid: process.pid })
+    write('result.json', report)
     clearTimeout(timeout)
-    console.log('RESTART_PREVIEW_READY', process.pid)
-    await cancelled
-    console.log('RESTART_PREVIEW_RESULT', JSON.stringify(globalRestart.snapshot()))
-    await until(() => !globalRestart.active, 'Dismiss result', 180000)
-    finish()
+    app.exit(0)
     return
   }
-  click('accept')
-  await until(() => globalRestart.snapshot()?.phase === 'attention', 'Hidden Space must report unsaved work to the global modal')
-  assert(host.isVisible(), 'Do not hide the physical window during preflight')
-  assert.deepEqual(allWindows().filter(w => w.isVisible()), [host])
-  assert(windows.every(w => !w.isDestroyed() && w.getBrowserTabs().length === 2))
-  const retiredPrompt = promptHistory[0]
-  click('cancel')
+
+  // Forward to the real native addon. N-API exports are non-writable; install
+  // a facade in require.cache before the production loader caches the addon.
+  const nativePath = join(app.getAppPath(), 'native/macos-worktree-delete-dialog/build/Release/worktree_delete_dialog_bridge.node')
+  const require = createRequire(nativePath)
+  const native = require(nativePath)
+  const nativePayloads: string[] = []
+  const facade = Object.create(null)
+  for (const key of Object.getOwnPropertyNames(native)) {
+    facade[key] = (...args: unknown[]) => {
+      if (key === 'showWorktreeDeleteDialog') {
+        report.nativeWarnings++
+        nativePayloads.push(String(args[2]))
+        event('native-warning', { id: args[0], payload: JSON.parse(String(args[2])) })
+      }
+      if (key === 'updateWorktreeDialog') { report.nativeUpdates++; assert.fail('Warning must never update') }
+      if (key === 'hideWorktreeDeleteDialog') { report.nativeHides++; event('native-warning-hidden') }
+      const result = native[key](...args)
+      if (key === 'showWorktreeDeleteDialog') assert.equal(result, true, 'Actual native overlay must attach')
+      return result
+    }
+  }
+  require.cache[require.resolve(nativePath)]!.exports = facade
+  dialog.showMessageBox = (() => { report.fallbackDialogs++; throw new Error('Native overlay fallback is not accepted evidence') }) as typeof dialog.showMessageBox
+  const { globalRestart, prepareGlobalRestart } = await import('../../../src/main/lib/updates/restart-modal')
+  const { UpdateRestartWindowClose } = await import('../../../src/main/windows/update-restart-window-close')
+  const originalPrepare = BrowserWindow.prototype.prepareBrowserWindowClose
+  assert.equal(typeof originalPrepare, 'function', 'Pinned fork must expose the real preflight API')
+  BrowserWindow.prototype.prepareBrowserWindowClose = (() => {
+    report.prepareBrowserWindowCloseCalls++
+    throw new Error('Forced restart must NEVER call prepareBrowserWindowClose')
+  }) as typeof originalPrepare
+  let forcing = false
+  const windows: BrowserWindow[] = []
+  for (const name of ['Pitt', 'Quentin']) {
+    const w = new BrowserWindow({ show: false, title: name, width: 1000, height: 700,
+      x: display.workArea.x + 30, y: display.workArea.y + 30,
+      webPreferences: { nodeIntegration: true, contextIsolation: false, sandbox: false } })
+    windows.push(w)
+    await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<body style="font:22px system-ui;padding:40px;background:#edf0f4"><title>${name}</title><h1>${name} - owned restart fixture</h1><p>Real warning and forced close. Synthetic draft. No update installation.</p><textarea id="draft" style="width:85%;height:220px">${name} unsaved draft</textarea></body>`))
+    await w.webContents.executeJavaScript(`window.onbeforeunload = event => {
+      require('node:fs').appendFileSync(${JSON.stringify(join(dir, 'beforeunload-called'))}, 'called\\n');
+      event.preventDefault(); event.returnValue = false; return false;
+    }; typeof window.onbeforeunload`)
+    w.on('close', e => { e.preventDefault(); if (forcing) report.closeEventsDuringForce++ })
+    w.close()
+    assert.equal(w.isDestroyed(), false, 'Ordinary close listener must veto closing')
+    assert.equal(await w.webContents.executeJavaScript('typeof window.onbeforeunload'), 'function')
+    w.showInactive()
+  }
+  assert.equal(BrowserWindow.getAllWindows().length, 2)
+  write('fixture-ready.json', { token, pid: process.pid, displayId: display.id, windowIds: windows.map(w => w.id) })
+  event('FIXTURE_READY')
+  if (process.env.RADIUS_RESTART_CAPTURE_GATE) {
+    await until(() => existsSync(process.env.RADIUS_RESTART_CAPTURE_GATE!), 'Capture gate not opened', 15000)
+  }
+  await delay(1000)
+  const persist = async (signal: AbortSignal): Promise<void> => {
+    report.persistenceCalls++
+    signal.addEventListener('abort', () => { report.persistenceAborted = true; event('persistence-deadline') }, { once: true })
+    event('persistence-start')
+    await new Promise<void>(() => {}) // Deliberately unresponsive; production 6s bound must win.
+  }
+  const cancelled = prepareGlobalRestart(persist, 'fixture.force-restart')
+  const firstView = globalRestart.snapshot()!
+  assert.equal(firstView.phase, 'confirm')
+  assert.equal(report.nativeWarnings, 1)
+  await delay(1800)
+  assert.deepEqual(globalRestart.snapshot(), firstView, 'Warning is immutable before the decision')
+  globalRestart.action('cancel', firstView.revision)
   assert.equal(await cancelled, false)
-  assert.equal(report.saves, 0)
-  await delay(100)
-  for (const w of windows) for (const tab of w.getBrowserTabs()) {
-    assert(tab.webContents)
-    assert.equal(await tab.webContents.executeJavaScript('document.querySelector("#draft").value'), 'keep this draft')
+  assert.equal(globalRestart.active, false)
+  assert.equal(report.nativeHides, 1)
+  assert.equal(report.persistenceCalls, 0)
+  assert.equal(BrowserWindow.getAllWindows().length, 2)
+  for (const [index, w] of windows.entries()) {
+    assert.equal(w.isDestroyed(), false)
+    assert.equal(await w.webContents.executeJavaScript('document.querySelector("#draft").value'), `${['Pitt', 'Quentin'][index]} unsaved draft`)
   }
   report.cancelledIntact = true
-  click('accept') // Done
-  assert.equal(globalRestart.active, false)
-  assert.equal(app.listenerCount('browser-window-created'), createdListenersBeforeModal)
-
-  // Cancellation while a renderer is busy: the late native reply must not
-  // remove a tab or resurrect the cancelled restart.
-  const delayedTab = work.getBrowserTabs()[0].webContents
-  assert(delayedTab)
-  await delayedTab.executeJavaScript('window.onbeforeunload = () => { const end = Date.now() + 500; while(Date.now() < end) {} return false }; void 0')
-  const delayed = prepareGlobalRestart(persist, 'test.2')
-  click('accept')
-  await delay(40)
-  click('cancel')
-  assert.equal(await delayed, false)
-  await delay(700)
-  assert(windows.every(w => !w.isDestroyed() && w.getBrowserTabs().length === 2))
-  report.lateReplySafe = true
-  click('accept')
-  await delayedTab.executeJavaScript('window.onbeforeunload = () => false; void 0')
-
-  // Invalidation after all votes must also veto the FIRST physical close.
-  const currentPromptsStart = promptHistory.length
-  const invalidated = prepareGlobalRestart(persist, 'test.2')
-  click('accept')
-  await until(() => globalRestart.snapshot()?.phase === 'attention', 'Ask before invalidation test')
-  await until(() => globalRestart.snapshot()?.blockers.length === 2, 'Both draft Spaces must have outstanding prompts')
-  assert(promptHistory.slice(currentPromptsStart).some(p => p.window === retiredPrompt.window
-    && p.tabId === retiredPrompt.tabId && p.requestId !== retiredPrompt.requestId), 'The same tab must receive a fresh prompt identity')
-  // Replay a delayed main-process answer while that same tab has a new prompt.
-  // Neither an old approval nor an old rejection may consume the new callback.
-  const promptCount = report.nativePrompts
-  const target = retiredPrompt.window as BrowserWindow & {
-    replyBrowserWindowClosePrompt(tabId: number, requestId: string, accepted: boolean): void
-  }
-  target.replyBrowserWindowClosePrompt(retiredPrompt.tabId, retiredPrompt.requestId, true)
-  target.replyBrowserWindowClosePrompt(retiredPrompt.tabId, retiredPrompt.requestId, false)
-  await delay(100)
-  assert.equal(report.nativePrompts, promptCount)
-  assert.equal(globalRestart.snapshot()?.phase, 'attention')
-  assert.equal(report.saves, 0)
-  report.requestIdentitySafe = true
-  click('accept')
-  assert.equal(await invalidated, true)
-  await delayedTab.executeJavaScript('window.onbeforeunload = null; void 0')
-  await delayedTab.loadURL('data:text/html,<title>Work draft changed</title><input id=draft value="keep this draft">')
-  assert.equal(await closeForUpdate(), false, 'The production close transaction must reject a changed cohort')
-  await until(() => globalRestart.snapshot()?.phase === 'failed', 'A changed cohort must veto commit')
-  await until(() => host.isVisible(), 'Cancellation must restore the physical host')
-  assert.equal(closedOrder.length, 0)
-  assert(windows.every(w => !w.isDestroyed() && w.getBrowserTabs().length === 2))
-  report.changedDocumentSafe = true
-  click('accept')
-
-  const accepted = prepareGlobalRestart(persist, 'test.2')
-  click('accept')
-  await until(() => globalRestart.snapshot()?.phase === 'attention', 'Second restart must ask again')
-  click('accept') // explicit global discard, including subsequent tab prompts
+  event('CANCEL_KEPT_TWO_WINDOWS_AND_DRAFTS')
+  await delay(1500)
+  const accepted = prepareGlobalRestart(persist, 'fixture.force-restart')
+  const view = globalRestart.snapshot()!
+  assert.equal(view.phase, 'confirm')
+  assert.equal(report.nativeWarnings, 2, 'Exactly one native warning per attempt')
+  const payload = JSON.parse(nativePayloads[1])
+  assert.match(payload.detail, /Restarting will stop running tasks/)
+  assert.match(payload.detail, /Your saved workspace will reopen/)
+  assert.match(payload.detail, /Unsaved changes may be lost/)
+  assert.match(payload.detail, /private tabs won’t be restored/)
+  assert.doesNotMatch(payload.detail, /force close|destroy|no further confirmation/i)
+  assert.equal(payload.defaultAction, 'cancel')
+  assert.equal(payload.primaryKind, 'danger')
+  await delay(2200)
+  assert.deepEqual(globalRestart.snapshot(), view)
+  assert.equal(report.nativeUpdates, 0)
+  report.immutableWarning = true
+  const start = Date.now()
+  globalRestart.action('accept', view.revision)
+  assert.equal(globalRestart.snapshot()?.phase, 'approved')
+  assert.equal(globalRestart.committing, false, 'Do not force-close before bounded persistence finishes')
+  assert.equal(report.nativeHides, 2, 'Consent hides warning immediately')
+  event('CONSENT_WARNING_HIDDEN')
   assert.equal(await accepted, true)
-  assert.equal(report.saves, 2)
-  assert(windows.every(w => !w.isDestroyed() && w.getBrowserTabs().length === 2), 'Preflight must never perform teardown')
-  const promptsBeforeCommit = report.nativePrompts
-  // Exercise the updater's real handoff, not app.quit(): enroll every backing
-  // window, issue all votes, let the neutral host close last, then install.
-  const hostId = host.id
-  assert.equal(await closeForUpdate(), true)
-  assert(allWindows().every(w => w.isDestroyed()), 'The installer must see no surviving windows')
-  assert.equal(closedOrder.length, 4)
-  assert.equal(closedOrder.at(-1), hostId, 'The presentation host must close after every Space runtime')
-  report.productionCloseOrder = true
-  await until(() => !globalRestart.active, 'Closing the modal host must retire its native dialog callback')
-  assert.equal(app.listenerCount('browser-window-created'), createdListenersBeforeModal)
-  assert.equal(host.listenerCount('browser-window-close-preflight-prompt'), 0)
-  assert(windows.every(w => w.listenerCount('browser-window-close-preflight-prompt') === 1), 'Only the fixture prompt recorder may remain; modal listeners must be released')
-  report.modalCleanedUp = true
-  report.installerCalls++ // Stand-in for the updater: no real install in a test.
-  cancelTransaction()
-  assert.equal(report.nativePrompts, promptsBeforeCommit)
-  report.committedIntact = true
-  finish()
-}).catch(finish)
+  report.persistenceElapsedMs = Date.now() - start
+  assert(report.persistenceElapsedMs >= 5900 && report.persistenceElapsedMs < 10000)
+  assert.equal(report.persistenceAborted, true)
+  assert.equal(report.persistenceCalls, 1)
+  assert.equal(globalRestart.committing, true)
+  assert.equal(report.nativeWarnings, 2)
+  assert.equal(report.nativeUpdates, 0)
+  assert.equal(report.prepareBrowserWindowCloseCalls, 0)
+  event('BOUNDED_PERSISTENCE_FINISHED', { elapsedMs: report.persistenceElapsedMs })
+  // Optional recorder handshake: the app-filtered warning movie ends before
+  // its owned PID exits. Separate token-bound receipts prove actual relaunch.
+  if (process.env.RADIUS_RESTART_CAPTURE_STOP_ACK) {
+    event('CAPTURE_STOP_REQUEST')
+    await until(() => existsSync(process.env.RADIUS_RESTART_CAPTURE_STOP_ACK!), 'Recorder did not finalize', 10000)
+  }
+  const closer = new UpdateRestartWindowClose(() => BrowserWindow.getAllWindows())
+  forcing = true
+  assert.equal(await closer.closeAll({ force: true }), true)
+  assert(windows.every(w => w.isDestroyed()))
+  assert.equal(BrowserWindow.getAllWindows().length, 0)
+  assert.equal(report.closeEventsDuringForce, 0)
+  assert.equal(existsSync(join(dir, 'beforeunload-called')), false, 'Force destroy bypasses beforeunload')
+  assert.equal(report.prepareBrowserWindowCloseCalls, 0)
+  report.allOwnedWindowsDestroyed = true
+  event('FORCE_CLOSED_TWO_OWNED_WINDOWS')
+  globalRestart.dismiss()
+  // Explicit SDK stand-in: only this disposable owned process relaunches.
+  report.relaunchRequested = true
+  write('relaunch-marker.json', { token, firstPid: process.pid, execPath: process.execPath, at: Date.now() })
+  write('phase1-result.json', report)
+  event('RELAUNCH_STAND_IN', { firstPid: process.pid })
+  app.relaunch({ execPath: process.execPath, args: [process.argv[1], '--use-mock-keychain', '--disable-background-networking', '--radius-restart-phase=2', `--radius-restart-token=${token}`] })
+  clearTimeout(timeout)
+  app.exit(0)
+}).catch(fail)

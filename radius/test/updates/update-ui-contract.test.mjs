@@ -100,14 +100,14 @@ test('browser update button uses macOS blue pill and compact icon styles', () =>
   )
 })
 
-test('browser update progress renders in a parented status window', () => {
+test('only explicitly presented update progress renders in a parented status window', () => {
   assert.doesNotMatch(
     UPDATE_BUTTON_SOURCE,
     /browser-update-button-popover/,
   )
   assert.match(
     UPDATE_CONTROLLER_SOURCE,
-    /syncUpdateProgressWindow\(state\)/,
+    /syncUpdateProgressPresentation\(state\)/,
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
@@ -205,6 +205,9 @@ test('browser update progress renders in a parented status window', () => {
     UPDATE_PROGRESS_WINDOW_SOURCE,
     /status === 'downloading' \|\| state\.status === 'installing'/,
   )
+  assert.match(UPDATE_PROGRESS_WINDOW_SOURCE, /showProgress: false/)
+  assert.match(UPDATE_PROGRESS_WINDOW_SOURCE, /const shouldShow = options\.showProgress &&/)
+  assert.match(UPDATE_CONTROLLER_SOURCE, /installAfterDownload: false, intent: 'background'/)
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
     /Math\.round\(progress\)/,
