@@ -126,7 +126,7 @@ export function QueuedMessagesPanel({ queueFeature }: QueuedMessagesPanelProps) 
             {openMenuId === message.id ? (
               <div
                 ref={menuRef}
-                className="absolute right-0 top-[calc(100%+4px)] z-[80] w-[176px] overflow-hidden rounded-xl border border-neutral-200 bg-white p-1 shadow-[0_14px_32px_rgba(15,23,42,0.16)] dark:border-neutral-700 dark:bg-neutral-900 dark:shadow-[0_18px_36px_rgba(0,0,0,0.42)]"
+                className="absolute right-0 bottom-[calc(100%+4px)] z-[80] w-[176px] overflow-hidden rounded-xl border border-neutral-200 bg-white p-1 shadow-[0_14px_32px_rgba(15,23,42,0.16)] dark:border-neutral-700 dark:bg-neutral-900 dark:shadow-[0_18px_36px_rgba(0,0,0,0.42)]"
                 role="menu"
                 data-chat-queued-message-menu-content=""
                 onKeyDown={(event) => {
