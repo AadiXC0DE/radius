@@ -43,12 +43,13 @@ async function harness(run: (h: {
   show: (targets?: number[]) => Promise<void>
   visible: (target?: number) => void
   settle: () => Promise<void>
-}) => Promise<void>) {
+}) => Promise<void>, { corner = 'bottom-right', height = 800 }: { corner?: geometry.PipCorner; height?: number } = {}) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://local.test' })
+  dom.window.localStorage.setItem('radius.agentBrowserPip.placement', JSON.stringify({ corner }))
   const keys = ['window', 'document', 'HTMLElement', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const
   const saved = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
   const raf = new Map<number, FrameRequestCallback>(); let next = 0
-  Object.defineProperties(dom.window.HTMLElement.prototype, { clientWidth: { get: () => 1000 }, clientHeight: { get: () => 800 } })
+  Object.defineProperties(dom.window.HTMLElement.prototype, { clientWidth: { get: () => 1000 }, clientHeight: { get: () => height } })
   Object.assign(globalThis, {
     window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
     ResizeObserver: class { observe() {} disconnect() {} },
@@ -117,6 +118,103 @@ test('visibility during a dismissal prunes the exiting snapshot immediately', as
     assert.ok(h.document.querySelector('[data-agent-browser-pip]'))
     await act(async () => { flushSync(() => h.visible()) })
     assert.equal(h.document.querySelector('[data-agent-browser-pip]'), null)
+  })
+})
+
+test('offscreen previews stagger diagonally as the stack grows', async () => {
+  await harness(async h => {
+    const tiles = () => Array.from(h.document.querySelectorAll<HTMLElement>('[data-pip-tile]'))
+    await h.show([7])
+    assert.deepEqual(tiles().map(tile => tile.style.transform), ['translate(0px, 0px) scale(1)'])
+    await h.show([8])
+    assert.deepEqual(tiles().map(tile => tile.style.transform), [
+      'translate(0px, 0px) scale(1)',
+      'translate(-28px, -14px) scale(1)',
+    ])
+    await h.show([9, 10])
+    assert.equal(tiles()[2].style.transform, 'translate(-56px, -28px) scale(1)')
+    assert.equal(tiles()[3].style.opacity, '0')
+  })
+})
+
+test('previews stagger down from a top corner and fit a short chat', async () => {
+  await harness(async h => {
+    await h.show([7, 8, 9])
+    const tiles = h.document.querySelectorAll<HTMLElement>('[data-pip-tile]')
+    assert.equal(tiles[1].style.transform, 'translate(28px, 6px) scale(1)')
+    assert.equal(tiles[2].style.transform, 'translate(56px, 12px) scale(1)')
+  }, { corner: 'top-left', height: 300 })
+})
+
+test('a trackpad pan follows the gesture off the PiP and saves its snapped corner', async () => {
+  await harness(async h => {
+    await h.show([7, 8])
+    const pip = h.document.querySelector<HTMLElement>('[data-agent-browser-pip]')!
+    const tile = pip.querySelector('[data-pip-tile]')!
+    const wheel = (target: Element, options: WheelEventInit) => target.dispatchEvent(
+      new h.document.defaultView!.WheelEvent('wheel', { bubbles: true, cancelable: true, ...options }),
+    )
+    assert.equal(wheel(h.document.body, { deltaY: 200 }), true)
+    assert.equal(wheel(tile, { ctrlKey: true, deltaY: 200 }), true)
+    assert.equal(wheel(tile, { deltaMode: 1, deltaY: 3 }), true)
+    assert.match(pip.style.transform, /^translate3d\(708px, 415px, 0\)/)
+
+    await act(async () => {
+      assert.equal(wheel(tile, { deltaX: 200, deltaY: 180 }), false)
+    })
+    assert.match(pip.style.transform, /^translate3d\(508px, 235px, 0\)/)
+    await act(async () => {
+      assert.equal(wheel(h.document.body, { deltaX: 180, deltaY: 180 }), false)
+    })
+    assert.match(pip.style.transform, /^translate3d\(328px, 55px, 0\)/)
+    assert.equal(pip.style.transition, 'none')
+
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 170)) })
+    assert.equal(pip.dataset.corner, 'top-left')
+    assert.match(pip.style.transform, /^translate3d\(12px, 12px, 0\)/)
+    assert.equal(
+      h.document.defaultView!.localStorage.getItem('radius.agentBrowserPip.placement'),
+      JSON.stringify({ corner: 'top-left', width: 280 }),
+    )
+    assert.equal(wheel(h.document.body, { deltaY: 200 }), true)
+  })
+})
+
+test('grabbing the PiP during a trackpad pan keeps its position until the pointer moves', async () => {
+  await harness(async h => {
+    await h.show()
+    const pip = h.document.querySelector<HTMLElement>('[data-agent-browser-pip]')!
+    const tile = pip.querySelector('[data-pip-tile]')!
+    const { WheelEvent, PointerEvent } = h.document.defaultView!
+    pip.setPointerCapture = () => {}
+    const pointer = (type: string, clientX: number, clientY: number) => tile.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX, clientY }),
+    )
+
+    await act(async () => {
+      flushSync(() => {
+        tile.dispatchEvent(new WheelEvent('wheel', {
+          bubbles: true, cancelable: true, deltaX: 380, deltaY: 360,
+        }))
+      })
+      const pannedTransform = pip.style.transform
+      assert.match(pannedTransform, /^translate3d\(328px, 55px, 0\)/)
+
+      flushSync(() => { pointer('pointerdown', 400, 100) })
+      assert.equal(pip.style.transform, pannedTransform)
+      assert.equal(pip.dataset.corner, 'bottom-right')
+    })
+    assert.equal(h.document.body.dispatchEvent(new WheelEvent('wheel', {
+      bubbles: true, cancelable: true, deltaY: 100,
+    })), true)
+
+    await act(async () => { pointer('pointermove', 425, 115) })
+    assert.match(pip.style.transform, /^translate3d\(353px, 70px, 0\)/)
+
+    // Cancel the drag to settle at the nearest corner without flick velocity.
+    await act(async () => { pointer('pointercancel', 425, 115) })
+    assert.equal(pip.dataset.corner, 'top-left')
+    assert.match(pip.style.transform, /^translate3d\(12px, 12px, 0\)/)
   })
 })
 

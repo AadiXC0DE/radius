@@ -13,12 +13,14 @@ import {
   PIP_DEFAULT_WIDTH_PX,
   PIP_DRAG_THRESHOLD_PX,
   PIP_LARGE_WIDTH_PX,
+  PIP_MARGIN_PX,
   PIP_VELOCITY_WINDOW_MS,
   PIP_FOLLOW_SPRING,
   PIP_LEAD_SPRING,
   clampPipWidth,
   interiorCorner,
   isPipCorner,
+  nearestPipCorner,
   pipOrigin,
   projectedPipCorner,
   releaseVelocity,
@@ -72,10 +74,12 @@ type Gesture =
 const TILE_SHADOW = '0 6px 20px rgba(0,0,0,0.16)'
 const TILE_SHADOW_LIFTED = '0 14px 32px rgba(0,0,0,0.24)'
 const TILE_RADIUS_PX = 10
-/** Codex cascades each tab behind the front one 28 px toward the middle, at full size. */
-const STACK_CASCADE_PX = 28
+const STACK_CASCADE_X_PX = 28
+const STACK_CASCADE_Y_PX = 14
 /** The front tab plus at most this many behind it are drawn; more tabs wait hidden. */
 const STACK_VISIBLE_BEHIND = 2
+/** Wheel events have no end event, including during trackpad momentum. */
+const PIP_WHEEL_IDLE_MS = 120
 /** Codex's appear/disappear: scale from 0.72, fade, and an 18 px blur that clears. */
 const APPEAR_SCALE = 0.72
 const APPEAR_BLUR_PX = 18
@@ -94,6 +98,7 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
   const { entry, dismissed, suspended } = useAgentBrowserPreview(conversationId)
   const layerRef = React.useRef<HTMLDivElement | null>(null)
   const samplesRef = React.useRef<PipSample[]>([])
+  const wheelPanRef = React.useRef<{ origin: PipPoint; timer: number; releaseCapture: () => void } | null>(null)
   const [layer, setLayer] = React.useState<PipSize>({ width: 0, height: 0 })
   const [placement, setPlacement] = React.useState<Placement>(readPlacement)
   const [gesture, setGesture] = React.useState<Gesture | null>(null)
@@ -196,6 +201,63 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
     writePlacement(next)
   }, [])
 
+  const releaseWheelPan = React.useCallback(() => {
+    const pan = wheelPanRef.current
+    if (!pan) return
+    window.clearTimeout(pan.timer)
+    pan.releaseCapture()
+    wheelPanRef.current = null
+    return pan.origin
+  }, [])
+
+  const snapWheelPan = () => {
+    const panOrigin = releaseWheelPan()
+    if (!panOrigin) return
+    commitPlacement({ ...placement, corner: nearestPipCorner(panOrigin, size, layer) })
+    setDragOrigin(null)
+  }
+  const settleWheelPan = React.useEffectEvent(snapWheelPan)
+  const onWheel = React.useEffectEvent((event: WheelEvent, captureWheel: () => () => void) => {
+    if (!visible || gesture || event.defaultPrevented || event.ctrlKey
+      || event.deltaMode !== event.DOM_DELTA_PIXEL || (!event.deltaX && !event.deltaY)) return
+
+    const pan = wheelPanRef.current
+    if (!pan && !(event.target as Element | null)?.closest?.('[data-agent-browser-pip]')) return
+    event.preventDefault()
+    event.stopPropagation()
+    const previous = pan?.origin ?? restingOrigin
+    const next = {
+      x: Math.max(0, Math.min(layer.width - size.width, previous.x - event.deltaX)),
+      y: Math.max(0, Math.min(layer.height - size.height, previous.y - event.deltaY)),
+    }
+    if (pan) window.clearTimeout(pan.timer)
+    wheelPanRef.current = {
+      origin: next,
+      timer: window.setTimeout(() => settleWheelPan(), PIP_WHEEL_IDLE_MS),
+      releaseCapture: pan?.releaseCapture ?? captureWheel(),
+    }
+    setDragOrigin(next)
+  })
+
+  React.useEffect(() => {
+    const element = layerRef.current
+    const continuePan = (event: WheelEvent) => onWheel(event, captureWheel)
+    const startPan = (event: WheelEvent) => {
+      if (!wheelPanRef.current) continuePan(event)
+    }
+    function captureWheel() {
+      // Keep the gesture when moving the PiP changes the next wheel event's target.
+      window.addEventListener('wheel', continuePan, { capture: true, passive: false })
+      return () => window.removeEventListener('wheel', continuePan, true)
+    }
+    // React's delegated wheel listener is passive, so it cannot prevent chat scrolling.
+    element?.addEventListener('wheel', startPan, { passive: false })
+    return () => {
+      element?.removeEventListener('wheel', startPan)
+      releaseWheelPan()
+    }
+  }, [releaseWheelPan])
+
   const focusTab = React.useCallback(() => {
     if (!frame) return
     const id = frame.targetWebContentsId
@@ -208,6 +270,7 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
 
   const onCardPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || (event.target as HTMLElement).closest('[data-pip-control]')) return
+    const startOrigin = releaseWheelPan() ?? origin
     event.currentTarget.setPointerCapture(event.pointerId)
     samplesRef.current = [{ x: event.clientX, y: event.clientY, t: event.timeStamp }]
     const tileId = Number((event.target as HTMLElement).closest<HTMLElement>('[data-pip-tile]')?.dataset.pipTile)
@@ -215,7 +278,7 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
       kind: 'drag',
       pointerId: event.pointerId,
       start: { x: event.clientX, y: event.clientY },
-      origin,
+      origin: startOrigin,
       moved: false,
       tileId: Number.isFinite(tileId) ? tileId : null,
     })
@@ -223,6 +286,7 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
 
   const onResizePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
+    snapWheelPan()
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
     setGesture({ kind: 'resize', pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, startWidth: width })
@@ -261,10 +325,14 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
       commitPlacement({ ...placement, corner: projectedPipCorner(dragOrigin, velocity, size, layer) })
       // Like Codex, the tile you grabbed leads once the drag ends.
       if (gesture.tileId !== null && gesture.tileId !== frame?.targetWebContentsId) promote(gesture.tileId)
-    } else if (event.type === 'pointerup') {
-      // A click on a tab behind brings it to the front; on the front one opens it.
-      if (gesture.tileId !== null && gesture.tileId !== frame?.targetWebContentsId) promote(gesture.tileId)
-      else focusTab()
+    } else {
+      // A pointer press can take over a wheel pan and release without moving.
+      if (dragOrigin) commitPlacement({ ...placement, corner: nearestPipCorner(dragOrigin, size, layer) })
+      if (event.type === 'pointerup') {
+        // A click on a tab behind brings it to the front; on the front one opens it.
+        if (gesture.tileId !== null && gesture.tileId !== frame?.targetWebContentsId) promote(gesture.tileId)
+        else focusTab()
+      }
     }
     samplesRef.current = []
     setDragOrigin(null)
@@ -274,15 +342,13 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
   const expanded = width >= PIP_LARGE_WIDTH_PX - 1
   const toggleSize = () => commitPlacement({ ...placement, width: expanded ? PIP_DEFAULT_WIDTH_PX : PIP_LARGE_WIDTH_PX })
   const handleCorner = interiorCorner(placement.corner)
-  const dragging = gesture?.kind === 'drag' && gesture.moved
-  const springing = gesture === null
+  const dragging = dragOrigin !== null
+  const springing = gesture === null && !dragging
   const leadSpring = `${PIP_LEAD_SPRING.durationMs}ms ${PIP_LEAD_SPRING.easing}`
   const followSpring = `${PIP_FOLLOW_SPRING.durationMs}ms ${PIP_FOLLOW_SPRING.easing}`
   const quick = `${RADIUS_INTERACTION_DURATION_MS}ms ease-out`
   const appear = `${APPEAR_MS}ms cubic-bezier(0.2, 0, 0, 1)`
   const disappear = `${APPEAR_MS}ms cubic-bezier(0.4, 0, 1, 1)`
-  // Tabs behind cascade toward the middle of the chat.
-  const cascadeDirection = placement.corner.endsWith('right') ? -1 : 1
   // Stay mounted through the exit: the first render after the stack goes away
   // still has phase 'shown', and unmounting there would skip the fade.
   const rendered = visible || phase !== 'hidden'
@@ -293,6 +359,12 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
   const renderedFrame = renderedTiles[0] ?? null
   const renderedSize = snapshot?.size ?? size
   const renderedOrigin = snapshot?.origin ?? origin
+  // Cascade toward the middle, with a smaller vertical step if the front tile
+  // nearly fills the chat. Keep enough room for both tiles behind it.
+  const cascadeX = (placement.corner.endsWith('right') ? -1 : 1) * STACK_CASCADE_X_PX
+  const verticalRoom = Math.max(0, layer.height - renderedSize.height - PIP_MARGIN_PX)
+  const cascadeY = (placement.corner.startsWith('top') ? 1 : -1)
+    * Math.min(STACK_CASCADE_Y_PX, Math.floor(verticalRoom / STACK_VISIBLE_BEHIND))
   // When the agent finishes, the tabs behind leave first, then the front one.
   const finished = leaving || Boolean(entry?.ended)
 
@@ -347,7 +419,6 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
             const out = !appearedIds.has(tile.targetWebContentsId)
               || depth > STACK_VISIBLE_BEHIND
               || (finished && !front)
-            const shift = cascadeDirection * STACK_CASCADE_PX * slot
             // The tile moving to the front leads; the ones making room follow.
             const spring = front ? leadSpring : followSpring
             return (
@@ -355,11 +426,11 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
                 key={tile.targetWebContentsId}
                 data-pip-tile={tile.targetWebContentsId}
                 aria-label={front ? undefined : `Show ${tile.title || hostLabel(tile.url)}`}
-                className="absolute inset-0 overflow-hidden bg-neutral-900"
+                className="absolute inset-0 overflow-hidden bg-neutral-900 motion-reduce:!transition-none"
                 style={{
                   borderRadius: TILE_RADIUS_PX,
                   zIndex: renderedTiles.length - depth,
-                  transform: `translateX(${shift}px) scale(${out ? APPEAR_SCALE : 1})`,
+                  transform: `translate(${cascadeX * slot}px, ${cascadeY * slot}px) scale(${out ? APPEAR_SCALE : 1})`,
                   boxShadow: front && dragging ? TILE_SHADOW_LIFTED : TILE_SHADOW,
                   opacity: out ? 0 : 1,
                   filter: out ? `blur(${APPEAR_BLUR_PX}px)` : 'blur(0px)',
