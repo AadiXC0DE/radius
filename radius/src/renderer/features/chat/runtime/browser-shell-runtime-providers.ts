@@ -45,6 +45,7 @@ export {
   isRuntimeProvider,
   isRuntimeModelForProvider,
   modelForDefaultPiInferenceProvider,
+  modelPickerIdForRuntimeModel,
   modelsForPiInferenceProvider,
   modelsForProvider,
   modelsForRuntimeModel,

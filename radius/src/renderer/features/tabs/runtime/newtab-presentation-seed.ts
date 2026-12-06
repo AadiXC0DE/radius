@@ -17,6 +17,7 @@ import {
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import {
   intelligenceOptionsForRuntimeModel,
+  modelPickerIdForRuntimeModel,
   modelsForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
@@ -27,8 +28,9 @@ const { thinkingLevelIndicatorState } = thinkingLevelIndicator
 export function presentationRuntimeForSelection(
   selection: BrowserShellRuntimeSelection,
 ): NewtabPresentationSeed['runtime'] {
+  const pickerModelId = modelPickerIdForRuntimeModel(selection.model)
   const modelLabel = modelsForProvider(selection.provider)
-    .find((model) => model.id === selection.model)?.label ?? selection.model
+    .find((model) => model.id === pickerModelId)?.label ?? pickerModelId
   const intelligenceOptions = intelligenceOptionsForRuntimeModel(selection.model)
   const intelligenceLabel = intelligenceOptions
     .find((option) => option.id === selection.intelligenceLevel)?.label ?? selection.intelligenceLevel

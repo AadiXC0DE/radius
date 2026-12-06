@@ -32,7 +32,10 @@ import {
 import { buildRadiusCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
-import { clampPermissionModeForRuntimeProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
+import {
+  clampPermissionModeForRuntimeProvider,
+  modelPickerIdForRuntimeModel,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { connectPageFocus, pageFocus } from '../shared/page-focus'
@@ -535,13 +538,14 @@ export default function NewTab() {
     [defaultModelOption, modelOptions, newtabProvider, runtimeModelId],
   )
   const effectiveModelLabel = effectiveModelOption.label
+  const pickerModelId = modelPickerIdForRuntimeModel(runtimeModelId)
   const intelligenceOptions = React.useMemo(
-    () => intelligenceOptionsForModelId(runtimeModelId),
-    [runtimeModelId],
+    () => intelligenceOptionsForModelId(pickerModelId),
+    [pickerModelId],
   )
   const speedOptions = React.useMemo(
-    () => speedOptionsForModelId(runtimeModelId),
-    [runtimeModelId],
+    () => speedOptionsForModelId(pickerModelId),
+    [pickerModelId],
   )
   const showIntelligence = shouldShowIntelligenceForModelId(runtimeModelId)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')

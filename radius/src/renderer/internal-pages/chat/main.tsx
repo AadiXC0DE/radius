@@ -230,6 +230,7 @@ import {
   useRuntimeProviderCatalogsVersion,
   providerForRuntimeModel,
   runtimeModelForProvider,
+  modelPickerIdForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
@@ -2023,11 +2024,12 @@ function ChatInternalPage({
   // declared defaults have landed AND the resolved model is present in the
   // current catalog options; the first paint never shows a default the user
   // didn't declare (the effort-flash bug) nor an empty/degenerate chip.
+  const pickerModelId = modelPickerIdForRuntimeModel(runtime.model)
   const runtimeIdentityReady = Boolean(snapshot?.runtime)
     || Boolean(localRuntimeOverride)
     // A restored chat's remembered runtime is the conversation's own identity.
     || Boolean(rememberedChatRuntime)
-    || (runtimeDefaultsReady && modelOptions.some((option) => option.id === runtime.model))
+    || (runtimeDefaultsReady && modelOptions.some((option) => option.id === pickerModelId))
   const modelChangeEvents = React.useMemo(
     () => buildModelChangeEvents(userMessageEntries),
     [userMessageEntries],
@@ -3919,8 +3921,8 @@ function ChatInternalPage({
   const modelFavorites = useChatModelFavorites()
   const modelsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
-      value: runtimeModelForProvider(runtime.provider, runtime.model),
-      defaultModel: newtabGlobalSnapshot.defaultRuntimeSelection.model,
+      value: modelPickerIdForRuntimeModel(runtimeModelForProvider(runtime.provider, runtime.model)),
+      defaultModel: modelPickerIdForRuntimeModel(newtabGlobalSnapshot.defaultRuntimeSelection.model),
       options: gatedModelOptions,
       groups: gatedModelGroups,
       onChange: handleModelChange,

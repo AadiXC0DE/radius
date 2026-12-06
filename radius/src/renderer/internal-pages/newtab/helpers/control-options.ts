@@ -4,6 +4,7 @@ import type {
   BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
 import modelPickerResolver from '@inspector/chat-core/model-picker'
+import { ANTIGRAVITY_DEFAULT_MODEL } from '@shared/agent-runtime/antigravity-model-id'
 import { permissionModeFromAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
@@ -20,6 +21,7 @@ import {
   defaultModelForProvider,
   enabledProviderForModel,
   intelligenceOptionsForRuntimeModel,
+  modelPickerIdForRuntimeModel,
   modelsForProvider,
   providerForRuntimeModel,
   runtimeCatalogForProvider,
@@ -183,14 +185,15 @@ export function newtabModelOptionForRuntimeModelId(
   provider: BrowserShellRuntimeProvider,
   runtimeModelId: string,
 ): ModelOption | undefined {
+  const pickerModelId = modelPickerIdForRuntimeModel(runtimeModelId)
   return newtabModelOptions(provider)
-    .find((model) => model.runtimeModelId === runtimeModelId)
+    .find((model) => model.runtimeModelId === pickerModelId)
 }
 
 export function defaultNewtabModelOption(provider: BrowserShellRuntimeProvider): ModelOption {
-  const runtimeModelId = defaultModelForProvider(provider)
+  const pickerModelId = modelPickerIdForRuntimeModel(defaultModelForProvider(provider))
   const models = newtabModelOptions(provider)
-  return models.find((model) => model.runtimeModelId === runtimeModelId)
+  return models.find((model) => model.runtimeModelId === pickerModelId)
     ?? models[0]
     ?? fallbackNewtabModelOption(provider)
 }
@@ -214,11 +217,12 @@ export function newtabRuntimeModelId(
   const seedModelId = seedRuntimeModelId
     ? runtimeModelForProvider(provider, seedRuntimeModelId)
     : defaultModelForProvider(provider)
+  if ((selectedModelId ?? seedModelId) === ANTIGRAVITY_DEFAULT_MODEL) return ANTIGRAVITY_DEFAULT_MODEL
   return modelPickerResolver.resolveModelPicker({
     models,
     presentationPolicy: runtimeCatalogForProvider(provider)?.presentationPolicy,
     selectedModelId,
-    defaultModelId: seedModelId,
+    defaultModelId: modelPickerIdForRuntimeModel(seedModelId),
   }).selectedModelId ?? defaultModelForProvider(provider)
 }
 
@@ -227,7 +231,7 @@ export function primaryNewtabModelOptions(provider: BrowserShellRuntimeProvider)
   return modelPickerResolver.resolveModelPicker({
     models,
     presentationPolicy: runtimeCatalogForProvider(provider)?.presentationPolicy,
-    defaultModelId: defaultModelForProvider(provider),
+    defaultModelId: modelPickerIdForRuntimeModel(defaultModelForProvider(provider)),
   }).primaryModels
 }
 
@@ -236,7 +240,7 @@ export function otherNewtabModelOptions(provider: BrowserShellRuntimeProvider): 
   return modelPickerResolver.resolveModelPicker({
     models,
     presentationPolicy: runtimeCatalogForProvider(provider)?.presentationPolicy,
-    defaultModelId: defaultModelForProvider(provider),
+    defaultModelId: modelPickerIdForRuntimeModel(defaultModelForProvider(provider)),
   }).overflowModels
 }
 

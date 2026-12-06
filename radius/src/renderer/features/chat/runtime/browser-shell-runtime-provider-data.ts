@@ -47,6 +47,7 @@ import {
   CURSOR_AGENT_PROVIDER_ID,
 } from '@shared/cursor/cursor-agent-runtime'
 import { createCursorAgentModelCatalog } from '@shared/cursor/cursor-agent-model-catalog'
+import { ANTIGRAVITY_DEFAULT_MODEL } from '@shared/agent-runtime/antigravity-model-id'
 import {
   agentHarnessRuntimeCatalogsFromSettingsPreferences,
   DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS,
@@ -251,18 +252,36 @@ function unavailableHarnessRuntimeModel(model?: string | null): boolean {
   return Boolean(provider && provider !== PI_RUNTIME_PROVIDER_ID && !runtimeCatalogForProvider(provider))
 }
 
+function discoveredAntigravityDefaultModel(): string | undefined {
+  const catalog = modelCatalogForProvider('antigravity')
+  return catalog?.models.find((model) => (
+    model.id === catalog.providerDefaultModel
+    && model.id !== ANTIGRAVITY_DEFAULT_MODEL
+    && !model.disabled
+    && isSelectableRuntimeModel(model)
+  ))?.id
+}
+
+/** Display the CLI's current model for the alias stored in existing chats. */
+export function modelPickerIdForRuntimeModel(model: string): string {
+  return model === ANTIGRAVITY_DEFAULT_MODEL
+    ? discoveredAntigravityDefaultModel() ?? model
+    : model
+}
+
 function modelOptionForRuntimeModel(model: string | null | undefined): RuntimeProviderModel | undefined {
   const normalizedModel = normalizeCodexBridgeRuntimeModelAlias(model)
   const catalog = modelCatalogForRuntimeModel(normalizedModel)
   if (!catalog || !normalizedModel) return undefined
-  return selectableModelOptionForProvider(catalog.provider, normalizedModel)
+  return selectableModelOptionForProvider(catalog.provider, modelPickerIdForRuntimeModel(normalizedModel))
 }
 
 function modelsFromCatalog(provider: BrowserShellRuntimeProvider): RuntimeProviderModel[] | null {
   const catalog = modelCatalogForProvider(provider)
   if (!catalog) return null
+  const hideAntigravityAlias = provider === 'antigravity' && Boolean(discoveredAntigravityDefaultModel())
   return catalog.models
-    .filter((model) => model.hidden !== true && model.available !== false)
+    .filter((model) => isSelectableRuntimeModel(model) && (!hideAntigravityAlias || model.id !== ANTIGRAVITY_DEFAULT_MODEL))
     .map((model) => ({
       ...model,
       provider,
@@ -380,6 +399,7 @@ export function applyRuntimeProviderPresentationSeed(
     ? normalizeCodexBridgeModelDisplayLabel(rawModelLabel)
     : rawModelLabel
   if (!catalog || !modelId || !modelLabel) return
+  if (modelPickerIdForRuntimeModel(modelId) !== modelId) return
 
   const existingIndex = catalog.models.findIndex((model) => model.id === modelId)
   const existingModel = existingIndex >= 0 ? catalog.models[existingIndex] : null
@@ -485,7 +505,7 @@ export function runtimeModelGroupsForModel(
       provider: catalog.provider,
       label: catalog.label,
       shortLabel: catalog.shortLabel,
-      defaultModelId: catalog.defaultModel,
+      defaultModelId: modelPickerIdForRuntimeModel(catalog.defaultModel),
       presentationPolicy: catalog.presentationPolicy,
       options: modelsForProvider(catalog.provider),
     }))

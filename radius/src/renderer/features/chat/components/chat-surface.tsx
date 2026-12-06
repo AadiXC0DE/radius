@@ -101,6 +101,7 @@ import {
   modelsForRuntimeModel,
   providerForRuntimeModel,
   runtimeModelForProvider,
+  modelPickerIdForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
   useRuntimeProviderCatalogsVersion,
@@ -1608,7 +1609,7 @@ function ShellChatComposerControllerHost({
   const enterDuringTurn = settingsPreferencesSnapshot.enterDuringTurn
   const runtimeCatalogsVersion = useRuntimeProviderCatalogsVersion()
   const defaultChatModel = React.useMemo(
-    () => resolveInitialRuntimeSelection(declaredChatDefaults).model,
+    () => modelPickerIdForRuntimeModel(resolveInitialRuntimeSelection(declaredChatDefaults).model),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [declaredChatDefaults, runtimeCatalogsVersion],
   )
@@ -2590,7 +2591,7 @@ function ShellChatComposerControllerHost({
   const modelFavorites = useChatModelFavorites()
   const modelsFeature = React.useMemo(
     () => ({
-      value: runtimeModelForProvider(runtime.provider, runtime.model),
+      value: modelPickerIdForRuntimeModel(runtimeModelForProvider(runtime.provider, runtime.model)),
       defaultModel: defaultChatModel,
       options: modelOptions,
       groups: modelGroups,

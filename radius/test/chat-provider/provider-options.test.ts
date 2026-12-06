@@ -29,14 +29,18 @@ import {
   CODEX_BRIDGE_PROVIDER_ID,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 import type { BrowserShellAgentAuthStatuses } from '../../src/shared/agent-auth/contracts.ts'
+import { ANTIGRAVITY_DEFAULT_MODEL } from '../../src/shared/agent-runtime/antigravity-model-id.ts'
 import {
   defaultNewtabModelOption,
+  newtabModelOptionForRuntimeModelId,
   newtabModelOptions,
   newtabRuntimeModelId,
   primaryNewtabModelOptions,
 } from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
 import {
   applyRuntimeProviderModelsFromSettingsPreferences,
+  intelligenceOptionsForRuntimeModel,
+  runtimeModelGroupsForModel,
   runtimeModelForProvider,
 } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-provider-data.ts'
 import {
@@ -82,6 +86,47 @@ test('Claude promotes three developer-configured models before More Models', () 
     primaryNewtabModelOptions(CLAUDE_CODE_PROVIDER_ID).map((model) => model.label),
     ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5'],
   )
+})
+
+test('Antigravity displays the discovered CLI default while preserving the runtime alias', () => {
+  const provider = 'antigravity'
+  const hydrogen = 'antigravity:hydrogen'
+  const catalog = {
+    provider,
+    label: 'Antigravity',
+    defaultModel: ANTIGRAVITY_DEFAULT_MODEL,
+    models: [{ id: ANTIGRAVITY_DEFAULT_MODEL, label: 'Default' }],
+  }
+  try {
+    applyRuntimeProviderModelsFromSettingsPreferences({ agentHarnessRuntimeCatalogs: { [provider]: catalog } })
+    assert.equal(defaultNewtabModelOption(provider).label, 'Default')
+
+    applyRuntimeProviderModelsFromSettingsPreferences({
+      agentHarnessRuntimeCatalogs: {
+        [provider]: {
+          ...catalog,
+          providerDefaultModel: hydrogen,
+          models: [
+            ...catalog.models,
+            { id: 'antigravity:another-model', label: 'Another model' },
+            { id: hydrogen, label: 'Gemini 4 Hydrogen', thinking: true, supportedThinkingLevels: ['low', 'high'] },
+          ],
+        },
+      },
+    })
+    const modelGroup = runtimeModelGroupsForModel(ANTIGRAVITY_DEFAULT_MODEL, provider)
+      .find((group) => group.id === provider)
+    assert.equal(modelGroup?.defaultModelId, hydrogen)
+    assert.deepEqual(modelGroup?.options.map((model) => model.label), ['Another model', 'Gemini 4 Hydrogen'])
+    assert.equal(defaultNewtabModelOption(provider).id, hydrogen)
+    assert.equal(newtabModelOptionForRuntimeModelId(provider, ANTIGRAVITY_DEFAULT_MODEL)?.id, hydrogen)
+    assert.equal(newtabRuntimeModelId(provider), ANTIGRAVITY_DEFAULT_MODEL)
+    assert.equal(newtabRuntimeModelId(provider, hydrogen, ANTIGRAVITY_DEFAULT_MODEL), hydrogen)
+    assert.equal(runtimeModelForProvider(provider, ANTIGRAVITY_DEFAULT_MODEL), ANTIGRAVITY_DEFAULT_MODEL)
+    assert.deepEqual(intelligenceOptionsForRuntimeModel(ANTIGRAVITY_DEFAULT_MODEL).map((option) => option.id), ['low', 'high'])
+  } finally {
+    applyRuntimeProviderModelsFromSettingsPreferences({})
+  }
 })
 
 test('Codex promotes the current fallback models and preserves explicit legacy selections', () => {
