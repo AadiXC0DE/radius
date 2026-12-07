@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report a bug, crash, or regression in Radius Browser
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear, concise description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Radius Browser
+        2. Run ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: radius_version
+    attributes:
+      label: Radius version / commit
+      placeholder: e.g. v0.1.103 or git SHA
+    validations:
+      required: true
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS version & chip
+      placeholder: e.g. macOS 15.4 (Apple M3 Pro)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or logs (optional)
+      description: Please strip any tokens, cookies, or personal paths before pasting.

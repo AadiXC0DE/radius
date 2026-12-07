@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import { dialog, session } from 'electron'
 import type { NativeSettingsAction, NativeSettingsInfoRowSnapshot } from '@shared/settings/types'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
-import { browserSync, type SyncRecovery } from './sync-service'
+import { browserSync, isBrowserSyncConfigured, type SyncRecovery } from './sync-service'
 import { readSyncMap } from './sync-model'
 import { portableSyncUrl } from './sync-bookmarks'
 
@@ -20,6 +20,16 @@ const action = (operation: Action['operation'], options: Omit<Partial<Action>, '
 export function syncSettingsRows(): NativeSettingsInfoRowSnapshot[] {
   const status = browserSync.status()
   const rows: NativeSettingsInfoRowSnapshot[] = [{ id: 'sync-heading', label: 'Encrypted Sync', kind: 'section-header' }]
+  if (!isBrowserSyncConfigured()) {
+    rows.push({
+      id: 'sync-status',
+      label: 'Browser Sync',
+      value: 'Off',
+      description: 'Sync is disabled in local builds without a configured Radius backend.',
+      showsDescription: true,
+    })
+    return rows
+  }
   rows.push({ id: 'sync-status', label: 'Browser Sync', value: status.busy ? 'Syncing…' : status.error ? 'Needs attention' : status.enabled ? 'On' : 'Off',
     description: status.error ? 'Your local changes are safe. View details to resume sync.' : 'Only selected profiles sync. Website logins stay local.', showsDescription: true,
     buttonLabel: status.error ? 'Details…' : undefined, actionPayload: status.error ? action('details') : undefined })

@@ -1,19 +1,6 @@
 packages:
-  - "cloudflare-agent-webhook"
-  - "website"
-  - "release-kit"
-  - "release-kit/packages/*"
   - "radius"
-  - "tools/agent-harness"
-  - "tools/agent-harness/local-review"
-  - "tools/artifacts"
-  - "tools/templates/*"
-  - "tools/project-tests/*"
-  - "tools/page-cloner-extension/cli"
   - "packages/*"
-  - "!packages/visual-editor"
-  - "packages/visual-editor/packages/*"
-  - "packages/visual-editor-integrations/*"
 
 allowBuilds:
   '@google/genai': set this to true or false

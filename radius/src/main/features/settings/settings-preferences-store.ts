@@ -160,7 +160,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   defaultCloneDirectory: '',
   devServerPort: null,
   agentCompletionSound: false,
-  shareChatTelemetry: true,
+  shareChatTelemetry: false,
   agentHarnessModelCatalogs: {},
   agentHarnessModelCatalogsByCredentialSource: {},
   agentHarnessModelCatalogActiveCacheKeys: {},
@@ -176,7 +176,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   bookmarkBarVisibility: 'newtab',
   arrowKeysMoveElement: true,
   updateChannel: 'stable',
-  shareContentData: true,
+  shareContentData: false,
   focusModeTabsOverlay: null,
 }
 

@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { app, net, session } from 'electron'
-import { getWorkOSAuthAccessToken, getWorkOSAuthSession } from '@main/lib/workos-auth'
+import { getWorkOSAuthAccessToken, getWorkOSAuthSession, isWorkOSAuthConfigured } from '@main/lib/workos-auth'
 import { SecureJsonStore } from '@main/lib/storage/secure-json-store'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
@@ -65,7 +65,14 @@ function enrollmentStore(account: string) {
     return /^[A-Za-z0-9_-]{43}$/.test(pending.secret) && /^[A-Za-z0-9_-]{43}$/.test(pending.deviceSecret) && /^[A-Za-z0-9_-]{16,96}$/.test(pending.deviceId)
   } })
 }
+export function isBrowserSyncConfigured(): boolean {
+  if (process.env.RADIUS_BROWSER_SYNC_ENABLED === '0' || !isWorkOSAuthConfigured()) return false
+  const env = (import.meta as ImportMeta & { env?: Record<string, string> }).env
+  return Boolean(env?.MAIN_VITE_INSPECTOR_API_BASE_URL?.trim())
+}
+
 function endpoint(): string {
+  if (!isBrowserSyncConfigured()) throw new Error('Sync backend URL is not configured')
   const env = (import.meta as ImportMeta & { env?: Record<string, string> }).env
   const base = env?.MAIN_VITE_INSPECTOR_API_BASE_URL
   if (!base) throw new Error('Sync backend URL is not configured')
@@ -105,6 +112,11 @@ export class BrowserSyncService {
     const generation = ++this.generation
     if (this.timer) clearTimeout(this.timer)
     this.account = undefined; this.state = undefined; this.keys = undefined
+    if (!isBrowserSyncConfigured()) {
+      this.error = undefined
+      this.notify()
+      return
+    }
     void this.serialize(async () => {
       if (!this.running || this.generation !== generation) return
       const account = await this.identify()
@@ -147,7 +159,10 @@ export class BrowserSyncService {
     this.timer = setTimeout(() => { if (this.running && this.generation === generation) this.accountChanged() }, delay)
     this.timer.unref()
   }
-  start(): void { this.running = true; this.accountChanged() }
+  start(): void {
+    if (!isBrowserSyncConfigured()) { this.running = false; return }
+    this.running = true; this.accountChanged()
+  }
   stop(): void { this.running = false; ++this.generation; if (this.timer) clearTimeout(this.timer) }
   private schedule(delay = 30_000) {
     if (this.timer) clearTimeout(this.timer)

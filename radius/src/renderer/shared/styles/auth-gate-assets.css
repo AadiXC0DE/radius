@@ -1,20 +1,4 @@
-@font-face {
-  font-family: 'Radius NUX FK Grotesk';
-  src: url('../../../../../packages/brand/src/fonts/fk/FKGroteskTrial-Regular.otf') format('opentype');
-  font-display: swap;
-  font-style: normal;
-  font-weight: 400;
-}
-
-@font-face {
-  font-family: 'Radius NUX FK Grotesk';
-  src: url('../../../../../packages/brand/src/fonts/fk/FKGroteskTrial-Medium.otf') format('opentype');
-  font-display: swap;
-  font-style: normal;
-  font-weight: 500 700;
-}
-
 .radius-auth-gate.radius-auth-gate {
-  --radius-font-display: 'Radius NUX FK Grotesk', system-ui, sans-serif;
-  --radius-font-sans: 'Radius NUX FK Grotesk', system-ui, sans-serif;
+  --radius-font-display: 'DM Sans', system-ui, sans-serif;
+  --radius-font-sans: 'DM Sans', system-ui, sans-serif;
 }

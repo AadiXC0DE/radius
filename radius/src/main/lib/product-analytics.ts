@@ -35,7 +35,7 @@ let nuxDeliveryQueue = Promise.resolve()
 
 function getBackendBaseUrl(): string | null {
   if (telemetryDisabled()) return null
-  const value = import.meta.env.MAIN_VITE_INSPECTOR_API_BASE_URL?.trim()
+  const value = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.MAIN_VITE_INSPECTOR_API_BASE_URL?.trim()
   return value ? value.replace(/\/$/, '') : null
 }
 
@@ -119,6 +119,7 @@ let browserDeliveryDropped = 0
 let lastBrowserDeliveryHealthAt = 0
 
 export function captureBrowserProductAnalyticsEvent(event: BrowserTelemetryEvent, raw: BrowserTelemetryProperties): void {
+  if (!getBackendBaseUrl()) return
   if (!isBrowserTelemetryEvent(event)) return
   const properties = normalizeBrowserTelemetryProperties(event, raw)
   if (properties) browserDelivery.enqueue({ event, properties })
@@ -129,6 +130,7 @@ export function captureNuxProductAnalyticsEvent(
   properties: ProductAnalyticsNuxProperties,
   options?: { includeAuthentication?: boolean },
 ): void {
+  if (!getBackendBaseUrl()) return
   nuxDeliveryQueue = nuxDeliveryQueue
     .then(async () => { await sendProductAnalyticsEvent(event, properties, options) })
     .catch(() => undefined)
@@ -149,6 +151,7 @@ export function registerProductAnalyticsHandlers(): void {
   ipcMain.on(PRODUCT_ANALYTICS_CAPTURE_CHANNEL, (_ipcEvent, event: unknown, properties: unknown) => {
     if (isProductAnalyticsEvent(event)) void sendProductAnalyticsEvent(event, properties)
   })
+  if (!getBackendBaseUrl()) return
   app.on('browser-window-focus', () => void captureActiveInterval())
   const activeIntervalTimer = setInterval(
     () => void captureActiveInterval(),

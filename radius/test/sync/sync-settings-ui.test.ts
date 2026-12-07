@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import type { BrowserSyncStatus } from '../../src/main/features/sync/sync-service'
 import type * as Settings from '../../src/main/features/sync/sync-settings'
 
-const { build } = createRequire(new URL('../../../website/package.json', import.meta.url))('esbuild')
+const { build } = createRequire(import.meta.url)('esbuild')
 const fixture = {
   status: { signedIn: false, enabled: false, busy: false } as BrowserSyncStatus,
   bookmarks: false,
@@ -29,7 +29,7 @@ test('Sync settings reflects real setup, device, capability and recovery states 
         const modules: Record<string, string> = {
           electron: `export const dialog = { showMessageBox: () => globalThis.__syncUIFixture.confirm() }; export const session = { get defaultSession() { return globalThis.__syncUIFixture.bookmarks ? { syncBookmarks() {} } : {}; } };`,
           '@main/features/profiles/registry/profile-registry': `export function getProfileRegistry() { return { listProfiles: () => [{ id: 'work', name: 'Work' }, { id: 'private', name: 'Private', offTheRecord: true }] }; }`,
-          './sync-service': `export const browserSync = { status: () => globalThis.__syncUIFixture.status };`,
+          './sync-service': `export const isBrowserSyncConfigured = () => true; export const browserSync = { status: () => globalThis.__syncUIFixture.status };`,
         }
         builder.onResolve({ filter: /.*/ }, (args: { path: string }) => Object.hasOwn(modules, args.path) ? { path: args.path, namespace: 'fixture' } : undefined)
         builder.onLoad({ filter: /.*/, namespace: 'fixture' }, (args: { path: string }) => ({ contents: modules[args.path], loader: 'js' }))

@@ -90,10 +90,6 @@ extraResources:
     to: assets
     filter:
       - '**/*'
-  - from: ../website/public/stamps/nux
-    to: assets/stamps/nux
-    filter:
-      - '**/*.png'
   - from: ../packages/brand/src/assets/logos
     to: assets/auth/logos
     filter:
@@ -105,14 +101,6 @@ extraResources:
     filter:
       - dm-sans-400.ttf
       - dm-sans-700.ttf
-  # FK assets are currently trial-licensed. Replace them with licensed files
-  # before distributing a production build; see packages/brand/src/fonts/fk.
-  - from: ../packages/brand/src/fonts/fk
-    to: assets/brand/fonts/fk
-    filter:
-      - FKGroteskTrial-Regular.otf
-      - FKGroteskTrial-Medium.otf
-      - FKRasterRomanCompactTrial-Blended.otf
   - from: ../packages/brand/src/fonts/dm-mono
     to: assets/brand/fonts/dm-mono
     filter:
@@ -301,8 +289,4 @@ dmg:
   window:
     width: 640
     height: 450
-publish:
-  - provider: generic
-    url: https://storage.googleapis.com/example-delivery-bucket/stable
-    useMultipleRangeRequest: false
 npmRebuild: false

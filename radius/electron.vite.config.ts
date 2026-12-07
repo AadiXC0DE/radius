@@ -92,14 +92,20 @@ const REQUIRED_MAIN_BUILD_ENV = [
 
 function assertRequiredMainBuildEnv(mode: string): void {
   const fileEnv = loadEnv(mode, __dirname, '')
+  const present = REQUIRED_MAIN_BUILD_ENV.filter(
+    (name) => Boolean((process.env[name] ?? fileEnv[name])?.trim()),
+  )
   const missing = REQUIRED_MAIN_BUILD_ENV.filter(
     (name) => !(process.env[name] ?? fileEnv[name])?.trim(),
   )
-  if (missing.length > 0) {
+  // Hosted WorkOS auth + backend API are optional (default OFF) in open-source /
+  // local builds. Require both only when RADIUS_REQUIRE_HOSTED_BUILD_ENV=1 or
+  // when one of the pair is configured without the other.
+  const requireHosted = process.env.RADIUS_REQUIRE_HOSTED_BUILD_ENV === '1'
+  if (missing.length > 0 && (requireHosted || present.length > 0)) {
     throw new Error(
       `Missing required Radius build env: ${missing.join(', ')}. ` +
-        'These are inlined into the packaged main bundle at build time. Set them in the build ' +
-        'environment (ReleaseKit project environment variables for releases) or in radius/.env — ' +
+        'Set both hosted env vars (or leave both unset for a local/OSS build) — ' +
         'see radius/.env.example.',
     )
   }

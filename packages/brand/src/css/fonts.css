@@ -1,12 +1,4 @@
 @font-face {
-  font-family: "Atelia";
-  src: url("../fonts/atelia/atelia-regular.woff2") format("woff2");
-  font-display: swap;
-  font-style: normal;
-  font-weight: 400;
-}
-
-@font-face {
   font-family: "DM Sans";
   src: url("../fonts/dm-sans/dm-sans-300.ttf") format("truetype");
   font-display: swap;
@@ -64,7 +56,7 @@
 
 :root,
 [data-brand="radius"] {
-  --radius-font-display: "Atelia";
+  --radius-font-display: "DM Sans", system-ui, sans-serif;
   --radius-font-sans: "DM Sans";
   --radius-font-mono: "DM Mono";
 }

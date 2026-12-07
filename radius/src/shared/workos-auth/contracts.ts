@@ -24,6 +24,8 @@ export type BrowserShellWorkOSAuthPendingEmailVerification = {
 
 export type BrowserShellWorkOSAuthSession = {
   authenticated: boolean
+  /** True when WorkOS auth is not configured in this build (local/OSS mode). */
+  authDisabled?: boolean
   user: BrowserShellWorkOSAuthUser | null
   expiresAt: number | null
   sessionId: string | null

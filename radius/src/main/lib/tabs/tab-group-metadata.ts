@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 import { getPrivateBrowsingProfileForWindow, isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
-import { getWorkOSAuthAccessToken } from '@main/lib/workos-auth'
+import { getWorkOSAuthAccessToken, isWorkOSAuthConfigured } from '@main/lib/workos-auth'
 import {
   TAB_GROUP_METADATA_CANCEL_CHANNEL,
   TAB_GROUP_METADATA_GENERATE_CHANNEL,
@@ -110,8 +110,9 @@ function safeBackendUrl(value: string | undefined, packaged: boolean): string | 
 }
 
 function backendBaseUrl(): string | null {
-  const env = (import.meta as ImportMeta & { env: { MAIN_VITE_INSPECTOR_API_BASE_URL?: string } }).env
-  return safeBackendUrl(env.MAIN_VITE_INSPECTOR_API_BASE_URL?.trim(), app.isPackaged)
+  if (process.env.RADIUS_TAB_GROUP_METADATA_ENABLED === '0' || !isWorkOSAuthConfigured()) return null
+  const env = (import.meta as ImportMeta & { env?: { MAIN_VITE_INSPECTOR_API_BASE_URL?: string } }).env
+  return safeBackendUrl(env?.MAIN_VITE_INSPECTOR_API_BASE_URL?.trim(), app.isPackaged)
 }
 
 async function readBoundedJson(response: Response, signal: AbortSignal): Promise<unknown> {

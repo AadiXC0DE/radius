@@ -7,7 +7,7 @@ import {
   type GenerateChatTitleResponse,
 } from '@shared/chat/title-contracts'
 import { generatePiChatTitle } from '@main/lib/pi/pi-runner'
-import { getWorkOSAuthAccessToken } from '@main/lib/workos-auth'
+import { getWorkOSAuthAccessToken, isWorkOSAuthConfigured } from '@main/lib/workos-auth'
 
 const REMOTE_CHAT_TITLE_TIMEOUT_MS = 8_000
 
@@ -26,7 +26,8 @@ function cleanTitle(raw: string, maxLength: number): string | null {
 }
 
 function getBackendBaseUrl(): string | null {
-  const value = import.meta.env.MAIN_VITE_INSPECTOR_API_BASE_URL?.trim()
+  if (process.env.RADIUS_REMOTE_CHAT_TITLE_ENABLED === '0' || !isWorkOSAuthConfigured()) return null
+  const value = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.MAIN_VITE_INSPECTOR_API_BASE_URL?.trim()
   return value ? value.replace(/\/$/, '') : null
 }
 

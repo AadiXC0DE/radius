@@ -5,7 +5,7 @@ import { resolveActiveScopedVmClaims } from '@main/lib/workos-auth/scoped-vm-ses
 export async function startupNativeAuthMode(options: {
   skip: boolean
   onboarding: boolean
-  session: (options: { rejectIfUnavailable: true }) => Promise<{ authenticated: boolean }>
+  session: (options: { rejectIfUnavailable: true }) => Promise<{ authenticated: boolean; authDisabled?: boolean }>
 }): Promise<'onboarding' | 'reauth' | null> {
   if (options.skip) return null
   // Packaged Radius inside a provisioned Cloud Mac authenticates via a
@@ -14,5 +14,7 @@ export async function startupNativeAuthMode(options: {
     return null
   }
   if (options.onboarding) return 'onboarding'
-  return (await options.session({ rejectIfUnavailable: true })).authenticated ? null : 'reauth'
+  const session = await options.session({ rejectIfUnavailable: true })
+  if (session.authDisabled) return null
+  return session.authenticated ? null : 'reauth'
 }

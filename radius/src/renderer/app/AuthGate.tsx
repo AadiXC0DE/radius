@@ -786,7 +786,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     })
   })
 
-  if (session.authenticated) return <>{children}</>
+  if (session.authenticated || session.authDisabled) return <>{children}</>
   // Keep startup visually quiet while main resolves the persisted session.
   if (checking) {
     return (

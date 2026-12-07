@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* global AbortController */
 
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
@@ -10,7 +9,6 @@ import { fileURLToPath } from 'node:url'
 import YAML from 'yaml'
 
 import { runCachedTask } from './lib/predev-task-cache.mjs'
-import { waitForDevBackend } from './wait-for-dev-backend.mjs'
 import { mapLimited } from './lib/build-concurrency.cjs'
 import { withDevBuildLock } from './lib/dev-build-lock.cjs'
 
@@ -36,7 +34,7 @@ async function run(command, args, cwd = radiusRoot) {
     // contains a publishing token. Runtime error reporting uses its own DSN.
     const child = spawn(command, args, {
       cwd, env: { ...process.env, SENTRY_AUTH_TOKEN: '',
-        RADIUS_SWIFT_INCREMENTAL: process.env.RADIUS_SWIFT_INCREMENTAL ?? '1' }, stdio: 'inherit',
+        RADIUS_SWIFT_INCREMENTAL: process.env.RADIUS_SWIFT_INCREMENTAL ?? '0' }, stdio: 'inherit',
     })
     child.once('error', reject)
     child.once('close', (code, signal) => {
@@ -350,23 +348,10 @@ async function prepareRuntime() {
 
 async function main() {
   const started = performance.now()
-  const controller = new AbortController()
-  const backend = process.env.RADIUS_DEV_BACKEND_URL
-    ? waitForDevBackend(process.env.RADIUS_DEV_BACKEND_URL, { signal: controller.signal })
-      .then(({ durationMs }) => console.log(`[predev] backend ready (${durationMs}ms)`))
-    : Promise.resolve()
-  const builds = mapLimited([
+  await mapLimited([
     () => runNode(path.join(scriptRoot, 'rebuild-native-addons.cjs')),
     prepareRuntime,
-  ], 2, (task) => task()).catch((error) => {
-    controller.abort(error)
-    throw error
-  })
-  // Drain every branch before returning, including on error. pnpm only launches
-  // Electron after this lifecycle hook and the backend check have succeeded.
-  const results = await Promise.allSettled([builds, backend])
-  const failed = results.find((result) => result.status === 'rejected')
-  if (failed) throw failed.reason
+  ], 2, (task) => task())
   console.log(`[predev] runtime ready (${Math.round(performance.now() - started)}ms total)`)
 }
 

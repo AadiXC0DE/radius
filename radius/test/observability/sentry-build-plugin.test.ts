@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url)
 const { createSentrySourceMapPlugin } = require('../../build/radius-vite-sentry.ts') as typeof import('../../build/radius-vite-sentry.ts')
 const moduleLoader = require('node:module')
 const controlledVariables = [
-  'SENTRY_AUTH_TOKEN', 'SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'SSL_CERT_DIR',
+  'SENTRY_AUTH_TOKEN', 'SENTRY_ORG', 'SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'SSL_CERT_DIR',
   'SENTRY_PROPERTIES', 'OPENSSL_CONF', 'OPENSSL_CONF_INCLUDE',
 ]
 
@@ -29,6 +29,7 @@ function withIsolatedBuildEnv(run: () => void) {
 test('Sentry source-map plugin installs verified trust before loading the upload integration', () => {
   withIsolatedBuildEnv(() => {
     process.env.SENTRY_AUTH_TOKEN = 'dummy-build-token'
+    process.env.SENTRY_ORG = 'test-org'
     const originalLoad = moduleLoader._load
     const calls: Array<Record<string, unknown>> = []
     try {
@@ -58,6 +59,7 @@ test('Sentry source-map plugin installs verified trust before loading the upload
 test('Sentry source-map plugin fails before vendor loading when custom trust is unsafe', () => {
   withIsolatedBuildEnv(() => {
     process.env.SENTRY_AUTH_TOKEN = 'dummy-build-token'
+    process.env.SENTRY_ORG = 'test-org'
     process.env.SSL_CERT_FILE = '/unreviewed-ca.pem'
     const originalLoad = moduleLoader._load
     let loaded = false

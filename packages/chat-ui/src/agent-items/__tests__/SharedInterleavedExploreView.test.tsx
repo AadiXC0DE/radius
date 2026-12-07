@@ -509,20 +509,20 @@ describe('SharedInterleavedExploreView', () => {
             moveTool('move-5', 'desk', undefined, 'cancelled'),
             moveTool('move-6', 'attic', undefined, 'started'),
             // The harness reports the finished move into the row of the call that asked for it.
-            moveTool('move-7', 'den', { success: { text: 'From this Mac:/Users/me/app\nTo den:/Users/m6\nTook 2.4 s', move: { state: 'moved' } } }),
+            moveTool('move-7', 'den', { success: { text: 'From this Mac:/Users/me/app\nTo den:/Users/dev\nTook 2.4 s', move: { state: 'moved' } } }),
             // Live again after its own answer: the session is on its way.
             moveTool('move-8', 'loft', { success: { text: 'The move to loft:/Users/dev is scheduled.' } }, 'started'),
             // Codex names the tool plainly, and reports a refusal as the error text itself.
             { ...moveTool('move-9', 'shed', { error: 'There is no folder /Users/me on shed.' }), toolName: 'switch_workspace', tool: { kind: 'unknown', protocol: 'native', isExploreLike: false } },
-            { ...moveTool('move-10', 'barn', { success: { text: 'From this Mac:/x\nTo barn:/Users/m6\nTook 1.0 s', move: { state: 'moved' } } }), toolName: 'switch_workspace', tool: { kind: 'unknown', protocol: 'native', isExploreLike: false } },
+            { ...moveTool('move-10', 'barn', { success: { text: 'From this Mac:/x\nTo barn:/Users/dev\nTook 1.0 s', move: { state: 'moved' } } }), toolName: 'switch_workspace', tool: { kind: 'unknown', protocol: 'native', isExploreLike: false } },
             {
-              ...moveTool('move-11', 'local', { success: { text: 'From /tmp/a\nTo /Users/dev/worktrees/xnulinux-ci-spike\nTook 1.2 s', move: { state: 'moved' } } }),
+              ...moveTool('move-11', 'local', { success: { text: 'From /tmp/a\nTo /Users/dev/worktrees/feature-branch\nTook 1.2 s', move: { state: 'moved' } } }),
               payload: {
-                ...moveTool('move-11', 'local', { success: { text: 'From /tmp/a\nTo /Users/dev/worktrees/xnulinux-ci-spike\nTook 1.2 s', move: { state: 'moved' } } }).payload,
-                args: { machine: 'local', path: '/Users/dev/worktrees/xnulinux-ci-spike' },
+                ...moveTool('move-11', 'local', { success: { text: 'From /tmp/a\nTo /Users/dev/worktrees/feature-branch\nTook 1.2 s', move: { state: 'moved' } } }).payload,
+                args: { machine: 'local', path: '/Users/dev/worktrees/feature-branch' },
               },
             },
-            moveTool('move-12', 'Cloud Mac (6536)', { success: { text: 'From this Mac:/x\nTo Cloud Mac:/Users/xnu\nTook 2.0 s', move: { state: 'moved' } } }),
+            moveTool('move-12', 'Cloud Mac (6536)', { success: { text: 'From this Mac:/x\nTo Cloud Mac:/Users/dev\nTook 2.0 s', move: { state: 'moved' } } }),
           ])}
           isStreaming={false}
         />,

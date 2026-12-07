@@ -53,7 +53,8 @@ export function buildMainSentryDefines(): Record<string, string> {
 }
 
 export function createSentrySourceMapPlugin(packageVersion: string): PluginOption | null {
-  if (!process.env.SENTRY_AUTH_TOKEN) return null
+  const org = process.env.SENTRY_ORG?.trim()
+  if (!process.env.SENTRY_AUTH_TOKEN || !org) return null
 
   initializeSentryBuildTrust()
 
@@ -62,7 +63,7 @@ export function createSentrySourceMapPlugin(packageVersion: string): PluginOptio
   }
 
   return sentryVitePlugin({
-    org: process.env.SENTRY_ORG ?? 'example-sentry-org',
+    org,
     project: process.env.RADIUS_BROWSER_SENTRY_PROJECT ?? RADIUS_BROWSER_SENTRY_PROJECT,
     authToken: process.env.SENTRY_AUTH_TOKEN,
     release: {

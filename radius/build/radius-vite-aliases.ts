@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 export type RadiusViteAlias = {
@@ -91,10 +92,13 @@ export function buildRadiusViteAliases(input: {
 
   if (input.includeWorkspaceMainOnlyAliases) {
     const releaseKitPackagesDir = input.releaseKitPackagesDir ?? input.packagesDir
-    aliases.push(
-      { find: '@sandbox-technologies/release-kit/electron', replacement: resolve(releaseKitPackagesDir, 'desktop-updates/src/electron.ts') },
-      { find: '@sandbox-technologies/release-kit/desktop', replacement: resolve(releaseKitPackagesDir, 'desktop-updates/src/index.ts') },
-    )
+    const workspaceDesktopEntry = resolve(releaseKitPackagesDir, 'desktop-updates/src/index.ts')
+    if (existsSync(workspaceDesktopEntry)) {
+      aliases.push(
+        { find: '@sandbox-technologies/release-kit/electron', replacement: resolve(releaseKitPackagesDir, 'desktop-updates/src/electron.ts') },
+        { find: '@sandbox-technologies/release-kit/desktop', replacement: workspaceDesktopEntry },
+      )
+    }
   }
 
   if (input.includeChatUiSrcRegex) {

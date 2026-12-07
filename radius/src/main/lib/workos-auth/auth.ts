@@ -39,10 +39,9 @@ export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_REDIRECT_URI }
 export { WORKOS_AUTH_PROTOCOL } from './protocol'
 export type { WorkOSAuthCallbackResult } from './types'
 
-function requireConfig(name: string, value: string | undefined): string {
+function optionalConfig(value: string | undefined): string | null {
   const trimmed = value?.trim()
-  if (!trimmed) throw new Error(`Missing required Radius auth config: ${name}`)
-  return trimmed
+  return trimmed || null
 }
 
 type ViteMainEnv = {
@@ -54,17 +53,26 @@ type ImportMetaWithViteMainEnv = ImportMeta & {
 }
 
 const viteMainEnv = (import.meta as ImportMetaWithViteMainEnv).env ?? {}
-const CLIENT_ID = requireConfig('MAIN_VITE_WORKOS_CLIENT_ID', viteMainEnv.MAIN_VITE_WORKOS_CLIENT_ID)
-const BACKEND_BASE_URL = requireConfig(
-  'MAIN_VITE_INSPECTOR_API_BASE_URL',
-  viteMainEnv.MAIN_VITE_INSPECTOR_API_BASE_URL,
-).replace(/\/$/, '')
+const CLIENT_ID = optionalConfig(viteMainEnv.MAIN_VITE_WORKOS_CLIENT_ID)
+const BACKEND_BASE_URL = optionalConfig(viteMainEnv.MAIN_VITE_INSPECTOR_API_BASE_URL)?.replace(/\/$/, '') ?? null
+const WORKOS_AUTH_DISABLED_ERROR = 'Radius account sign-in is disabled in this build.'
 const PKCE_TTL_MS = 10 * 60 * 1000
 const TOKEN_REFRESH_BUFFER_MS = 10 * 1000
 const AUTH_HTTP_TIMEOUT_MS = 30_000
 const MAX_PROVIDER_MISMATCH_RETRIES = 1
 
-const workos = createWorkOS({ clientId: CLIENT_ID })
+export function isWorkOSAuthConfigured(): boolean {
+  return Boolean(CLIENT_ID && BACKEND_BASE_URL)
+}
+
+const workos = CLIENT_ID ? createWorkOS({ clientId: CLIENT_ID }) : null
+
+function requireWorkOSClient(): ReturnType<typeof createWorkOS> {
+  if (!workos || !CLIENT_ID || !BACKEND_BASE_URL) {
+    throw new Error(WORKOS_AUTH_DISABLED_ERROR)
+  }
+  return workos
+}
 const workOSAuthStore = new SecureJsonStore<WorkOSAuthStoreSchema>({
   fileName: 'workos-auth-session.json',
   validate: isWorkOSAuthStoreSchema,
@@ -228,6 +236,7 @@ function describeAuthError(error: unknown, depth = 0): Record<string, unknown> {
 }
 
 function authRequestUrl(path: WorkOSAuthEndpoint): string {
+  if (!BACKEND_BASE_URL) throw new Error(WORKOS_AUTH_DISABLED_ERROR)
   return `${BACKEND_BASE_URL}/api/auth/workos/${path}`
 }
 
@@ -282,6 +291,7 @@ function assertStoredSession(session: StoredWorkOSAuthSession): void {
 }
 
 export async function getSessionId(): Promise<string | null> {
+  if (!isWorkOSAuthConfigured()) return null
   let session: WorkOSAuthStoreSchema['session']
   try {
     session = (await loadWorkOSAuthStore()).session
@@ -295,6 +305,7 @@ export async function getSessionId(): Promise<string | null> {
 }
 
 export async function getAccessToken(): Promise<string | null> {
+  if (!isWorkOSAuthConfigured()) return null
   let session: WorkOSAuthStoreSchema['session']
   try {
     session = (await loadWorkOSAuthStore()).session
@@ -532,8 +543,9 @@ type WorkOSAuthSignInUrlRequest = BrowserShellWorkOSAuthSignInRequest & {
 }
 
 export async function getSignInUrl(request: WorkOSAuthSignInUrlRequest = {}): Promise<string> {
+  const client = requireWorkOSClient()
   const startedAt = Date.now()
-  const { codeVerifier, codeChallenge } = await workos.pkce.generate()
+  const { codeVerifier, codeChallenge } = await client.pkce.generate()
   const state = randomState()
   const provider: BrowserShellWorkOSAuthOAuthProvider = request.provider ?? 'authkit'
   const loginHint = request.loginHint?.trim()
@@ -572,7 +584,7 @@ export async function getSignInUrl(request: WorkOSAuthSignInUrlRequest = {}): Pr
     codeChallengeLength: codeChallenge.length,
   })
 
-  const authorizationUrl = workos.userManagement.getAuthorizationUrl({
+  const authorizationUrl = client.userManagement.getAuthorizationUrl({
     redirectUri: WORKOS_AUTH_REDIRECT_URI,
     codeChallenge,
     codeChallengeMethod: 'S256',
@@ -833,6 +845,16 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
 }
 
 export async function getSession(options: { rejectIfUnavailable?: boolean } = {}): Promise<BrowserShellWorkOSAuthSession> {
+  if (!isWorkOSAuthConfigured()) {
+    return {
+      authenticated: false,
+      authDisabled: true,
+      user: null,
+      expiresAt: null,
+      sessionId: null,
+      pendingEmailVerification: null,
+    }
+  }
   let session: WorkOSAuthStoreSchema['session']
   try {
     session = (await loadWorkOSAuthStore()).session
@@ -1040,5 +1062,6 @@ export async function clearSession(): Promise<void> {
 }
 
 export function getLogoutUrl(sessionId: string, returnTo?: string): string {
+  if (!workos) return returnTo ?? ''
   return workos.userManagement.getLogoutUrl({ sessionId, returnTo })
 }

@@ -66,7 +66,7 @@ import {
   getNativeHarnessSetupLaneConnectState,
 } from './native-chat-agent-ui-state'
 import { getAgentAuthStatuses } from '@main/lib/agent-auth/agent-auth-service'
-import { getWorkOSAuthSession } from '@main/lib/workos-auth'
+import { getWorkOSAuthSession, isWorkOSAuthConfigured } from '@main/lib/workos-auth'
 import { getWorkOSAuthUserDisplayName } from '@shared/workos-auth/user'
 import { buildShortcutReference } from '@shared/settings/shortcut-reference'
 import { getBrowserKeybindingsSnapshot } from '@main/lib/keybindings/keybindings-store'
@@ -1283,7 +1283,16 @@ export async function buildNativeSettingsSnapshot(
           title: accountTitle,
           toolbarLabel: accountTitle,
           toolbarIcon: pane.toolbarIcon,
-          fields: workOSAuthSession.authenticated && workOSAuthSession.user
+          fields: !isWorkOSAuthConfigured()
+            ? [
+                {
+                  id: 'status',
+                  label: 'Status',
+                  value: 'Local mode (sign-in disabled)',
+                  buttonLabel: '',
+                },
+              ]
+            : workOSAuthSession.authenticated && workOSAuthSession.user
             ? [
                 {
                   id: 'name',

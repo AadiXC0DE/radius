@@ -3,12 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "test": "pnpm --dir ../../website exec vitest run --root .. packages/chat-ui/src",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "build:siblings": "tsc -p tsconfig.emit-siblings.json && node ../../tools/scripts/prune-transpiled-siblings.mjs src",
-    "check:siblings": "pnpm run build:siblings && node ../../tools/scripts/assert-siblings-synced.mjs src",
-    "test:measurement-depth-regression": "../webview-injections/node_modules/.bin/vitest run --root ../.. packages/chat-ui/src/shells/__tests__/ChatScrollableTranscript.measurement-loop.repro.test.tsx --reporter=verbose",
-    "test:last-turn": "pnpm --dir ../../website exec vitest run --root .. packages/chat-ui/src/shells/__tests__/ChatScrollableTranscript.actions.test.tsx --testNamePattern \"uses the complete final turn snapshot|rejects absolute turn snapshot|refreshes the last turn card\""
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",

@@ -1,3 +1,8 @@
+// Visibility and W3C accessible-name/description helper logic adapted from
+// Microsoft Playwright (Apache License, Version 2.0; Copyright (c) Microsoft Corporation),
+// modified for Radius Browser's isolated-world harness.
+// See radius/resources/licenses/Playwright-Apache-2.0.txt and THIRD_PARTY_NOTICES.md.
+
 import { readElementText, captureLocatorSource, ELEMENT_TEXT_READER_SOURCE, LOCATOR_SOURCE_SCRIPT } from './text-capture.ts'
 import { axTreeDiff, AX_TREE_DIFF_SOURCE } from './ax-tree-diff.ts'
 

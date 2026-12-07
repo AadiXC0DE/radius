@@ -21,6 +21,7 @@ import {
   getSignInUrl,
   handleCallbackUrl,
   isWorkOSAuthCallbackUrl,
+  isWorkOSAuthConfigured,
   passwordSignIn,
   passwordSignUp,
   verifyEmail,
@@ -44,7 +45,7 @@ import {
   resolveActiveScopedVmClaims,
 } from './scoped-vm-session'
 
-export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_PROTOCOL } from './auth'
+export { isWorkOSAuthCallbackUrl, isWorkOSAuthConfigured, WORKOS_AUTH_PROTOCOL } from './auth'
 export { getAccessToken as getWorkOSAuthAccessToken } from './auth'
 export {
   hasScopedVmScope,
@@ -286,6 +287,10 @@ export function handOffWorkOSAuthPendingEmailVerification(
 }
 
 export function registerWorkOSAuthProtocol(): void {
+  if (!isWorkOSAuthConfigured()) {
+    authDebug('protocol:register:skipped-unconfigured')
+    return
+  }
   if (isDefaultAppProcess() && process.argv.length >= 2) {
     authDebug('protocol:register-default-app', {
       protocol: WORKOS_AUTH_PROTOCOL,
@@ -353,6 +358,9 @@ export async function signInToWorkOSAuth(
   request: BrowserShellWorkOSAuthSignInRequest = {},
   options: WorkOSAuthSignInOptions = {},
 ): Promise<BrowserShellWorkOSAuthActionResult> {
+  if (!isWorkOSAuthConfigured()) {
+    return { success: false, error: 'Radius account sign-in is disabled in this build.' }
+  }
   // Radius running inside a Cloud Mac is already linked to the user via its
   // KMS-signed Scoped VM Token; never open an interactive WorkOS sign-in prompt.
   const vmClaims = resolveActiveScopedVmClaims()
@@ -495,7 +503,9 @@ export async function verifyWorkOSAuthEmail(
 }
 
 async function signOutWorkOSBrowserSession(sessionId: string): Promise<void> {
+  if (!isWorkOSAuthConfigured()) return
   const url = getLogoutUrl(sessionId)
+  if (!url) return
   const parsedUrl = new URL(url)
   authDebug('sign-out:workos-logout:start', {
     logoutOrigin: parsedUrl.origin,
