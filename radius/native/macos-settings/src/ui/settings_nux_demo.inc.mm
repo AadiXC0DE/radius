@@ -83,12 +83,22 @@ typedef void (*RadiusNuxPreviewUpdateFn)(void*,int32_t,const char*);
 typedef int32_t (*RadiusNuxPreviewLookFn)(void*,const char*);
 typedef void (*RadiusNuxPreviewWorkspaceFn)(void*,const char*);
 typedef void (*RadiusNuxPreviewContentFrameFn)(void*,double*,double*,double*,double*);
+typedef uint32_t (*RadiusNuxPreviewOutputVolumeFn)(float*);
+static RadiusNuxPreviewOutputVolumeFn RadiusNuxPreviewOutputVolume;
 static RadiusNuxPreviewCreateFn RadiusNuxPreviewCreate;
 static RadiusNuxPreviewUpdateFn RadiusNuxPreviewUpdate;
 static RadiusNuxPreviewLookFn RadiusNuxPreviewLook;
 static RadiusNuxPreviewWorkspaceFn RadiusNuxPreviewWorkspace;
 static RadiusNuxPreviewContentFrameFn RadiusNuxPreviewContentFrame;
 static void RadiusNuxPreviewAnchor(void) {}
+static NSString* RadiusNuxPreviewResourcePath(NSString* name) {
+  Dl_info info={};dladdr((const void*)&RadiusNuxPreviewAnchor,&info);
+  NSString* imagePath=info.dli_fname?[NSString stringWithUTF8String:info.dli_fname]:@"";
+  NSString* explicitPath=NSProcessInfo.processInfo.environment[@"RADIUS_NUX_PREVIEW_LIBRARY"];
+  NSString* root=[(explicitPath.length?explicitPath:imagePath) stringByDeletingLastPathComponent];
+  return [[root stringByAppendingPathComponent:@"RadiusNuxPreviewResources.bundle/Contents/Resources"]
+    stringByAppendingPathComponent:name];
+}
 static BOOL RadiusNuxLoadExistingPreview(void) {
   static dispatch_once_t once;
   dispatch_once(&once,^{
@@ -106,6 +116,7 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
       RadiusNuxPreviewLook=(RadiusNuxPreviewLookFn)dlsym(handle,"RadiusNuxPrototypeConfigureLook");
       RadiusNuxPreviewWorkspace=(RadiusNuxPreviewWorkspaceFn)dlsym(handle,"RadiusNuxPrototypeUpdateWorkspaceJSON");
       RadiusNuxPreviewContentFrame=(RadiusNuxPreviewContentFrameFn)dlsym(handle,"RadiusNuxPrototypeGetContentFrame");
+      RadiusNuxPreviewOutputVolume=(RadiusNuxPreviewOutputVolumeFn)dlsym(handle,"RadiusNuxPrototypeGetOutputVolume");
     }else NSLog(@"[Radius NUX] Existing browser preview could not load: %s",dlerror());
   });
   return RadiusNuxPreviewCreate && RadiusNuxPreviewUpdate;
@@ -113,7 +124,7 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
 
 #import "settings_nux_terminal.inc.mm"
 
-@interface RadiusSettingsNuxBrowserDemo : FlippedView
+@interface RadiusSettingsNuxBrowserDemo : FlippedView <RadiusNuxTutorialPalette>
 @property(nonatomic) NSInteger beat;
 @property(nonatomic,strong) NSColor* accentColor;
 @property(nonatomic) BOOL showsSampleContent;
@@ -153,12 +164,26 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
 - (BOOL)acceptsFirstResponder{return NO;}
 - (void)setProgress:(CGFloat)value{_progress=value;self.needsDisplay=YES;}
 - (void)drawRect:(NSRect)dirty {
-  CGFloat p=self.progress,pulse=1,x=108-80*(p*p*(3-2*p));
+  NSBezierPath* plate=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:13 yRadius:13];
+  [[NSColor colorWithWhite:0.16 alpha:0.84]setFill];[plate fill];
+  [[NSColor.whiteColor colorWithAlphaComponent:0.30]setStroke];[plate stroke];
+
+  CGFloat middle=NSMidY(self.bounds);
+  NSBezierPath* direction=[NSBezierPath bezierPath];
+  [direction moveToPoint:NSMakePoint(128,middle)];
+  [direction lineToPoint:NSMakePoint(56,middle)];
+  [direction moveToPoint:NSMakePoint(62,middle-5)];
+  [direction lineToPoint:NSMakePoint(56,middle)];
+  [direction lineToPoint:NSMakePoint(62,middle+5)];
+  direction.lineWidth=1.5;direction.lineCapStyle=NSLineCapStyleRound;
+  [[NSColor.whiteColor colorWithAlphaComponent:0.68]setStroke];[direction stroke];
+
+  CGFloat p=self.progress,x=128-100*(p*p*(3-2*p));
   for(NSUInteger finger=0;finger<2;finger++){
-    NSRect circle=NSMakeRect(x,12+finger*32,24,24);
-    [[NSColor.whiteColor colorWithAlphaComponent:0.22*pulse]setFill];
-    NSBezierPath* path=[NSBezierPath bezierPathWithOvalInRect:circle];[path fill];
-    [[NSColor.whiteColor colorWithAlphaComponent:0.9*pulse]setStroke];path.lineWidth=2;[path stroke];
+    NSRect contact=NSMakeRect(x,11+finger*39,27,27);
+    NSBezierPath* path=[NSBezierPath bezierPathWithOvalInRect:contact];
+    [[NSColor.whiteColor colorWithAlphaComponent:0.30]setFill];[path fill];
+    [[NSColor.whiteColor colorWithAlphaComponent:0.98]setStroke];path.lineWidth=2;[path stroke];
   }
 }
 @end
@@ -174,6 +199,7 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
 @property(nonatomic,strong) RadiusSettingsGroupView* projectPage;
 @property(nonatomic,strong) RadiusSettingsGroupView* documentPage;
 @property(nonatomic,strong) NSView* nativePickerOverlay;
+@property(nonatomic) NSRect lastTerminalPaletteCard;
 @property(nonatomic,strong) RadiusNuxSearchLoadingView* searchLoadingView;
 @property(nonatomic,strong) RadiusNuxSpaceGestureView* spaceGestureView;
 @property(nonatomic,strong) NSImage* outgoingSidebar;
@@ -245,8 +271,7 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
   }
   NSInteger previousBeat=self.beat;
   self.playbackFrame=frame;
-  self.chatView.responseWords=[frame[@"responseWords"]isKindOfClass:NSNumber.class]?frame[@"responseWords"]:nil;
-  NSDictionary* input=@{@"picker":frame[@"picker"],@"query":frame[@"query"],@"selection":frame[@"selection"],@"research":frame[@"research"],@"projectOpen":frame[@"projectOpen"]?:@NO,@"commandHeld":frame[@"commandHeld"]?:@NO,@"caretVisible":frame[@"caretVisible"]?:@YES,@"projectEmphasis":frame[@"projectEmphasis"]?:@0};
+  NSDictionary* input=@{@"picker":frame[@"picker"],@"query":frame[@"query"],@"selection":frame[@"selection"],@"showPage":frame[@"showPage"]?:@YES,@"research":frame[@"research"],@"projectOpen":frame[@"projectOpen"]?:@NO,@"commandHeld":frame[@"commandHeld"]?:@NO,@"caretVisible":frame[@"caretVisible"]?:@YES,@"projectEmphasis":frame[@"projectEmphasis"]?:@0};
   SEL selector=NSSelectorFromString(@"configureTutorialInput:");
   if([self.prototypeView respondsToSelector:selector])((void(*)(id,SEL,id))objc_msgSend)(self.prototypeView,selector,input);
   self.beat=[frame[@"visualBeat"]integerValue];
@@ -272,7 +297,7 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
     self.chatView.draftText=@"";self.chatView.appearance=self.effectiveAppearance;self.chatView.alphaValue=0;
     [self addSubview:self.chatView positioned:NSWindowBelow relativeTo:self.demoCanvas];
   }
-  if(self.chatView){
+  if(self.beat==3||self.beat==4){
     [self.chatView applyPlaybackFrame:frame];
   }
   [self updateSearchLoading];
@@ -313,6 +338,22 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
     self.contentLayoutSize=self.bounds.size;[self rebuildDemo];
   }
 }
+- (CGFloat)terminalCueTopInView:(NSView*)view {
+  NSRect browser=[self convertRect:self.bounds toView:view];
+  NSView* picker=self.nativePickerOverlay;
+  BOOL open=picker.superview&&!picker.hidden&&[self.playbackFrame[@"picker"] isEqual:@"terminal"];
+  if(open&&[self.prototypeView respondsToSelector:NSSelectorFromString(@"tutorialPickerCardBounds")]){
+    NSValue* card=[self.prototypeView valueForKey:@"tutorialPickerCardBounds"];
+    if(card&&!NSIsEmptyRect(card.rectValue))self.lastTerminalPaletteCard=[picker convertRect:card.rectValue toView:self];
+  }
+  CGFloat restingTop=NSMaxY(browser)-89;
+  if(NSIsEmptyRect(self.lastTerminalPaletteCard))return restingTop;
+  CGFloat below=NSMaxY([self convertRect:self.lastTerminalPaletteCard toView:view])+8;
+  // Keep the cue at the same position during the handoff. If the window is
+  // resized with the palette closed, keep the entire cue inside the browser.
+  return open?below:MIN(below,NSMaxY(browser)-80);
+}
+
 - (NSRect)browserContentFrame {
   double x=0,y=0,w=0,h=0;
   if(self.prototypeView&&RadiusNuxPreviewContentFrame)
@@ -347,7 +388,7 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
     self.spaceGestureView=[[RadiusNuxSpaceGestureView alloc]initWithFrame:NSZeroRect];
     self.spaceGestureView.identifier=@"nux-space-swipe-gesture";
   }
-  self.spaceGestureView.frame=NSMakeRect(32,MAX(80,NSHeight(self.demoCanvas.bounds)-180),160,80);
+  self.spaceGestureView.frame=NSMakeRect(24,MAX(80,NSHeight(self.demoCanvas.bounds)-180),184,88);
   self.spaceGestureView.progress=[self.playbackFrame[@"spaceGestureProgress"]doubleValue];
   [self.demoCanvas addSubview:self.spaceGestureView positioned:NSWindowAbove relativeTo:nil];
 }
@@ -525,6 +566,8 @@ static BOOL RadiusNuxLoadExistingPreview(void) {
       NSRect frame=picker.frame;
       frame.origin.y=(NSHeight(scrim.bounds)-NSHeight(frame))/2+8*(1-eased);
       picker.frame=frame;
+      [(RadiusNuxFolderChooser*)picker showPointerTravel:[self.playbackFrame[@"folderPointerTravel"]doubleValue]
+        clickProgress:[self.playbackFrame[@"folderPointerClick"]doubleValue]];
     }
   }
 }

@@ -40,6 +40,7 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 // Opt-in text-only actions retain focus rings without a filled hover/press bezel.
 @property(nonatomic) BOOL backgroundless;
 @property(nonatomic) BOOL compactInlineBackground;
+@property(nonatomic) BOOL glassPill;
 @property(nonatomic) BOOL hovered;
 @property(nonatomic, strong) RadiusSettingsHoverTracker* hoverTracker;
 // Opt-in presentation shared by NUX pages and their confirmation cards.
@@ -109,6 +110,7 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
 - (NSRect)actionBackgroundRect {
   // Inline links retain their full hit target; only their painted feedback is
   // inset to six-point horizontal padding and a compact 24-point height.
+  if (self.glassPill) return NSInsetRect(self.bounds,0.5,0.5);
   return self.compactInlineBackground ? NSInsetRect(self.bounds,8,4) : self.bounds;
 }
 - (NSRect)actionImageRect {
@@ -332,18 +334,22 @@ static NSImage* RadiusSettingsControlImage(NSImage* image, NSColor* color) {
   BOOL pressed = self.enabled && self.highlighted;
   BOOL hovered = self.enabled && self.hovered;
   CGFloat alpha = pressed ? 0.14 : hovered ? 0.10 : 0.06;
+  if (self.glassPill) alpha = pressed ? 0.10 : 0.05;
   BOOL prominent = self.prominent && self.enabled && !self.onboardingStyle;
   NSColor* fill = prominent ? (dark ? NSColor.whiteColor : HexColor(0x171717)) : [NSColor.labelColor colorWithAlphaComponent:alpha];
   if (!self.backgroundless && (!self.plain || pressed || hovered || self.state == NSControlStateValueOn)) {
     [fill setFill];
-    CGFloat radius=self.compactInlineBackground?5:8;
-    [[NSBezierPath bezierPathWithRoundedRect:[self actionBackgroundRect] xRadius:radius yRadius:radius] fill];
+    NSRect background=[self actionBackgroundRect];
+    CGFloat radius=self.glassPill?NSHeight(background)/2:self.compactInlineBackground?5:8;
+    [[NSBezierPath bezierPathWithRoundedRect:background xRadius:radius yRadius:radius] fill];
   }
   NSColor* ink = prominent ? (dark ? NSColor.blackColor : NSColor.whiteColor) : self.contentTintColor ?: NSColor.labelColor;
   if (!self.enabled) ink = [ink colorWithAlphaComponent:0.4];
   if (self.onboardingStyle) {
     if (self.enabled && self.window.isKeyWindow && self.window.firstResponder == self) {
-      NSBezierPath* focus = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:7 yRadius:7];
+      NSRect focusBounds=NSInsetRect(self.bounds,1,1);
+      CGFloat radius=self.glassPill?NSHeight(focusBounds)/2:7;
+      NSBezierPath* focus = [NSBezierPath bezierPathWithRoundedRect:focusBounds xRadius:radius yRadius:radius];
       [[NSColor.labelColor colorWithAlphaComponent:0.28] setStroke]; focus.lineWidth=1; [focus stroke];
     }
     NSRect titleRect = [self actionTitleRect];

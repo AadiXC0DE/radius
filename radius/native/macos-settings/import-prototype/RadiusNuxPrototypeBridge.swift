@@ -1,4 +1,6 @@
 import AppKit
+import AudioToolbox
+import CoreAudio
 import Darwin
 
 /// Passive lesson emphasis follows the actual nested tab's rounded outline.
@@ -102,7 +104,13 @@ public final class RadiusNuxPrototypeView: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let key = "tool/\(terminal)/\(dark)"
         if let cached = tutorialFavicons[key] { return cached }
-        guard let image = (terminal ? RadiusNativeOmniboxTerminalGlyph.image : NSImage(systemSymbolName: "bubble.left", accessibilityDescription: "Chat"))?.copy() as? NSImage else { return nil }
+        if !terminal {
+            guard let url = Self.resourcesURL()?.appendingPathComponent("ChatFavicon-\(dark ? "dark" : "light").txt"),
+                let uri = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+            tutorialFavicons[key] = uri
+            return uri
+        }
+        guard let image = RadiusNativeOmniboxTerminalGlyph.image.copy() as? NSImage else { return nil }
         image.isTemplate = false
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 40,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -125,6 +133,7 @@ public final class RadiusNuxPrototypeView: NSView {
         tutorialFavicons[domain] = uri
         return uri
     }
+    private var showsTutorialPage: Bool { tutorialInput?["showPage"] as? Bool ?? true }
     private var researchSelected: Bool { tutorialInput?["research"] as? Bool == true }
     private var projectOpened: Bool { tutorialInput?["projectOpen"] as? Bool ?? (currentBeat >= 7) }
     private var currentBeat = 0
@@ -184,6 +193,9 @@ public final class RadiusNuxPrototypeView: NSView {
     }
     @objc public var nativeBlankPageView: NSView { blankPage }
     @objc public var nativePickerView: NSView { picker }
+    @objc public var tutorialPickerCardBounds: NSValue {
+        NSValue(rect: RadiusNativeOmniboxPanelLayout.card(inPaintBounds: picker.bounds))
+    }
     @objc public var nativeSplitRowView: NSView? { splitRow }
     @objc public var nativeRetainedChatRowView: NSView? { retainedChatRow }
     @objc public var nativeProjectHeaderView: NSView? { projectHeader }
@@ -318,8 +330,9 @@ public final class RadiusNuxPrototypeView: NSView {
         guard !workspaceProvided, tutorialInput != input else { return }
         let wasResearch = researchSelected
         let hadProject = projectOpened
+        let showedPage = showsTutorialPage
         tutorialInput = input.copy() as? NSDictionary
-        if wasResearch != researchSelected || hadProject != projectOpened { updateExistingViews() }
+        if wasResearch != researchSelected || hadProject != projectOpened || showedPage != showsTutorialPage { updateExistingViews() }
         else { updatePicker() }
         updateProjectEmphasis()
     }
@@ -485,7 +498,7 @@ public final class RadiusNuxPrototypeView: NSView {
             return .init(previewItems: engineeringPins, folderNames: [], openTabItems: tabs)
         }
         return .init(previewItems: engineeringPins, folderNames: source.folderNames,
-            openTabItems: [.init(title: "Pull requests", domain: "github.com", faviconData: source.previewItems.first?.faviconData)])
+            openTabItems: showsTutorialPage ? [.init(title: "Pull requests", domain: "github.com", faviconData: source.previewItems.first?.faviconData)] : [])
     }
 
     private func adaptTutorialSidebar() {
@@ -707,6 +720,12 @@ public final class RadiusNuxPrototypeView: NSView {
         // its results or the number of browser panes behind it.
         anchor.size.width = min(520, anchor.width)
         anchor.origin.x = bounds.midX - anchor.width / 2
+        if mode == "terminal" {
+            // Leave room beneath the card for the instructional keycaps.
+            let cueRoom: CGFloat = 90
+            anchor.origin.y = min(anchor.minY, max(bounds.minY + 16, bounds.maxY - 312 - cueRoom))
+            anchor.size.height = min(anchor.height, max(96, bounds.maxY - anchor.minY - cueRoom))
+        }
         let groupActions = RadiusNuxProductionPickerData.groupActions(prompt: "tutorial-picker", grouped: projectOpened)
         let actions = RadiusNuxProductionPickerData.commandActions(prompt: "tutorial-picker")
         let request = RadiusNativeOmniboxShowRequest(promptId: "tutorial-picker-\(mode)", anchorRect: .init(anchor), initialValue: "", selectInitialText: false,
@@ -730,20 +749,29 @@ public final class RadiusNuxPrototypeView: NSView {
             _ = picker.update(.init(suggestions: [], actions: actions))
         }
         if mode == "search" {
+            var searchURL = URLComponents()
+            searchURL.scheme = "https"
+            searchURL.host = "www.google.com"
+            searchURL.path = "/search"
+            searchURL.queryItems = [URLQueryItem(name: "q", value: query)]
             let suggestions: [RadiusNativeOmniboxSuggestion] = [
                 .init(id: "demo-search", title: query.isEmpty ? "Search the web" : query,
-                      subtitle: "Search the web", url: "https://www.google.com/search?q=radius+browser", type: "search"),
+                      subtitle: "Search the web", url: searchURL.string ?? "", type: "search"),
                 .init(id: "demo-repository", title: "Radius browser · GitHub", subtitle: "github.com/radius/browser",
                       url: "https://github.com/radius/browser/pulls", type: "history-url", faviconDataUri: tutorialFavicon("github.com"))]
             _ = picker.update(.init(suggestions: suggestions, selection: .init(line: 1, matchId: "demo-repository"), resultSeq: pickerRevision, sessionId: "tutorial"))
         } else if mode == "tabs" || mode == "docs" {
-            let suggestions: [RadiusNativeOmniboxSuggestion] = mode == "docs" ? [
-                .init(id:"demo-docs",title:"Docs",subtitle:"Google Docs",url:"https://docs.google.com",type:"history-url",faviconDataUri:tutorialFavicon("docs.google.com"))
-            ] : [
-                .init(id:"demo-guide",title:"Docs",subtitle:"Google Docs",url:"https://docs.google.com",type:"history-url",faviconDataUri:tutorialFavicon("docs.google.com")),
-                .init(id:"demo-tab",title:"Pull requests",subtitle:"Switch to open tab",url:"https://github.com/radius/browser/pulls",type:"open-tab",faviconDataUri:tutorialFavicon("github.com"))]
-            _ = picker.update(.init(suggestions: suggestions, selection: .init(line: selected,
-                matchId: suggestions[min(suggestions.count-1,max(0,selected))].id), resultSeq: pickerRevision, sessionId:"tutorial"))
+            let docsOnly = mode == "docs"
+            var suggestions: [RadiusNativeOmniboxSuggestion] = [
+                .init(id: docsOnly ? "demo-docs" : "demo-guide", title: "Docs", subtitle: "Google Docs",
+                      url: "https://docs.google.com", type: "history-url", faviconDataUri: tutorialFavicon("docs.google.com"))]
+            if !docsOnly && showsTutorialPage {
+                suggestions.append(.init(id: "demo-tab", title: "Pull requests", subtitle: "Switch to open tab",
+                    url: "https://github.com/radius/browser/pulls", type: "open-tab", faviconDataUri: tutorialFavicon("github.com")))
+            }
+            let index = min(suggestions.count - 1, max(0, selected))
+            _ = picker.update(.init(suggestions: suggestions, selection: .init(line: index,
+                matchId: suggestions[index].id), resultSeq: pickerRevision, sessionId:"tutorial"))
         }
         // Paint the real modifier affordance without posting keyboard events
         // or resolving this passive palette's selected command.
@@ -772,7 +800,7 @@ public final class RadiusNuxPrototypeView: NSView {
         return result
     }
 
-    private static func resourcesURL() -> URL? {
+    static func resourcesURL() -> URL? {
         // Bundle.main is the Electron/test host, not this dylib. Resolve the
         // sibling resource bundle from our loaded image, so relocation works.
         var info = Dl_info()
@@ -893,4 +921,43 @@ public func RadiusNuxPrototypeGetContentFrame(_ pointer: UnsafeMutableRawPointer
 public func RadiusNuxPrototypeRelease(_ pointer: UnsafeMutableRawPointer?) {
     guard Thread.isMainThread, let pointer else { return }
     Unmanaged<RadiusNuxPrototypeView>.fromOpaque(pointer).release()
+}
+
+private func readAudioProperty<T>(
+    _ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+    scope: AudioObjectPropertyScope, element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain,
+    into value: inout T
+) -> Bool {
+    var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+    var size = UInt32(MemoryLayout<T>.size)
+    return withUnsafeMutablePointer(to: &value) {
+        AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) == noErr
+    }
+}
+
+// Read the output macOS directs app audio to. Return unknown for fixed-volume
+// outputs (such as HDMI) with no readable volume control.
+@_cdecl("RadiusNuxPrototypeGetOutputVolume")
+public func RadiusNuxPrototypeGetOutputVolume(_ scalar: UnsafeMutablePointer<Float32>) -> UInt32 {
+    var device = AudioDeviceID(kAudioObjectUnknown)
+    guard readAudioProperty(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice,
+                            scope: kAudioObjectPropertyScopeGlobal, into: &device),
+          device != kAudioObjectUnknown else { return kAudioObjectUnknown }
+
+    let output = kAudioDevicePropertyScopeOutput
+    var level: Float32 = 0
+    if !readAudioProperty(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: output, into: &level),
+       !readAudioProperty(device, kAudioDevicePropertyVolumeScalar, scope: output, into: &level) {
+        var left: Float32 = 0
+        var right: Float32 = 0
+        let hasLeft = readAudioProperty(device, kAudioDevicePropertyVolumeScalar, scope: output, element: 1, into: &left)
+        let hasRight = readAudioProperty(device, kAudioDevicePropertyVolumeScalar, scope: output, element: 2, into: &right)
+        guard hasLeft || hasRight else { return kAudioObjectUnknown }
+        level = hasLeft && hasRight ? (left + right) / 2 : (hasLeft ? left : right)
+    }
+    guard level.isFinite, (0...1).contains(level) else { return kAudioObjectUnknown }
+    var muted: UInt32 = 0
+    _ = readAudioProperty(device, kAudioDevicePropertyMute, scope: output, into: &muted)
+    scalar.pointee = muted != 0 ? 0 : level
+    return device
 }

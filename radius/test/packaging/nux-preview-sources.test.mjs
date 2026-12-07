@@ -70,3 +70,11 @@ test('NUX preview passes each Swift source to swiftc once', () => {
     }
   }
 })
+
+test('the native addon tracks and compiles the tutorial glass view', () => {
+  const source = 'RadiusNuxTutorialGlassView.swift'
+  const build = read('macos-settings/import-prototype/build-nux-preview.sh')
+  const addon = read('macos-settings/binding.gyp')
+  assert.ok(build.includes(`"$prototype_root/${source}"`))
+  assert.ok(addon.includes(`"import-prototype/${source}"`))
+})

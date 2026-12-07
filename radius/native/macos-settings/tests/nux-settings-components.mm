@@ -111,14 +111,26 @@ static void CheckSpacesBodyCopy(RadiusSettingsOnboardingPage* page) {
   Check(removedCopyAbsent,@"Choose your spaces omits the removed password/unlock sentence from its body");
 }
 static void CheckTutorialBrowserLayout(RadiusSettingsOnboardingPage* page) {
-  Check(page.browserFocusedLayout, @"Tutorial uses the compact browser-focused header");
-  Check(NSMinY(page.bodyScroll.frame) <= 120 && NSMaxY(page.subtitleLabel.frame) <= NSMinY(page.bodyScroll.frame),
-    @"Compact tutorial header gives vertical space to the browser without overlapping it");
-  Check(page.titleLabel.font.pointSize >= 18 && page.titleLabel.font.pointSize <= 20,
-    @"Compact header remains readable without the old oversized heading");
+  Require(page.browserFocusedLayout && page.tutorialGlass,@"Tutorial uses the glass over its browser-focused page");
+  Check(page.titleLabel.hidden && page.subtitleLabel.hidden && page.footer.hidden,
+    @"The glass owns the intro copy and the walkthrough has no visible footer");
+  NSButton* skip=page.tutorialSkipButton;
+  Require([skip.title isEqual:@"Skip tutorial"],@"The tutorial exposes its skip button");
+  RadiusSettingsGlassBackdrop* bubble=RadiusSettingsControlBackdrop(skip);
+  Check(bubble.superview==page && NSEqualRects(bubble.frame,skip.frame) && [bubble hitTest:NSMakePoint(NSMidX(skip.frame),NSMidY(skip.frame))]==nil,
+    @"The skip button has a decorative native glass backdrop");
+  Check(NSMaxX(page.bounds)-NSMaxX(skip.frame)==RadiusSettingsPageInset &&
+    NSMaxY(page.bounds)-NSMaxY(skip.frame)==RadiusSettingsPageInset &&
+    [page hitTest:[page convertPoint:NSMakePoint(NSMidX(skip.frame),NSMidY(skip.frame)) toView:page.superview]]==skip,
+    @"Skip reaches its bottom-right hit target above the glass through resizes");
   NSArray* demos=ViewsOfClass(page,RadiusSettingsNuxBrowserDemo.class);
   Require(demos.count==1,@"Tutorial has one browser whose full layout can be inspected");
   RadiusSettingsNuxBrowserDemo* demo=demos.firstObject;
+  Check(NSEqualRects(page.tutorialGlass.frame,page.bounds),
+    @"The glass covers the entire onboarding viewport, including the browser margins");
+  Check(!page.bodyScroll.hasVerticalScroller && !page.bodyScroll.hasHorizontalScroller &&
+    NSEqualSizes(page.body.frame.size,page.bodyScroll.contentView.bounds.size),
+    @"The tutorial body fits the viewport without scrollbars or overflow");
   CGFloat viewportHeight=NSHeight(page.bodyScroll.contentView.bounds);
   Check(NSWidth(demo.frame)<=960.01 && NSWidth(demo.frame)<=NSWidth(page.body.bounds)*0.84+0.01 &&
     fabs(NSMidX(demo.frame)-NSMidX(page.body.bounds))<=0.5,
@@ -136,9 +148,10 @@ static void CheckTutorialBrowserLayout(RadiusSettingsOnboardingPage* page) {
   if(page.tutorialKeys){
     NSRect browser=[demo convertRect:demo.bounds toView:page];
     Check(fabs(NSMidX(page.tutorialKeys.frame)-NSMidX(browser))<0.01&&
-      fabs(NSMidY(page.tutorialKeys.frame)-NSMidY(browser))<0.01,
+      fabs(NSMinY(page.tutorialKeys.frame)+26-NSMidY(browser))<0.01,
       @"Shortcut overlay remains centered on the browser across sizes and appearances");
-    Check(NSMaxY(page.bodyScroll.frame)==NSMinY(page.footer.frame),@"No space is reserved for keycaps below the browser");
+    Check(page.footer.hidden&&NSMinY(page.bodyScroll.frame)==20&&
+      NSMaxY(page.bodyScroll.frame)==NSHeight(page.bounds)-20,@"The browser gets equal top and bottom insets with no control band");
   }
   Check(NSEqualRects(demo.prototypeView.frame,demo.bounds) && NSEqualSizes(demo.prototypeView.bounds.size,demo.bounds.size),
     @"Actual native browser fills the tutorial view and reflows at 1:1 scale");
@@ -220,7 +233,7 @@ static RadiusSettingsOnboardingPage* CheckPage(RadiusNuxWindowController* contro
   Check(page.titleLabel.font.pointSize == (page.browserFocusedLayout ? 20 : 24) && page.subtitleLabel.font.pointSize == 13,
     @"Header typography uses the shared regular or compact system sizes");
   Check(NSContainsRect(controller.sceneView.bounds, page.frame), @"Page fits the requested viewport");
-  Check(NSContainsRect(page.bounds, page.footer.frame), @"Footer stays in the visible viewport");
+  Check(page.footer.hidden || NSContainsRect(page.bounds, page.footer.frame), @"A visible footer stays in the viewport");
   Check(NSMaxY(page.bodyScroll.frame) <= NSMinY(page.footer.frame), @"Scrollable body never covers footer actions");
   Check(NSWidth(page.body.bounds) <= NSWidth(page.bodyScroll.bounds), @"The body does not require horizontal scrolling");
   Check([page.progress.accessibilityRole isEqual:NSAccessibilityProgressIndicatorRole] && page.progress.accessibilityLabel.length > 0,
@@ -579,13 +592,13 @@ static void TestAuth(NSSize size, NSString* appearance) {
     Check([back.cell hitTestForEvent:outside inRect:back.bounds ofView:back]==NSCellHitNone,
       @"Back does not capture pointer events beyond its visible target");
     [back performClick:nil];
-    Check([c.phase isEqual:@"intro"]&&c.nuxTutorialStep==12&&c.nuxTutorialPaused,
-      @"Account Back returns to the previous tutorial beat paused instead of bouncing into auth");
+    Check([c.phase isEqual:@"splash"]&&c.nuxTutorialStep==0&&!c.nuxTutorialPaused,
+      @"Account Back replays the tutorial from the beginning");
     NSTimeInterval elapsed=c.nuxTutorialElapsed;
     c.nuxTutorialLastTick=CACurrentMediaTime()-10;
     [c.nuxTutorialPlaybackTimer fire];
-    Check([c.phase isEqual:@"intro"]&&c.nuxTutorialElapsed==elapsed,@"Returned tutorial stays put until Play or Skip is selected");
-    NoAction(@"Back and its paused timer never start authentication");
+    Check([c.phase isEqual:@"splash"]&&c.nuxTutorialElapsed==elapsed,@"Returned tutorial waits while the window is hidden");
+    NoAction(@"Back never starts authentication directly");
     [actions removeAllObjects];
     BOOL startupEmitted = c.startupAnimationCompletionEmitted;
     [c renderAuthFormSceneWithMode:mode email:@"synthetic@example.invalid" error:@"" busy:NO];
@@ -924,6 +937,240 @@ static void TestBundledChatDocumentContract(void) {
     @"Reading and preparing the bundled document does not run React or assert visual readiness");
 }
 
+@interface NuxUnboxingColorSample : FlippedView
+@end
+@implementation NuxUnboxingColorSample
+- (void)drawRect:(NSRect)dirtyRect {
+  [NSColor.redColor setFill];
+  NSRectFill(self.bounds);
+  [NSColor.greenColor setFill];
+  NSRectFill(NSMakeRect(8, 16, 8, 8));
+}
+@end
+
+static void TestUnboxingProjection(void) {
+  RadiusNuxWindowController* c = Controller(NSMakeSize(192, 128), NSAppearanceNameAqua);
+  NuxUnboxingColorSample* sample = [[NuxUnboxingColorSample alloc] initWithFrame:NSMakeRect(0, 0, 64, 40)];
+  [c.sceneView addSubview:sample];
+  RadiusNuxUnboxingView* cover = [[RadiusNuxUnboxingView alloc] initWithFrame:c.sceneView.bounds];
+  cover.blurRadius = 0;
+  NSRect target = NSMakeRect(17, 29, 64, 40);
+  [cover prepareTakeoverForTarget:target];
+  Require([cover captureOpeningFrame:sample], @"The fullscreen capture contains the sample");
+  NSBitmapImageRep* image = [[NSBitmapImageRep alloc] initWithCGImage:(__bridge CGImageRef)cover.frost.contents];
+  CGFloat scale = cover.backingScale;
+  NSColor* center = [[image colorAtX:(NSInteger)((17 + 12) * scale) y:(NSInteger)((29 + 20) * scale)]
+    colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  NSColor* outside = [[image colorAtX:(NSInteger)(4 * scale) y:(NSInteger)(49 * scale)]
+    colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  NSBitmapImageRep* tutorial = [[NSBitmapImageRep alloc] initWithCGImage:(__bridge CGImageRef)cover.tutorialFrostContents];
+  NSColor* tutorialCenter = [[tutorial colorAtX:(NSInteger)(12 * scale) y:(NSInteger)(20 * scale)]
+    colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  Check([center isEqual:tutorialCenter] && center.greenComponent > 0.95 && center.redComponent < 0.05 &&
+    outside.redComponent > 0.95 && outside.greenComponent < 0.05,
+    @"The fullscreen texture keeps the sample at its target coordinates and extends untinted edge colors");
+  Dispose(c);
+}
+
+static void TestStartupUnboxing(NSSize size, NSString* appearance) {
+  RadiusNuxWindowController* c = Controller(size, appearance);
+  [actions removeAllObjects];
+  [c renderInitialSplashScene];
+  Check(!c.nuxUnboxingCover && !c.currentSceneContainer.hidden,
+    @"Direct tutorial entry shows the first lesson immediately");
+  RadiusSettingsOnboardingPage* directPage = CheckPage(c, @"splash");
+  if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
+    Check(directPage.tutorialGlass.alphaValue == 0, @"Direct tutorial entry still fades in its opening glass");
+
+  NSRect tutorialFrame = c.panel.frame;
+  CGFloat tutorialAlpha = c.panel.alphaValue;
+  NSWindowLevel tutorialLevel = c.panel.level;
+  NSSize tutorialStageSize = c.sceneView.bounds.size;
+  NSRect fullscreenFrame = (c.panel.screen ?: NSScreen.mainScreen).frame;
+  [c clearScene];
+  c.configuration = @{@"showBrandedUnboxing": @YES};
+  [c renderInitialSplashScene];
+  RadiusSettingsOnboardingPage* page = CheckPage(c, @"splash");
+  RadiusNuxUnboxingView* cover = c.nuxUnboxingCover;
+  NSView<RadiusNuxTutorialGlass>* glass = page.tutorialGlass;
+  Require(glass != nil, @"Unboxing uses the glass tutorial underneath");
+  Check(!glass.hidden && glass.alphaValue == 1 && [page.tutorialHeadingKeys isEqual:@[@"⌘", @"L"]],
+    @"The unboxing captures the fully visible opening lesson and its Command-L cue");
+  NSView* stage = c.currentSceneContainer;
+  NSView* browser = c.nuxTutorialDemo;
+  NSWindow* window = c.panel;
+  NSPanel* takeover = c.nuxUnboxingTakeoverPanel;
+  NSPanel* scrim = c.nuxUnboxingScrimPanel;
+  NSTimer* timer = c.nuxUnboxingTimer;
+  NSView* tutorialFrost = c.nuxUnboxingTutorialFrost;
+  NSTimeInterval lessonStart = c.nuxTutorialElapsed;
+  Require(takeover.contentView == cover && scrim && takeover != scrim &&
+    !takeover.parentWindow && !scrim.parentWindow &&
+    scrim.level == tutorialLevel && takeover.level > scrim.level + 1 && cover.frost.contents && timer.valid,
+    @"Startup uses independent panels for the blurred opening frame and the desktop dimmer");
+  Check(RadiusNuxPreviewOutputVolume && fabs(c.nuxUnboxingSound.duration - 8.85) < 0.01 &&
+    !c.nuxUnboxingSoundEnabled && !c.nuxUnboxingSound.playing,
+    @"The packaged cue loads and starts muted");
+  Check(takeover.ignoresMouseEvents, @"The takeover remains click-through");
+  NSPanel* controls = c.nuxUnboxingControlsPanel;
+  RadiusSettingsActionButton* sound = c.nuxUnboxingSoundButton;
+  RadiusSettingsActionButton* skip = nil;
+  for (NSView* subview in controls.contentView.subviews) {
+    if ([subview.identifier isEqual:@"nux-skip-unboxing"]) skip = (id)subview;
+  }
+  Check(skip.glassPill && sound.glassPill && RadiusSettingsControlBackdrop(skip) && RadiusSettingsControlBackdrop(sound) &&
+    [skip.title isEqual:@"Skip unboxing"] && [sound.title isEqual:@"Unmute"] && sound.enabled &&
+    NSMaxX(skip.frame) < NSMinX(sound.frame) && fabs(NSMaxX(fullscreenFrame) - NSMaxX(controls.frame) - 24) < 0.1 &&
+    fabs(NSMinY(controls.frame) - NSMinY(fullscreenFrame) - 24) < 0.1 &&
+    controls.level > takeover.level && !controls.ignoresMouseEvents,
+    @"Two glass controls occupy a small interactive panel at the bottom right of the fullscreen takeover");
+  [sound performClick:nil];
+  Check(c.nuxUnboxingSoundEnabled && [sound.title isEqual:@"Mute"] && !c.nuxUnboxingSound.playing,
+    @"Unmute opts in while waiting for a visible host");
+  [sound performClick:nil];
+  Check(!c.nuxUnboxingSoundEnabled && [sound.title isEqual:@"Unmute"],
+    @"Mute switches off the soundtrack and restores the button label");
+  c.nuxUnboxingOutputVolume = {};
+  [c observeNuxUnboxingOutputVolume:{7, 0.70f}];
+  [c observeNuxUnboxingOutputVolume:{7, 0.70f}];
+  [c observeNuxUnboxingOutputVolume:{7, 0.60f}];
+  Check(!c.nuxUnboxingSoundEnabled, @"Existing, unchanged or lower volume does not opt in");
+  [c observeNuxUnboxingOutputVolume:{10, 0.90f}];
+  Check(!c.nuxUnboxingSoundEnabled, @"Switching to a louder output does not opt in");
+  Check(stage.hidden && [cover.subviews isEqual:@[cover.headline]] &&
+    [cover.headline.stringValue isEqual:@"Welcome to Radius"] &&
+    [cover.window isEqual:takeover], @"The fullscreen layer shows the text-only welcome");
+  Check(NSEqualRects(takeover.frame, fullscreenFrame) && NSEqualRects(scrim.frame, fullscreenFrame) &&
+    NSEqualRects(window.frame, tutorialFrame) &&
+    NSEqualSizes(stage.frame.size, tutorialStageSize),
+    @"The fullscreen visual layer covers the display around a fixed-size tutorial window");
+  Check(!takeover.visible && !scrim.visible && window.alphaValue == 0 && cover.alphaValue == 0,
+    @"The fullscreen layer starts transparent and keeps both panels hidden until presentation");
+  Check(tutorialFrost.window == window && tutorialFrost.superview == c.sceneView &&
+    tutorialFrost.layer.contents == cover.tutorialFrostContents && NSEqualRects(tutorialFrost.frame, stage.frame),
+    @"The frosted tutorial uses its own window's native corner clipping");
+  if (!cover.reduceMotion) {
+    Check(cover.openingBlurFrames.count == 3 && cover.frost.contents != cover.finalTakeoverImage,
+      @"The intro begins with the least blurred frame");
+    [c presentNuxUnboxingAtTime:RadiusNuxUnboxingOpeningBlurDuration * 0.4];
+    Check(cover.alphaValue > 0 && cover.alphaValue < 1 &&
+      cover.openingBlurBlend.opacity > 0 && cover.openingBlurBlend.opacity < 1 &&
+      cover.openingBlurBlend.contents != cover.frost.contents,
+      @"The opening fades in as the blur builds between two different frames");
+  }
+  [timer fire];
+  [c.nuxTutorialPlaybackTimer fire];
+  Check(c.nuxUnboxingElapsed == 0 && c.nuxTutorialElapsed == lessonStart,
+    @"A hidden host consumes neither welcome nor tutorial time");
+  Check([c updateWithData:@{@"phase": @"splash"}] && c.nuxUnboxingTimer == timer,
+    @"Repeated startup data keeps the current unboxing");
+  [c presentNuxUnboxingAtTime:RadiusNuxIntroBeatDuration + 0.3];
+  Check([cover.headline.stringValue isEqual:@"the super app for work"], @"The second line is lower case");
+  NSTimeInterval revealStart = RadiusNuxUnboxingRevealStart();
+  NSTimeInterval revealDuration = cover.reduceMotion ? 0 : RadiusNuxUnboxingRevealDuration;
+  NSTimeInterval handoffDuration = cover.reduceMotion ? RadiusInteractionDuration : RadiusNuxLaunchOverlayHandoffDuration;
+  NSTimeInterval headlineEnd = RadiusNuxUnboxingHeadlineEnd();
+  NSTimeInterval headlineFade = cover.reduceMotion ? RadiusInteractionDuration : RadiusNuxIntroPixelateOutDuration;
+  [c presentNuxUnboxingAtTime:headlineEnd - headlineFade / 2];
+  Check(!cover.headline.hidden && cover.headline.alphaValue > 0 && cover.headline.alphaValue < 1 &&
+    [cover.headline.stringValue isEqual:@"All of your work, finally in one place"],
+    @"The last line fades during its outgoing beat");
+  [c presentNuxUnboxingAtTime:headlineEnd];
+  Check(cover.headline.hidden && cover.headline.alphaValue == 0 && stage.hidden &&
+    window.alphaValue == 0 && cover.frost.opacity == 1 && revealStart - headlineEnd >= 0.079,
+    @"The last line is completely gone before either the desktop or the tutorial window begins to reveal");
+  // A delayed display tick can jump directly from the visible line into the reveal.
+  [c presentNuxUnboxingAtTime:headlineEnd - headlineFade / 2];
+  [c presentNuxUnboxingAtTime:revealStart];
+  Check(cover.headline.hidden && tutorialFrost.alphaValue == 1,
+    @"Reveal hides the last headline even when the timer misses the end of the fade");
+  id initialImage = cover.frost.contents;
+  id tutorialImage = tutorialFrost.layer.contents;
+  NSRect initialFrostFrame = cover.frost.frame;
+  NSRect initialTutorialFrame = tutorialFrost.frame;
+  Check(cover.alphaValue == 1 && cover.frost.contents == cover.finalTakeoverImage && !cover.openingBlurBlend.contents,
+    @"The blur settles before the exterior fade");
+  if (!cover.reduceMotion) {
+    [c presentNuxUnboxingAtTime:revealStart + revealDuration / 2];
+    Check(stage.hidden && window.alphaValue == tutorialAlpha && tutorialFrost.alphaValue == 1 &&
+      fabs(cover.frost.opacity - 0.5) < 0.01 &&
+      fabs(scrim.alphaValue - RadiusNuxLaunchOverlayScrimOpacity / 2) < 0.01 &&
+      cover.frost.contents == initialImage && tutorialFrost.layer.contents == tutorialImage &&
+      NSEqualRects(cover.frost.frame, initialFrostFrame) &&
+      NSEqualRects(tutorialFrost.frame, initialTutorialFrame) &&
+      NSEqualRects(window.frame, tutorialFrame),
+      @"The surroundings fade as the exact-size shot stays opaque in the native rounded window");
+  }
+  [c presentNuxUnboxingAtTime:revealStart + revealDuration + handoffDuration / 2];
+  Check(!stage.hidden && window.alphaValue == tutorialAlpha && scrim.alphaValue == 0 &&
+    cover.headline.hidden && cover.frost.opacity == 0 && tutorialFrost.alphaValue > 0 && tutorialFrost.alphaValue < 1 &&
+    c.nuxTutorialElapsed == lessonStart && glass.alphaValue == 1 && !glass.hidden &&
+    NSEqualRects(tutorialFrost.frame, stage.frame),
+    @"The frozen frame clears onto the same fully visible opening lesson");
+  [c presentNuxUnboxingAtTime:revealStart + revealDuration + handoffDuration + 0.001];
+  Check(!takeover.visible && !scrim.visible && !timer.valid && !c.nuxUnboxingCover && !stage.hidden &&
+    c.panel == window && c.currentSceneContainer == stage && c.nuxTutorialDemo == browser &&
+    page.tutorialGlass == glass && glass.alphaValue == 1 && c.nuxTutorialPlaybackTimer.valid &&
+    NSEqualRects(window.frame, tutorialFrame) && window.level == tutorialLevel &&
+    !tutorialFrost.superview && !c.nuxUnboxingTutorialFrost && NSEqualRects(stage.frame, c.sceneView.bounds),
+    @"Handoff keeps the live lesson, browser view, playback timer, and window");
+
+  Check(!c.nuxUnboxingSound && !c.nuxUnboxingControlsPanel && !controls.visible,
+    @"Muted playback releases its sound and both controls at handoff");
+
+  [c clearScene];
+  [c renderInitialSplashScene];
+  controls = c.nuxUnboxingControlsPanel;
+  timer = c.nuxUnboxingTimer;
+  skip = nil;
+  for (NSView* subview in controls.contentView.subviews) {
+    if ([subview.identifier isEqual:@"nux-skip-unboxing"]) skip = (id)subview;
+  }
+  Check(skip != nil, @"Replay reinstalls the skip action");
+  [c.nuxUnboxingSoundButton performClick:nil];
+  [skip performClick:nil];
+  RadiusSettingsOnboardingPage* skippedPage = (id)c.currentSceneContainer.subviews.firstObject;
+  Check([c.phase isEqual:@"splash"] && !c.nuxUnboxingCover && !c.nuxUnboxingControlsPanel &&
+    !c.nuxUnboxingSound && !timer.valid && !c.currentSceneContainer.hidden &&
+    skippedPage.tutorialGlass.alphaValue == 1 && c.nuxTutorialPlaybackTimer.valid,
+    @"Skip stops the takeover and soundtrack and opens the mounted tutorial at its first frame");
+
+  [c clearScene];
+  [c renderInitialSplashScene];
+  timer = c.nuxUnboxingTimer;
+  takeover = c.nuxUnboxingTakeoverPanel;
+  scrim = c.nuxUnboxingScrimPanel;
+  Check(!c.nuxUnboxingSoundEnabled, @"Each replay starts muted");
+  c.nuxUnboxingOutputVolume = {7, 0};
+  [c observeNuxUnboxingOutputVolume:{7, 0.10f}];
+  Check(c.nuxUnboxingSoundEnabled && !c.nuxUnboxingSound.playing && [c.nuxUnboxingSoundButton.title isEqual:@"Mute"],
+    @"Raising the same output from zero opts in and updates the pill, with playback waiting for a visible host");
+  c.nuxUnboxingElapsed = revealStart + revealDuration + handoffDuration + 0.001;
+  [c presentNuxUnboxingAtTime:c.nuxUnboxingElapsed];
+  Check(!c.nuxUnboxingCover && timer.valid && c.nuxUnboxingSound && c.nuxUnboxingSoundEnabled &&
+    fabs([c nuxUnboxingSoundTime] - 5.831) < 0.01,
+    @"Opted-in sound follows the invisible tail while the tutorial plays normally");
+  [c stopNuxUnboxing];
+  Check(!timer.valid && !c.nuxUnboxingSound,
+    @"Stopping during the sound tail releases its timer and sound");
+
+  [c clearScene];
+  [c renderInitialSplashScene];
+  timer = c.nuxUnboxingTimer;
+  takeover = c.nuxUnboxingTakeoverPanel;
+  scrim = c.nuxUnboxingScrimPanel;
+  c.nuxUnboxingOutputVolume = {7, 0.30f};
+  [c observeNuxUnboxingOutputVolume:{7, 0.40f}];
+  Check(c.nuxUnboxingSoundEnabled, @"Raising a nonzero output also opts in");
+  [c updateWithData:@{@"phase": @"auth"}];
+  Check(!timer.valid && !takeover.visible && !scrim.visible && !c.nuxUnboxingCover && [c.phase isEqual:@"auth"] &&
+    NSEqualRects(window.frame, tutorialFrame) && window.alphaValue == tutorialAlpha,
+    @"Sign-in cancels the reveal, dismisses both panels, and restores the unchanged tutorial window");
+  Check(!c.nuxUnboxingSound && !c.nuxUnboxingSoundEnabled,
+    @"Leaving the unboxing also clears its sound and opt-in");
+  Dispose(c);
+}
+
 static void TestIntroduction(NSSize size, NSString* appearance) {
   RadiusNuxWindowController* c = Controller(size, appearance);
   [actions removeAllObjects];
@@ -933,10 +1180,11 @@ static void TestIntroduction(NSSize size, NSString* appearance) {
     @"The opening teaches Command-L with one instruction hierarchy and no redundant brand or bottom caption");
   [c.nuxTutorialDemo applyPlaybackFrame:RadiusNuxCommandPaletteIntroFrame(1,NO)];
   Check(![[c.nuxTutorialDemo.prototypeView valueForKey:@"nativePickerView"]isHidden],@"The command palette is actually demonstrated before the first space or split lesson");
-  Check([page.primaryButton.title isEqual:@"Continue to login"]&&c.nuxTutorialPlaybackTimer.valid, @"Welcome starts playback and offers account entry without a pre-login Skip");
-  Check(c.navigationBackButton != nil && !c.navigationBackButton.enabled, @"Welcome keeps the leading Back control, disabled at the beginning");
+  Check(!page.primaryButton&&!page.secondaryButton&&!page.tutorialSpeedButton&&c.nuxTutorialPlaybackTimer.valid,
+    @"The opening autoplays with no playback controls");
+  Check(!c.navigationBackButton && ![c shouldShowBottomNavigation],@"The opening hides chapter navigation");
   [c continueFromIntro:nil];
-  NSMutableSet* titles = [NSMutableSet set];
+  NSUInteger sectionCount=1;
   NSInteger tutorialCount=0;
   for (NSInteger beat = 0; beat < 13; beat++) {
     page = CheckPage(c, @"intro");
@@ -950,10 +1198,9 @@ static void TestIntroduction(NSSize size, NSString* appearance) {
     Check([(RadiusSettingsNuxBrowserDemo*)demos.firstObject showsSampleContent], @"Tutorial may show local sample content inside the existing browser prototype");
     CheckTutorialBrowserLayout(page);
     CheckAgentChatPane((RadiusSettingsNuxBrowserDemo*)demos.firstObject);
-    if(beat>=5)Check([page.titleLabel.accessibilityLabel isEqual:beat<7?@"Chat with any page using ⌘⇧E":beat<12?@"Multiplex libghostty terminals next to your tabs":@"Stay organized with spaces"],
-      @"Folder and terminal lessons explicitly name their own actions");
-    if(beat==9)Check([page.subtitleLabel.stringValue isEqual:@"Run commands alongside your pages and chats."],
-      @"Terminal explains the benefit without implementation jargon");
+    BOOL glassStarts=beat==0||beat==1||beat==2||beat==5||beat==7||beat==12;
+    Check(page.tutorialGlass.hidden!=glassStarts,@"Glass only appears between sections");
+    if(glassStarts)sectionCount++;
     if(beat==2) {
       NSArray* choosers=ViewsOfClass(demos.firstObject,RadiusNuxFolderChooser.class);
       Require(choosers.count==1,@"Folder tutorial contains one native UI recreation");
@@ -1030,18 +1277,15 @@ static void TestIntroduction(NSSize size, NSString* appearance) {
       }
       Check(picker.hidden==(beat!=1&&beat!=7),@"Actions remain open only while the next action is being revealed");
     }
-    [titles addObject:page.titleLabel.stringValue];
-    Check(page.primaryButton.action==@selector(skipNuxTutorial:) && page.secondaryButton.action == @selector(toggleNuxTutorialPlayback:),
-      @"Tutorial offers Skip and Pause, not a required Continue");
+    Check(!page.primaryButton&&!page.secondaryButton&&!page.tutorialSpeedButton&&!c.navigationBackButton,
+      @"The autoplay stage has no progress or playback controls");
     Check(c.nuxTutorialPlaybackTimer.valid,@"Each beat schedules automatic progression");
-    [page.secondaryButton performClick:nil];Check(c.nuxTutorialPaused,@"Pause retains the current beat");
-    [page.secondaryButton performClick:nil];Check(!c.nuxTutorialPaused,@"Play resumes the current beat");
     NoAction(@"Tutorial rendering and selection cannot authenticate, connect, or import");
     [c advanceNuxTutorial:nil];
     tutorialCount++;
     if (SemanticActions().count) break;
   }
-  Check(tutorialCount == 13 && titles.count == 7,
+  Check(tutorialCount == 13 && sectionCount == 7,
     @"Thirteen demonstration beats build seven lessons after the Command-L introduction");
   ExpectAction(@{@"type":@"start-auth"}, @"Only completion of the final beat requests account setup");
   c.nuxTutorialStep=0;[c renderIntroScene];page=CheckPage(c,@"intro");
@@ -1057,15 +1301,11 @@ static void TestIntroduction(NSSize size, NSString* appearance) {
   }
   NoAction(@"Tutorial resize never launches commands, auth or import");
   c.nuxTutorialStep = 0; [c renderIntroScene]; [c navigateForward:nil];
-  Check([c.phase isEqual:@"intro"] && c.nuxTutorialStep == 1,
-    @"Generic forward navigation advances one tutorial beat rather than bypassing the tutorial");
-  NoAction(@"Generic forward from the first tutorial beat cannot request authentication");
-  c.nuxTutorialStep = tutorialCount-1;
-  [c renderIntroScene]; [c navigateBackward:nil];
-  Check(c.nuxTutorialStep == tutorialCount-2 && [c.phase isEqual:@"intro"], @"Back returns exactly one tutorial state without assuming a picker sequence");
-  c.nuxTutorialStep = 0; [c renderIntroScene]; [c navigateBackward:nil]; CheckPage(c, @"splash");
+  [c navigateBackward:nil];
+  Check([c.phase isEqual:@"intro"] && c.nuxTutorialStep == 0,@"Generic navigation leaves the autoplay beat in place");
+  NoAction(@"Generic navigation cannot request authentication");
   [actions removeAllObjects]; c.nuxTutorialStep = 2; [c renderIntroScene];
-  page = CheckPage(c, @"intro"); [page.primaryButton performClick:nil];
+  page = CheckPage(c, @"intro"); [c skipNuxTutorial:nil];[c skipNuxTutorial:nil];
   ExpectAction(@{@"type":@"start-auth"}, @"Skip tutorial requests account setup without simulating auth success");
   Check(c.nuxTutorialPlaybackTimer == nil, @"Skip cancels automatic playback immediately");
   [c clearScene]; [actions removeAllObjects]; [c renderWelcomeScene];
@@ -1987,8 +2227,8 @@ static void TestApplePasswordFeatureGate(void) {
 int main(int argc, char** argv) { @autoreleasepool {
   setvbuf(stdout, nullptr, _IOLBF, 0);
   NSString* suite = argc > 1 ? [NSString stringWithUTF8String:argv[1]] : @"all";
-  Require(argc <= 2 && [@[@"all", @"shared", @"intro", @"auth", @"appearance", @"password", @"finishing", @"import", @"result"] containsObject:suite],
-    @"Usage: test-native-nux-settings.sh [all|shared|intro|auth|appearance|password|finishing|import|result]");
+  Require(argc <= 2 && [@[@"all", @"shared", @"unboxing", @"intro", @"auth", @"appearance", @"password", @"finishing", @"import", @"result"] containsObject:suite],
+    @"Usage: test-native-nux-settings.sh [all|shared|unboxing|intro|auth|appearance|password|finishing|import|result]");
   BOOL (^run)(NSString*) = ^BOOL(NSString* name) { return [suite isEqual:@"all"] || [suite isEqual:name]; };
   [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
   // Exercise direct links-page entry before the tutorial/test bootstrap can
@@ -2005,6 +2245,7 @@ int main(int argc, char** argv) { @autoreleasepool {
   TestApplePasswordFeatureGate();
   if(run(@"appearance"))TestSharedPickerControls();
   if (run(@"shared")) { TestSharedPage(); TestBrowserPreviewResize(); }
+  if (run(@"unboxing")) TestUnboxingProjection();
   if (run(@"intro")) {
     TestWindowlessChatContract();
     TestPassiveChatNavigationPolicy();
@@ -2016,6 +2257,7 @@ int main(int argc, char** argv) { @autoreleasepool {
       // the next one; retaining every synthetic page exhausts AttributeGraph.
       @autoreleasepool {
       fprintf(stdout, "Testing synthetic NUX: %s %.0fx%.0f\n", appearance.UTF8String, value.sizeValue.width, value.sizeValue.height);
+      if (run(@"unboxing")) TestStartupUnboxing(value.sizeValue, appearance);
       if (run(@"intro")) TestIntroduction(value.sizeValue, appearance);
       if (run(@"auth")) TestAuth(value.sizeValue, appearance);
       if (run(@"appearance")) { TestAppearance(value.sizeValue, appearance); TestPerSpaceAppearance(value.sizeValue,appearance); TestSpaceSetupContinuity(value.sizeValue,appearance); }

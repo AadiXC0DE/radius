@@ -16,8 +16,22 @@ build_root="$(mktemp -d "${TMPDIR:-/tmp}/radius-nux-preview.XXXXXX")"
 trap 'rm -rf "$build_root"' EXIT
 staging_bundle="$build_root/RadiusNuxPreviewResources.bundle"
 python3 "$prototype_root/prepare-resources.py" "$staging_bundle"
+cp "$settings_root/../../../packages/brand/src/assets/logos/logomark-solid.png" \
+  "$staging_bundle/Contents/Resources/AuthLogomark.png"
 node "$prototype_root/build-nux-terminal.mjs" "$staging_bundle/Contents/Resources/TerminalPreview.html"
 node "$prototype_root/build-nux-chat.mjs" "$staging_bundle/Contents/Resources/ChatPreview.html"
+# Use the same themed glyph as a conversation tab in the live browser.
+(
+  cd "$settings_root/../.."
+  node --import tsx --input-type=module - "$staging_bundle/Contents/Resources" <<'JS'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { getChatPageConversationFaviconDataUri } from './src/renderer/features/tabs/lib/chat-page-favicon.ts'
+for (const theme of ['light', 'dark']) {
+  writeFileSync(join(process.argv[2], `ChatFavicon-${theme}.txt`), getChatPageConversationFaviconDataUri(theme))
+}
+JS
+)
 # Captured system chooser artwork is supplied by the isolated fixture capture,
 # not synthesized or fetched. Keep incomplete local builds diagnosable.
 for appearance in light dark; do
@@ -93,6 +107,7 @@ xcrun swiftc -swift-version 5 -parse-as-library -emit-library -module-name Radiu
   "$prototype_root/RadiusNuxFolderAccessPrompt.swift" \
   "$prototype_root/ImportModel.swift" "$prototype_root/SettingsStyle.swift" \
   "$build_root/SettingsTokens.generated.swift" "$prototype_root/RadiusNuxPrototypeBridge.swift" \
+  "$prototype_root/RadiusNuxTutorialGlassView.swift" \
   -Xlinker -install_name -Xlinker '@rpath/libradius-nux-preview.dylib' \
   -o "$build_root/libradius-nux-preview.dylib"
 codesign --force --sign - "$build_root/libradius-nux-preview.dylib" >/dev/null

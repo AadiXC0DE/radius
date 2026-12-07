@@ -69,6 +69,8 @@ static void RadiusNuxClearIntroPixelateFilter(NSTextField* headline) {
   [CATransaction commit];
 }
 
+#import "nux_unboxing.inc.mm"
+
 typedef struct {
   NSRect titleFrame;
   NSRect hintFrame;
@@ -1595,6 +1597,8 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 
 #import "nux_browser_host.inc.mm"
 
+@class RadiusNuxTimingInspector, RadiusNuxGlassInspector, RadiusNuxKeycapInspector;
+
 @interface RadiusNuxWindowController : NSObject <NSWindowDelegate>
 @property(nonatomic, strong) NSPanel* panel;
 @property(nonatomic, strong) RadiusNuxBrowserHost* browserHost;
@@ -1647,8 +1651,34 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSTextField* subscriptionHeadingLabel;
 @property(nonatomic, strong) NSTextField* subscriptionDetailLabel;
 @property(nonatomic) NSInteger nuxTutorialStep;
+@property(nonatomic) BOOL nuxTutorialStandalonePreview;
+@property(nonatomic) BOOL nuxTutorialAuthRequested;
+@property(nonatomic) RadiusNuxGlassTransition nuxTutorialGlassTransition;
+@property(nonatomic) RadiusNuxKeyTiming nuxTutorialKeyTiming;
+@property(nonatomic,strong) RadiusNuxTimingInspector* nuxKeypressInspector;
+@property(nonatomic,strong) RadiusNuxGlassInspector* nuxGlassInspector;
+@property(nonatomic,strong) RadiusNuxKeycapInspector* nuxKeycapInspector;
+@property(nonatomic) RadiusNuxKeycapDesign nuxKeycapDesign;
 @property(nonatomic,strong) RadiusSettingsNuxBrowserDemo* nuxTutorialDemo;
 @property(nonatomic,strong) NSTimer* nuxTutorialPlaybackTimer;
+@property(nonatomic,strong) RadiusNuxUnboxingView* nuxUnboxingCover;
+@property(nonatomic,strong) NSView* nuxUnboxingTutorialFrost;
+@property(nonatomic,strong) NSTimer* nuxUnboxingTimer;
+@property(nonatomic) NSTimeInterval nuxUnboxingElapsed;
+@property(nonatomic,strong) NSPanel* nuxUnboxingTakeoverPanel;
+@property(nonatomic,strong) NSPanel* nuxUnboxingScrimPanel;
+@property(nonatomic,strong) NSPanel* nuxUnboxingControlsPanel;
+@property(nonatomic,strong) RadiusSettingsActionButton* nuxUnboxingSoundButton;
+@property(nonatomic) RadiusNuxOutputVolume nuxUnboxingOutputVolume;
+@property(nonatomic) CFTimeInterval nuxUnboxingVolumeSampleTime;
+@property(nonatomic,strong) NSSound* nuxUnboxingSound;
+@property(nonatomic) BOOL nuxUnboxingSoundEnabled;
+@property(nonatomic) NSTimeInterval nuxUnboxingSoundFadeStart;
+@property(nonatomic) BOOL nuxUnboxingReducedMotion;
+@property(nonatomic) CGFloat nuxUnboxingTutorialAlpha;
+@property(nonatomic) NSWindowLevel nuxUnboxingTutorialLevel;
+@property(nonatomic) NSApplicationPresentationOptions nuxUnboxingPriorPresentation;
+@property(nonatomic) BOOL nuxUnboxingOwnsPresentation;
 @property(nonatomic) BOOL nuxTutorialPaused;
 @property(nonatomic) NSUInteger nuxTutorialSpeedIndex;
 @property(nonatomic) NSTimeInterval nuxTutorialElapsed;
@@ -1664,6 +1694,16 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSButton* nuxColorContinueButton;
 - (void)advanceNuxTutorial:(id)sender;
 - (void)skipNuxTutorial:(id)sender;
+- (BOOL)isGlassTutorialActive;
+- (BOOL)nuxPrototypingEnabled;
+- (BOOL)handleNuxPrototypingKeyEquivalent:(NSEvent*)event;
+- (void)showNuxKeypressInspector;
+- (void)showNuxGlassInspector;
+- (void)showNuxKeycapInspector;
+- (void)applyNuxKeycapDesign:(RadiusNuxKeycapDesign)design;
+- (void)replayNuxPrototypingTutorial;
+- (void)dismissNuxPrototypingTools;
+- (void)toggleNuxTutorialPlayback:(NSButton*)sender;
 - (void)renderSettingsAppearanceScene;
 - (void)renderSettingsImportResultScene;
 - (void)chooseNuxImportResult:(NSButton*)sender;
@@ -1738,7 +1778,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 @property(nonatomic, strong) NSButton* authGithubButton;
 @property(nonatomic, strong) RadiusNuxWelcomeLetterView* authEnvelopeView;
 - (RadiusSettingsOnboardingPage*)settingsPageForPhase:(NSString*)phase title:(NSString*)title subtitle:(NSString*)subtitle step:(NSUInteger)step;
-- (void)renderSettingsIntroductionForPhase:(NSString*)phase;
+- (void)renderSettingsIntroductionForPhase:(NSString*)phase openingGlassVisible:(BOOL)openingGlassVisible;
 - (void)renderSettingsWelcomeScene;
 - (void)renderSettingsPostcardScene;
 - (void)renderSettingsImportLoadingScene;
@@ -1761,6 +1801,10 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (void)updateWindowControlsForPhase:(NSString*)phase animated:(BOOL)animated;
 - (void)emitAnalyticsStepViewedIfNeeded:(NSString*)phase;
 - (void)renderSplashScene;
+- (void)renderInitialSplashScene;
+- (void)stopNuxUnboxing;
+- (void)orderNuxUnboxingPanels;
+- (void)presentNuxUnboxingAtTime:(NSTimeInterval)elapsed;
 - (void)registerDisplayFontFromAssets;
 - (BOOL)focus;
 - (BOOL)close;
@@ -1792,6 +1836,7 @@ static CAEmitterCell* RadiusNuxConfettiEmitterCell(NSColor* color, NSSize size, 
 - (BOOL)shouldShowBottomNavigation;
 - (NSButton*)activeForwardActionButton;
 - (BOOL)handleDismissModalKeyEquivalent:(NSEvent*)event;
+- (BOOL)handleGlassTutorialKeyEquivalent:(NSEvent*)event;
 - (BOOL)handlePrimaryReturnKeyEquivalent:(NSEvent*)event;
 - (BOOL)handleAuthTabKeyEquivalent:(NSEvent*)event;
 - (void)connectAuthFieldKeyViewLoop;
@@ -2006,6 +2051,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
   if ([controller handleDismissModalKeyEquivalent:event] ||
+    [controller handleGlassTutorialKeyEquivalent:event] ||
     [controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
@@ -2018,6 +2064,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
   if ([controller handleDismissModalKeyEquivalent:event] ||
+    [controller handleGlassTutorialKeyEquivalent:event] ||
     [controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
@@ -2030,6 +2077,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 - (void)keyDown:(NSEvent*)event {
   RadiusNuxWindowController* controller = [RadiusNuxWindowController sharedController];
   if ([controller handleDismissModalKeyEquivalent:event] ||
+    [controller handleGlassTutorialKeyEquivalent:event] ||
     [controller handlePrimaryReturnKeyEquivalent:event] ||
     [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
@@ -2041,7 +2089,17 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 @end
 
+#import "../../../import-prototype/nux-keypress-timing.inc.mm"
+#import "../../../import-prototype/nux-glass-transition.inspector.inc.mm"
+#import "../../../import-prototype/nux-keycap-design.inspector.inc.mm"
+
 @implementation RadiusNuxWindowController
+
+- (instancetype)init {
+  self=[super init];
+  if(self)_nuxKeycapDesign=RadiusNuxKeycapDesignDark;
+  return self;
+}
 
 + (instancetype)sharedController {
   static RadiusNuxWindowController* instance = nil;
@@ -2259,6 +2317,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   host.handleEvent = ^BOOL(NSEvent* event) {
     RadiusNuxWindowController* controller = weakSelf;
     return [controller handleDismissModalKeyEquivalent:event] ||
+      [controller handleGlassTutorialKeyEquivalent:event] ||
       [controller handlePrimaryReturnKeyEquivalent:event] ||
       [controller handleAuthTabKeyEquivalent:event] ||
       [controller handleEmbeddedImportTabKeyEquivalent:event] ||
@@ -2296,6 +2355,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSString* requestedPhase = NativeString(DictionaryValue(data, @"phase"), @"splash");
   requestedPhase = requestedPhase.length > 0 ? requestedPhase : @"splash";
   self.phase = @"";
+  self.nuxTutorialStep=0;self.nuxTutorialPaused=NO;self.nuxTutorialSpeedIndex=0;
   self.analyticsPhase = @"";
   self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"privacy"] || [requestedPhase isEqualToString:@"default-browser"] || [requestedPhase isEqualToString:@"stamp"];
   self.startupAnimationCompletionEmitted = NO;
@@ -2386,7 +2446,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     self.readingCardStep = 3;
     [self renderPostcardScene];
   } else {
-    [self renderSplashScene];
+    [self renderInitialSplashScene];
   }
   if (shouldAnimateLaunchOverlay) {
     if ([self startLaunchOverlay]) {
@@ -2518,7 +2578,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     return YES;
   }
   if ([phase isEqualToString:@"splash"]) {
-    [self renderSplashScene];
+    if (!self.nuxUnboxingCover) [self renderSplashScene];
     return YES;
   }
   return NO;
@@ -2538,6 +2598,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   }
   [self.panel orderFrontRegardless];
   [self.panel makeKeyAndOrderFront:nil];
+  [self orderNuxUnboxingPanels];
   return YES;
 }
 
@@ -2546,6 +2607,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (BOOL)close {
+  [self dismissNuxPrototypingTools];
   RadiusNuxBrowserHost* browserHost = self.browserHost;
   [browserHost detach];
   [self invalidateTimers];
@@ -2868,6 +2930,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSDictionary* assets = [self assetDictionary];
   NSArray<NSString*>* keys = @[
     @"splashLogoImagePath",
+    @"authLogoImagePath",
     @"ghosttyLogoImagePath",
     @"stampImagePath",
     @"stampGrayImagePath",
@@ -2895,6 +2958,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)invalidateTimers {
+  [self stopNuxUnboxing];
   [self.nuxTutorialPlaybackTimer invalidate];
   self.nuxTutorialPlaybackTimer=nil;
   [self.splashTimer invalidate];
@@ -2927,6 +2991,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)clearScene {
+  [self dismissNuxPrototypingTools];
   [self invalidateTimers];
   [self removeSceneSubviews];
 }
@@ -2998,7 +3063,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     if (button) [buttons addObject:button];
   }
 
-  if (!shouldShow) {
+  if (!shouldShow && !self.nuxTutorialStandalonePreview) {
     for (NSButton* button in buttons) {
       button.hidden = YES;
       button.alphaValue = 1.0;
@@ -3053,7 +3118,10 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   incoming.wantsLayer = YES;
   incoming.layer.backgroundColor = NSColor.clearColor.CGColor;
   self.phase = phase ?: @"";
-  if(![self.phase isEqual:@"intro"]&&![self.phase isEqual:@"splash"])self.nuxTutorialDemo=nil;
+  if(![self.phase isEqual:@"intro"]&&![self.phase isEqual:@"splash"]){
+    self.nuxTutorialDemo=nil;
+    [self dismissNuxPrototypingTools];
+  }
   [self emitAnalyticsStepViewedIfNeeded:self.phase];
   [self updateWindowControlsForPhase:self.phase animated:animated];
   self.currentSceneContainer = incoming;
@@ -3158,6 +3226,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 
 - (BOOL)shouldShowBottomNavigation {
   if ([self.configuration[@"authenticationOnly"] boolValue]) return NO;
+  if ([self isGlassTutorialActive]) return NO;
   NSString* phase = self.phase ?: @"";
   if ([@[@"splash", @"intro", @"auth", @"welcome", @"appearance", @"password-setup", @"import-result"] containsObject:phase]) return YES;
   return [phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"] || [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"privacy"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
@@ -3192,6 +3261,26 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   if (!self.skipSubscriptionOverlay || self.skipSubscriptionOverlay.hidden || self.skipSubscriptionOverlay.alphaValue <= 0.01) return NO;
   [self dismissSkipSubscriptionConfirmation:nil];
   return YES;
+}
+
+- (BOOL)handleGlassTutorialKeyEquivalent:(NSEvent*)event {
+  if(self.panel.isKeyWindow&&[self handleNuxPrototypingKeyEquivalent:event])return YES;
+  if(event.type!=NSEventTypeKeyDown||event.isARepeat||RadiusNuxKeyEventHasDisallowedNavigationModifiers(event))return NO;
+  if(!self.panel.isVisible||!self.panel.isKeyWindow||![self isGlassTutorialActive]||self.nuxConfirmationOverlay)return NO;
+  if(self.nuxTutorialAuthRequested)return NO;
+  if(event.keyCode==49){
+    NSResponder* focused=self.panel.firstResponder;
+    if([focused isKindOfClass:NSButton.class]&&[((NSButton*)focused).identifier isEqual:@"nux-skip-tutorial"])
+      return NO;
+    [self toggleNuxTutorialPlayback:nil];
+    return YES;
+  }
+  if(!self.nuxTutorialStandalonePreview &&
+    (RadiusNuxIsPlainEscapeKeyEvent(event)||RadiusNuxIsPlainReturnOrEnterKeyEvent(event))){
+    [self skipNuxTutorial:nil];
+    return YES;
+  }
+  return NO;
 }
 
 - (NSButton*)activeForwardActionButton {
@@ -3239,6 +3328,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
      RadiusNuxButtonIsActionableNavigationArrowButton(focusedButton,self.panel)) {
     return [NSApp sendAction:focusedButton.action to:focusedButton.target from:focusedButton];
   }
+  if (self.nuxUnboxingCover && !self.nuxConfirmationOverlay) return YES;
   if ([focusedButton isKindOfClass:RadiusNuxLegalLinkButton.class] && !self.nuxConfirmationOverlay
       && focusedButton.enabled && RadiusNuxViewTreeIsVisibleForPrimaryReturn(focusedButton,self.panel)) {
     return [NSApp sendAction:focusedButton.action to:focusedButton.target from:focusedButton];
@@ -3449,7 +3539,7 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
   NSInteger direction = RadiusNuxHorizontalArrowDirectionForKeyEvent(event);
   if (direction == 0) return NO;
   if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
-  if (self.nuxConfirmationOverlay) return YES;
+  if (self.nuxConfirmationOverlay || self.nuxUnboxingCover) return YES;
   if (RadiusNuxWindowHasTextEntryFocus(self.panel)) return NO;
   if ([self.panel.firstResponder isKindOfClass:RadiusSettingsColorField.class]) return NO;
 
@@ -3467,7 +3557,8 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
     return ![snapshot[@"busy"] boolValue] && ![snapshot[@"view"] isEqual:@"import-summary"];
   }
   if ([phase isEqualToString:@"auth"]) return !self.authBusy && !RadiusNuxAuthHandoffReady(self.configuration);
-  if ([phase isEqualToString:@"intro"] || [phase isEqualToString:@"welcome"]) return YES;
+  if ([phase isEqualToString:@"intro"]) return ![self isGlassTutorialActive];
+  if ([phase isEqualToString:@"welcome"]) return YES;
   if (![self shouldShowBottomNavigation]) return NO;
   if ([phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"]) return NO;
   return [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"privacy"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
@@ -3548,11 +3639,11 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
 }
 
 - (void)renderSplashScene {
-  [self renderSettingsIntroductionForPhase:@"splash"];
+  [self renderSettingsIntroductionForPhase:@"splash" openingGlassVisible:NO];
 }
 
 - (void)renderIntroScene {
-  [self renderSettingsIntroductionForPhase:@"intro"];
+  [self renderSettingsIntroductionForPhase:@"intro" openingGlassVisible:NO];
 }
 
 - (void)advanceIntroSequence:(NSTimer*)timer {
@@ -4339,10 +4430,13 @@ static BOOL RadiusNuxViewConsumesMouseDown(NSView* view) {
       [self goBackFromAuthVerification:sender];
       return;
     }
-    // Back is a review action. Stay here until explicit Play or Skip, rather
-    // than automatically advancing back into the account page.
-    self.nuxTutorialPaused=YES;
-    [self renderIntroScene];
+    if(RadiusNuxTutorialGlassClass()){
+      self.nuxTutorialPaused=NO;self.nuxTutorialStep=0;
+      [self renderSplashScene];
+    }else{
+      self.nuxTutorialPaused=YES;
+      [self renderIntroScene];
+    }
     return;
   }
   if ([phase isEqualToString:@"welcome"]) {

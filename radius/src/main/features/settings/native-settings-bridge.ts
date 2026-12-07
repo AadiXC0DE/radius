@@ -200,6 +200,7 @@ export type NativeNuxWindowData = {
   /** Presentation only; set by successful account auth, never inferred from phase. */
   accountAuthenticated?: boolean
   authenticationOnly?: boolean
+  showBrandedUnboxing?: boolean
   authMode?: NativeNuxAuthMode
   nuxWorkspace?: ReturnType<typeof import('@main/features/nux/nux-appearance-preview').nuxAppearancePreview>
   nuxLook?: SpaceLook
@@ -219,6 +220,7 @@ export type NativeNuxWindowData = {
     monoRegularFontPath?: string
     monoMediumFontPath?: string
     splashLogoImagePath?: string
+    authLogoImagePath?: string
     ghosttyLogoImagePath?: string
     cardOpeningFramePaths?: string[]
     subscriptionHeroImagePath?: string

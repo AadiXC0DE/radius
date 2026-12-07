@@ -5,6 +5,7 @@ import QuartzCore
 /// hover poses. No NSImage or full-scene bitmap is scaled into the empty pane.
 @MainActor
 final class RadiusNativeBlankPageArtworkView: NSView {
+  private static let terminalRestingAngle: CGFloat = 12
   private let scene = CALayer()
   private let ground = CAGradientLayer()
   private let terminal = CALayer()
@@ -126,7 +127,7 @@ final class RadiusNativeBlankPageArtworkView: NSView {
     set(scene, key: "transform", value: NSValue(caTransform3D: perspective), animated: animated && !reducedMotion)
     guard !perspectiveOnly else { return }
     for (object, shadow, center, angle, dx, dy, turn) in [
-      (terminal, terminalShadow, CGPoint(x: 251, y: 125), CGFloat(12), CGFloat(7), CGFloat(-7), CGFloat(5)),
+      (terminal, terminalShadow, CGPoint(x: 251, y: 125), Self.terminalRestingAngle, CGFloat(7), CGFloat(-7), CGFloat(5)),
       (folder, folderShadow, CGPoint(x: 170, y: 176), CGFloat(-10), CGFloat(-7), CGFloat(-5), CGFloat(-4))
     ] {
       let radians = angle * .pi / 180
@@ -179,6 +180,25 @@ final class RadiusNativeBlankPageArtworkView: NSView {
     start: CGPoint, end: CGPoint, in c: RadiusNativeBlankPageVectorBuilder) {
     c.gradient(path, colors: colors.map { color($0) }, locations: locations, start: start, end: end)
   }
+
+  static func terminalIcon(tilt: CGFloat) -> NSImage {
+    let size = CGSize(width: 100, height: 100)
+    return NSImage(size: size, flipped: true) { _ in
+      guard let context = NSGraphicsContext.current?.cgContext else { return false }
+      let object = CALayer()
+      object.bounds = CGRect(origin: .zero, size: size)
+      let builder = RadiusNativeBlankPageVectorBuilder(layer: object, scale: 1, contentsScale: 4)
+      drawTerminal(builder)
+      context.saveGState()
+      context.translateBy(x: size.width / 2, y: size.height / 2)
+      context.rotate(by: tilt * .pi / 180)
+      context.translateBy(x: -size.width / 2, y: -size.height / 2)
+      object.render(in: context)
+      context.restoreGState()
+      return true
+    }
+  }
+
   private static func drawTerminal(_ c: RadiusNativeBlankPageVectorBuilder) {
     fill(rounded(9, 19, 84, 70, 12), 0x97A5AF, in: c)
     let bezel = rounded(7, 13, 84, 71, 12)

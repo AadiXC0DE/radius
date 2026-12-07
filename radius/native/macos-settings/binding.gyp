@@ -25,8 +25,14 @@
           "../../tsconfig.web.json",
           "../../assets/settings/nux/project-folder-picker-light.png",
           "../../assets/settings/nux/project-folder-picker-dark.png",
+          "../../assets/settings/browser-import/chrome-logo.png",
+          "../../assets/settings/browser-import/safari-logo.png",
+          "../../assets/settings/browser-import/arc-logo.png",
+          "../../../packages/brand/src/assets/logos/logomark-solid.png",
+          "../../src/renderer/features/tabs/lib/chat-page-favicon.ts",
           "<!@(rg --files ../../../packages/ghostty-terminal -g '*.ts' -g '*.wasm' -g '*.json')",
           "import-prototype/RadiusNuxPrototypeBridge.swift",
+          "import-prototype/RadiusNuxTutorialGlassView.swift",
           "import-prototype/RadiusNuxKeychainPrompt.swift",
           "import-prototype/RadiusSidebarImportPreview.swift",
           "import-prototype/ImportModel.swift",
@@ -36,7 +42,15 @@
           "src/common/drawing.inc.mm",
           "<!@(rg --files ../macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs -g '*.swift')"
         ],
-        "outputs": ["<(PRODUCT_DIR)/libradius-nux-preview.dylib", "<(PRODUCT_DIR)/RadiusNuxPreviewResources.bundle/Contents/Info.plist", "<(PRODUCT_DIR)/RadiusNuxPreviewResources.bundle/Contents/Resources/TerminalPreview.html", "<(PRODUCT_DIR)/RadiusNuxPreviewResources.bundle/Contents/Resources/ChatPreview.html"],
+        "outputs": [
+          "<(PRODUCT_DIR)/libradius-nux-preview.dylib",
+          "<(PRODUCT_DIR)/RadiusNuxPreviewResources.bundle/Contents/Info.plist",
+          "<(PRODUCT_DIR)/RadiusNuxPreviewResources.bundle/Contents/Resources/TerminalPreview.html",
+          "<(PRODUCT_DIR)/RadiusNuxPreviewResources.bundle/Contents/Resources/ChatPreview.html",
+          "<(PRODUCT_DIR)/RadiusNuxPreviewResources.bundle/Contents/Resources/ChatFavicon-light.txt",
+          "<(PRODUCT_DIR)/RadiusNuxPreviewResources.bundle/Contents/Resources/ChatFavicon-dark.txt",
+          "<(PRODUCT_DIR)/RadiusNuxPreviewResources.bundle/Contents/Resources/AuthLogomark.png"
+        ],
         "action": ["bash", "import-prototype/build-nux-preview.sh", "<(PRODUCT_DIR)", "<(target_arch)"]
       }],
       "xcode_settings": {

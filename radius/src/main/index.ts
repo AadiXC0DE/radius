@@ -2888,6 +2888,7 @@ function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
     monoRegularFontPath: resolveNativeNuxBrandFontPath('dm-mono/dm-mono-400.ttf'),
     monoMediumFontPath: resolveNativeNuxBrandFontPath('dm-mono/dm-mono-500.ttf'),
     splashLogoImagePath: resolveNativeNuxBrandLogoPath('logomark.png'),
+    authLogoImagePath: resolveNativeNuxBrandLogoPath('logomark-solid.png'),
     cardOpeningFramePaths: Array.from({ length: 35 }, (_value, index) =>
       resolveNativeNuxOrnamentPath(join('card-opening', `frame_${index + 1}.png`)),
     ),
@@ -4514,6 +4515,7 @@ async function playStartupNativeNux(
     const data: NativeNuxWindowData =
       {
         phase: authOnly ? 'auth' : 'splash',
+        showBrandedUnboxing: !authOnly,
         authenticationOnly: authOnly,
         ...(authOnly ? { authMode: 'signin' as const } : {}),
         nuxColor: nativeNuxInitialColor(),

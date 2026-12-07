@@ -98,6 +98,7 @@ extraResources:
     to: assets/auth/logos
     filter:
       - logomark.png
+      - logomark-solid.png
       - round-logo-on-white.png
   - from: ../packages/brand/src/fonts/dm-sans
     to: assets/auth/fonts/dm-sans
