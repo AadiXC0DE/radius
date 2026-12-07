@@ -8,20 +8,19 @@ import {
 
 test('chat-link service reads fresh Electron-owned tabs and keeps companion ownership transient', async () => {
   const calls: string[] = []
-  const handles = new Map<number, {
+  const handles = new Map<number, EventTarget & {
     id: number
     isDestroyed: boolean
     url: string
     loadURL: (url: string) => void
   }>()
-  const sourceHandle = {
+  const sourceHandle = Object.assign(new EventTarget(), {
     id: 101,
     isDestroyed: false,
     url: 'radius://chat/?id=chat-1',
     loadURL: () => {},
-  }
+  })
   handles.set(sourceHandle.id, sourceHandle)
-  let grouped = true
   let split = false
 
   const getSnapshot = () => ({
@@ -29,7 +28,6 @@ test('chat-link service reads fresh Electron-owned tabs and keeps companion owne
       { tabId: 101 },
       ...(split ? [{ tabId: 202 }] : []),
     ],
-    tabGroups: grouped ? [{ id: 'group-1', tabIds: [101] }] : [],
     splitLayout: {
       slots: [{
         root: split
@@ -46,24 +44,22 @@ test('chat-link service reads fresh Electron-owned tabs and keeps companion owne
       }],
     },
     getWebContentsById: (tabId: number) => handles.get(tabId) ?? null,
-    addTabToGroupRight: async (groupId: string, url?: string) => {
-      calls.push(`group:${groupId}:${url}`)
-      return 301
-    },
     setActiveTab: async (tabId: number, options?: { focusedCellId?: string | null }) => {
       calls.push(`activate:${tabId}:${options?.focusedCellId ?? ''}`)
     },
-    splitTabWithUrl: async (url: string) => {
-      calls.push(`split:${url}`)
-      const companion = {
+    splitTabWithUrl: async (url: string, direction: string, { anchorTabId }: { anchorTabId: number }) => {
+      calls.push(`split:${direction}:${anchorTabId}:${url}`)
+      const companion = Object.assign(new EventTarget(), {
         id: 202,
         isDestroyed: false,
         url,
         loadURL: (nextUrl: string) => {
+          companion.dispatchEvent(Object.assign(new Event('did-start-navigation'), { url: nextUrl, isMainFrame: true }))
           companion.url = nextUrl
+          companion.dispatchEvent(Object.assign(new Event('did-navigate'), { url: nextUrl, isMainFrame: true }))
           calls.push(`load:${nextUrl}`)
         },
-      }
+      })
       handles.set(companion.id, companion)
       split = true
       return companion.id
@@ -74,31 +70,14 @@ test('chat-link service reads fresh Electron-owned tabs and keeps companion owne
   const owner = {}
   assert.equal(await service.openChatLink({
     sourceTabId: 101,
-    target: { kind: 'external-tab', url: 'https://before.example' },
+    target: { kind: 'web', url: 'https://before.example' },
   }), null)
 
-  service.bind(owner, {
-    source: { getSnapshot },
-    createTabAfter: async (url, handle) => {
-      calls.push(`after:${handle.id}:${url}`)
-      return 302
-    },
-  })
+  service.bind(owner, { source: { getSnapshot } })
 
   assert.equal(await service.openChatLink({
     sourceTabId: 101,
-    target: { kind: 'external-tab', url: 'https://grouped.example' },
-  }), 301)
-
-  grouped = false
-  assert.equal(await service.openChatLink({
-    sourceTabId: 101,
-    target: { kind: 'external-tab', url: 'https://ungrouped.example' },
-  }), 302)
-
-  assert.equal(await service.openChatLink({
-    sourceTabId: 101,
-    target: { kind: 'internal-split', url: 'radius://diffs/' },
+    target: { kind: 'web', url: 'https://example.com/' },
   }), 202)
   assert.equal(await service.openChatLink({
     sourceTabId: 101,
@@ -106,9 +85,7 @@ test('chat-link service reads fresh Electron-owned tabs and keeps companion owne
   }), 202)
 
   assert.deepEqual(calls, [
-    'group:group-1:https://grouped.example',
-    'after:101:https://ungrouped.example',
-    'split:radius://diffs/',
+    'split:right:101:https://example.com/',
     'activate:202:cell-202',
     'load:radius://files/?path=%2Frepo%2Fapp.ts',
   ])
@@ -116,6 +93,6 @@ test('chat-link service reads fresh Electron-owned tabs and keeps companion owne
   assert.equal(service.release(owner), true)
   assert.equal(await service.openChatLink({
     sourceTabId: 101,
-    target: { kind: 'external-tab', url: 'https://released.example' },
+    target: { kind: 'web', url: 'https://released.example' },
   }), null)
 })

@@ -615,7 +615,7 @@ export default function NewTab() {
     })
     if (!target) return false
 
-    if (target.kind === 'external-tab') {
+    if (target.kind === 'web') {
       post('newtab:open-url-in-tab', { url: target.url })
     } else {
       sendNewtabOpenUrlInSplit(post, target.url)

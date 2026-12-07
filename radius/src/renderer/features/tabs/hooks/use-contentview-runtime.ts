@@ -6418,9 +6418,6 @@ export function useContentViewRuntime(options: {
       },
       tabSwitcherTransport: window.browserShell,
       chatLinkNavigation: {
-        createTabAfter: (url, sourceHandle) => createTab(url, true, {
-          placement: { after: sourceHandle },
-        }),
         onCompanionNavigationError: (error) => {
           console.error('[browser-shell] failed to navigate chat companion tab', error)
         },

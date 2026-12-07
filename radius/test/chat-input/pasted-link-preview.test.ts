@@ -171,7 +171,7 @@ test('newtab composer routes web and deep links through browser-shell navigation
   )
   assert.match(
     newtabSource,
-    /if \(target\.kind === 'external-tab'\) \{\s*post\('newtab:open-url-in-tab', \{ url: target\.url \}\)\s*\} else \{\s*sendNewtabOpenUrlInSplit\(post, target\.url\)/,
+    /if \(target\.kind === 'web'\) \{\s*post\('newtab:open-url-in-tab', \{ url: target\.url \}\)\s*\} else \{\s*sendNewtabOpenUrlInSplit\(post, target\.url\)/,
   )
   assert.match(newtabSource, /onOpenLink=\{handleOpenComposerLink\}/)
 })

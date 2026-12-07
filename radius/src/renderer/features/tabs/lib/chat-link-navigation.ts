@@ -9,44 +9,56 @@ interface ChatLinkTab {
   tabId: number
 }
 
-interface ChatLinkTabGroup {
-  id: string
-  tabIds: readonly number[]
-}
-
 interface ChatLinkSplitSlot {
   root: TabSlotNode
 }
 
-interface ChatLinkWebContents {
+interface ChatLinkWebContents extends EventTarget {
   readonly url?: string
   loadURL: (url: string) => unknown
 }
 
-export interface ChatLinkCompanionOwnership {
+interface ChatLinkCompanionOwnership {
   tabId: number
+  handle: ChatLinkWebContents
   lastRoutedUrl: string
+  expectedStarts: string[]
+  startedNavigation: { url: string; sameDocument: boolean } | null
+  events: AbortController
+}
+
+interface ChatLinkNavigationEvent extends Event {
+  isMainFrame?: boolean
+  isSameDocument?: boolean
+  url?: string
+  validatedURL?: string
 }
 
 export interface ChatLinkNavigationState {
   readonly ownedCompanionBySourceTabId: Map<number, ChatLinkCompanionOwnership>
   readonly pendingOpenBySourceTabId: Map<number, Promise<number | null>>
+  disposed: boolean
 }
 
 export function createChatLinkNavigationState(): ChatLinkNavigationState {
   return {
     ownedCompanionBySourceTabId: new Map(),
     pendingOpenBySourceTabId: new Map(),
+    disposed: false,
   }
+}
+
+export function disposeChatLinkNavigationState(state: ChatLinkNavigationState): void {
+  state.disposed = true
+  for (const companion of state.ownedCompanionBySourceTabId.values()) companion.events.abort()
+  state.ownedCompanionBySourceTabId.clear()
+  state.pendingOpenBySourceTabId.clear()
 }
 
 export interface OpenChatLinkInTabsDeps<Handle extends ChatLinkWebContents> {
   tabs: readonly ChatLinkTab[]
-  tabGroups: readonly ChatLinkTabGroup[]
   splitSlots: readonly ChatLinkSplitSlot[]
   getWebContentsById: (tabId: number) => Handle | null
-  addTabToGroupRight: (groupId: string, url: string) => Promise<number | null>
-  createTabAfter: (url: string, sourceHandle: Handle) => Promise<number | null>
   switchTab: (tabId: number, options: { focusedCellId: string }) => Promise<unknown>
   splitTabWithTab: (tabId: number, direction: 'right', options: { anchorTabId: number }) => Promise<void>
   splitTabWithUrl: (
@@ -62,6 +74,69 @@ function routedUrlKey(rawUrl: string | undefined, fallbackUrl: string): string {
   return resolveChatLinkNavigationTarget(url)?.url ?? url
 }
 
+function forgetCompanion(state: ChatLinkNavigationState, sourceTabId: number): void {
+  state.ownedCompanionBySourceTabId.get(sourceTabId)?.events.abort()
+  state.ownedCompanionBySourceTabId.delete(sourceTabId)
+}
+
+function trackCompanion(
+  state: ChatLinkNavigationState,
+  sourceTabId: number,
+  sourceHandle: ChatLinkWebContents,
+  tabId: number,
+  handle: ChatLinkWebContents,
+  initialUrl: string,
+): void {
+  // The native split seeds its resolved destination before navigation begins.
+  const createdUrl = routedUrlKey(handle.url, initialUrl)
+  const companion: ChatLinkCompanionOwnership = {
+    tabId,
+    handle,
+    lastRoutedUrl: createdUrl,
+    expectedStarts: [createdUrl],
+    startedNavigation: null,
+    events: new AbortController(),
+  }
+  state.ownedCompanionBySourceTabId.set(sourceTabId, companion)
+  const options = { signal: companion.events.signal }
+  const forget = () => forgetCompanion(state, sourceTabId)
+
+  handle.addEventListener('did-start-navigation', (event: ChatLinkNavigationEvent) => {
+    if (event.isMainFrame !== true || !event.url) return
+    const url = routedUrlKey(event.url, event.url)
+    const expectedIndex = companion.expectedStarts.indexOf(url)
+    if (expectedIndex === -1) {
+      forget()
+      return
+    }
+    // A newer click may supersede an earlier load before it starts.
+    companion.expectedStarts.splice(0, expectedIndex + 1)
+    companion.startedNavigation = { url, sameDocument: event.isSameDocument === true }
+  }, options)
+
+  const commit = (event: ChatLinkNavigationEvent) => {
+    if (event.isMainFrame !== true || !event.url) return
+    const started = companion.startedNavigation
+    if (!started || started.sameDocument !== (event.type === 'did-navigate-in-page')) {
+      forget()
+      return
+    }
+    // A server redirect commits its final URL without a second start event.
+    companion.lastRoutedUrl = routedUrlKey(event.url, event.url)
+    companion.startedNavigation = null
+  }
+  handle.addEventListener('did-navigate', commit, options)
+  handle.addEventListener('did-navigate-in-page', commit, options)
+  handle.addEventListener('did-fail-load', (event: ChatLinkNavigationEvent) => {
+    const url = event.validatedURL ?? event.url
+    if (event.isMainFrame === true && url && companion.startedNavigation?.url === routedUrlKey(url, url)) {
+      companion.startedNavigation = null
+    }
+  }, options)
+  handle.addEventListener('destroyed', forget, options)
+  sourceHandle.addEventListener('destroyed', forget, options)
+}
+
 async function performChatLinkOpen<Handle extends ChatLinkWebContents>(
   request: {
     sourceTabId: number
@@ -71,19 +146,14 @@ async function performChatLinkOpen<Handle extends ChatLinkWebContents>(
   state: ChatLinkNavigationState,
 ): Promise<number | null> {
   const { sourceTabId, target } = request
-  const sourceTab = deps.tabs.find((tab) => tab.tabId === sourceTabId) ?? null
   const sourceHandle = deps.getWebContentsById(sourceTabId)
-  if (!sourceTab || !sourceHandle) return null
-
-  if (target.kind === 'external-tab') {
-    const sourceGroup = deps.tabGroups.find((group) => group.tabIds.includes(sourceTabId)) ?? null
-    if (sourceGroup) return deps.addTabToGroupRight(sourceGroup.id, target.url)
-    return deps.createTabAfter(target.url, sourceHandle)
+  if (state.disposed || !sourceHandle || !deps.tabs.some(tab => tab.tabId === sourceTabId)) {
+    return null
   }
 
   const subagent = parseSubagentPageUrl(target.url)
   if (subagent) {
-    // Each child is a durable native tab, never the replaceable file/diff companion.
+    // Each child is a durable native tab, never the replaceable chat companion.
     // Resolve from live URLs so reload, restored tabs, and user navigation work alike.
     const existing = deps.tabs.find(tab => {
       const route = parseSubagentPageUrl(deps.getWebContentsById(tab.tabId)?.url)
@@ -111,36 +181,38 @@ async function performChatLinkOpen<Handle extends ChatLinkWebContents>(
     const companionHandle = companionLeaf
       ? deps.getWebContentsById(companionLeaf.tabId)
       : null
-    const companionCurrentUrl = companionHandle?.url?.trim() ?? ''
-    // A user navigation repurposes the pane. URL equality is checked against
-    // the last completed router-owned navigation before any destructive load.
-    const companionStillOwned = companionCurrentUrl.length > 0 &&
-      routedUrlKey(companionCurrentUrl, companionCurrentUrl) === ownedCompanion.lastRoutedUrl
-    if (companionLeaf && companionHandle && companionStillOwned) {
+    if (
+      companionLeaf && companionHandle === ownedCompanion.handle &&
+      routedUrlKey(companionHandle.url, '') === ownedCompanion.lastRoutedUrl
+    ) {
       await deps.switchTab(companionLeaf.tabId, { focusedCellId: companionLeaf.id })
-      try {
-        await Promise.resolve(companionHandle.loadURL(target.url))
-        state.ownedCompanionBySourceTabId.set(sourceTabId, {
-          tabId: companionLeaf.tabId,
-          lastRoutedUrl: routedUrlKey(companionHandle.url, target.url),
-        })
-      } catch (error) {
-        state.ownedCompanionBySourceTabId.delete(sourceTabId)
-        deps.onCompanionNavigationError?.(error)
-        return null
+      if (state.disposed) return null
+      // Focusing the pane can yield to a user navigation. Check ownership again
+      // before issuing the load, and register the requested URL before dispatch.
+      if (
+        state.ownedCompanionBySourceTabId.get(sourceTabId) === ownedCompanion &&
+        routedUrlKey(companionHandle.url, '') === ownedCompanion.lastRoutedUrl
+      ) {
+        ownedCompanion.expectedStarts.push(routedUrlKey(target.url, target.url))
+        try {
+          await companionHandle.loadURL(target.url)
+        } catch (error) {
+          forgetCompanion(state, sourceTabId)
+          deps.onCompanionNavigationError?.(error)
+          return null
+        }
+        return companionLeaf.tabId
       }
-      return companionLeaf.tabId
     }
-    state.ownedCompanionBySourceTabId.delete(sourceTabId)
+    forgetCompanion(state, sourceTabId)
   }
 
   const companionTabId = await deps.splitTabWithUrl(target.url, 'right', { anchorTabId: sourceTabId })
-  if (companionTabId !== null) {
+  if (companionTabId !== null && !state.disposed) {
     const companionHandle = deps.getWebContentsById(companionTabId)
-    state.ownedCompanionBySourceTabId.set(sourceTabId, {
-      tabId: companionTabId,
-      lastRoutedUrl: routedUrlKey(companionHandle?.url, target.url),
-    })
+    if (companionHandle && deps.getWebContentsById(sourceTabId) === sourceHandle) {
+      trackCompanion(state, sourceTabId, sourceHandle, companionTabId, companionHandle, target.url)
+    }
   }
   return companionTabId
 }

@@ -6,7 +6,7 @@ import {
 } from '../internal-pages/urls'
 import { parseRadiusCoreSurfaceUrl } from '../radius-core-surfaces'
 
-export type ChatLinkNavigationKind = 'external-tab' | 'internal-split'
+export type ChatLinkNavigationKind = 'web' | 'internal-split'
 
 export interface ChatLinkNavigationTarget {
   kind: ChatLinkNavigationKind
@@ -64,7 +64,7 @@ export function resolveChatLinkNavigationTarget(
   try {
     const url = new URL(normalizedUrl)
     if (url.protocol === 'http:' || url.protocol === 'https:') {
-      return { kind: 'external-tab', url: normalizedUrl }
+      return { kind: 'web', url: url.href }
     }
     if (
       url.protocol === 'radius:' ||

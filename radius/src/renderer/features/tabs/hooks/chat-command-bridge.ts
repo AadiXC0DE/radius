@@ -528,7 +528,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     const target = toMessagePayload(message.target)
     const kind = target.kind
     const url = typeof target.url === 'string' ? target.url.trim() : ''
-    if ((kind !== 'external-tab' && kind !== 'internal-split') || !url) return null
+    if ((kind !== 'web' && kind !== 'internal-split') || !url) return null
     const normalizedTarget = resolveChatLinkNavigationTarget(url)
     if (!normalizedTarget || normalizedTarget.kind !== kind) return null
     return {

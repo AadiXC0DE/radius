@@ -20,13 +20,13 @@ import {
   type OpenChatLinkInTabsDeps,
 } from '../../src/renderer/features/tabs/lib/chat-link-navigation.ts'
 
-test('chat link routing keeps web URLs as grouped tabs', () => {
+test('chat link routing classifies HTTP and HTTPS destinations as web links', () => {
   assert.deepEqual(resolveChatLinkNavigationTarget('https://example.com/docs?q=radius#links'), {
-    kind: 'external-tab',
+    kind: 'web',
     url: 'https://example.com/docs?q=radius#links',
   })
   assert.deepEqual(resolveChatLinkNavigationTarget('http://localhost:3000/path'), {
-    kind: 'external-tab',
+    kind: 'web',
     url: 'http://localhost:3000/path',
   })
 })
@@ -84,7 +84,7 @@ test('relative file links require an absolute workspace and do not hijack explic
     assert.equal(resolveChatLinkNavigationTarget(href, { workspacePath: '/repo' }), null, href)
   }
   assert.deepEqual(resolveChatLinkNavigationTarget('https://example.com/src/main.ts:9', { workspacePath: '/repo' }), {
-    kind: 'external-tab', url: 'https://example.com/src/main.ts:9',
+    kind: 'web', url: 'https://example.com/src/main.ts:9',
   })
 })
 
@@ -115,29 +115,37 @@ test('chat link routing leaves fragments and unsupported schemes to their existi
   }
 })
 
-interface FakeHandle {
-  id: number
-  url: string
-  loadURL: (url: string) => void
+class FakeHandle extends EventTarget {
+  constructor(readonly id: number, public url: string) { super() }
+
+  start(url: string, isMainFrame = true) {
+    this.dispatchEvent(Object.assign(new Event('did-start-navigation'), { url, isMainFrame }))
+  }
+
+  commit(url: string, isMainFrame = true) {
+    if (isMainFrame) this.url = url
+    this.dispatchEvent(Object.assign(new Event('did-navigate'), { url, isMainFrame }))
+  }
+
+  loadURL = (url: string) => {
+    this.start(url)
+    this.commit(url)
+  }
 }
 
 function createTabRoutingHarness(options: {
-  grouped?: boolean
   companion?: boolean
   companionUrl?: string
-  ownedCompanion?: boolean
   splitResult?: number | null
 } = {}) {
   const loadedUrls: Array<{ tabId: number; url: string }> = []
   const handles = new Map<number, FakeHandle>()
   const addHandle = (tabId: number, initialUrl = 'about:blank') => {
-    const handle: FakeHandle = {
-      id: tabId,
-      url: initialUrl,
-      loadURL: (url) => {
-        handle.url = url
-        loadedUrls.push({ tabId, url })
-      },
+    const handle = new FakeHandle(tabId, initialUrl)
+    const loadURL = handle.loadURL
+    handle.loadURL = (url) => {
+      loadedUrls.push({ tabId, url })
+      loadURL(url)
     }
     handles.set(tabId, handle)
     return handle
@@ -146,19 +154,11 @@ function createTabRoutingHarness(options: {
   if (options.companion) addHandle(202, options.companionUrl ?? 'radius://diffs/')
 
   const calls = {
-    group: [] as Array<{ groupId: string; url: string }>,
-    createAfter: [] as Array<{ url: string; sourceTabId: number }>,
     switchTab: [] as Array<{ tabId: number; focusedCellId: string }>,
     splitExisting: [] as Array<{ tabId: number; anchorTabId: number }>,
     split: [] as Array<{ url: string; direction: 'right'; anchorTabId: number }>,
   }
   const state = createChatLinkNavigationState()
-  if (options.ownedCompanion) {
-    state.ownedCompanionBySourceTabId.set(101, {
-      tabId: 202,
-      lastRoutedUrl: handles.get(202)?.url ?? 'radius://diffs/',
-    })
-  }
   const sourceLeaf = { kind: 'leaf' as const, id: 'source-cell', tabId: 101 }
   const root = options.companion
     ? {
@@ -175,28 +175,33 @@ function createTabRoutingHarness(options: {
 
   const deps: OpenChatLinkInTabsDeps<FakeHandle> = {
     tabs: [{ tabId: 101 }, ...(options.companion ? [{ tabId: 202 }] : [])],
-    tabGroups: options.grouped ? [{ id: 'project-group', tabIds: [101] }] : [],
     splitSlots,
     getWebContentsById: (tabId) => handles.get(tabId) ?? null,
-    addTabToGroupRight: async (groupId, url) => {
-      calls.group.push({ groupId, url })
-      return 301
-    },
-    createTabAfter: async (url, sourceHandle) => {
-      calls.createAfter.push({ url, sourceTabId: sourceHandle.id })
-      return 302
-    },
     switchTab: async (tabId, { focusedCellId }) => {
       calls.switchTab.push({ tabId, focusedCellId })
     },
     splitTabWithTab: async (tabId, _direction, { anchorTabId }) => { calls.splitExisting.push({ tabId, anchorTabId }) },
     splitTabWithUrl: async (url, direction, { anchorTabId }) => {
       calls.split.push({ url, direction, anchorTabId })
-      return options.splitResult === undefined ? 303 : options.splitResult
+      const tabId = options.splitResult === undefined ? 303 : options.splitResult
+      if (tabId !== null) addHandle(tabId, url)
+      return tabId
     },
   }
 
-  return { calls, deps, handles, loadedUrls, splitSlots, state }
+  const seedOwnedCompanion = async () => {
+    const handle = handles.get(202)
+    assert.ok(handle)
+    const split = deps.splitTabWithUrl
+    deps.splitTabWithUrl = async () => 202
+    await openTarget({ kind: 'internal-split', url: handle.url }, deps, state)
+    deps.splitTabWithUrl = split
+    handle.start(handle.url)
+    handle.commit(handle.url)
+    return handle
+  }
+
+  return { calls, deps, handles, loadedUrls, splitSlots, state, seedOwnedCompanion }
 }
 
 async function openTarget(
@@ -208,7 +213,8 @@ async function openTarget(
 }
 
 test('subagent tabs never replace a file companion and each child opens independently', async () => {
-  const { calls, deps, state, loadedUrls } = createTabRoutingHarness({ companion: true, ownedCompanion: true })
+  const { calls, deps, state, loadedUrls, seedOwnedCompanion } = createTabRoutingHarness({ companion: true })
+  await seedOwnedCompanion()
   await openTarget({ kind: 'internal-split', url: buildCodexSubagentPageUrl('parent', 'one') }, deps, state)
   await openTarget({ kind: 'internal-split', url: buildCodexSubagentPageUrl('parent', 'two') }, deps, state)
   assert.equal(calls.split.length, 2)
@@ -234,29 +240,18 @@ test('an existing child outside the source split is joined through the native sp
   assert.deepEqual(calls.split, [])
 })
 
-test('external chat links open to the right inside the source group', async () => {
-  const { calls, deps, state } = createTabRoutingHarness({ grouped: true })
-
-  const tabId = await openTarget({ kind: 'external-tab', url: 'https://example.com' }, deps, state)
-
-  assert.equal(tabId, 301)
-  assert.deepEqual(calls.group, [{ groupId: 'project-group', url: 'https://example.com' }])
-  assert.deepEqual(calls.createAfter, [])
-  assert.deepEqual(calls.split, [])
-})
-
-test('external chat links without a group still open directly after the source chat tab', async () => {
+test('web links from chat open in a split to the right of the source chat', async () => {
   const { calls, deps, state } = createTabRoutingHarness()
+  const url = 'https://example.com/docs?q=radius#links'
+  const target = resolveChatLinkNavigationTarget(url)
+  assert.ok(target)
 
-  const tabId = await openTarget({ kind: 'external-tab', url: 'https://example.com' }, deps, state)
-
-  assert.equal(tabId, 302)
-  assert.deepEqual(calls.createAfter, [{ url: 'https://example.com', sourceTabId: 101 }])
-  assert.deepEqual(calls.group, [])
+  assert.equal(await openTarget(target, deps, state), 303)
+  assert.deepEqual(calls.split, [{ url, direction: 'right', anchorTabId: 101 }])
 })
 
 test('internal chat links create a split anchored to the source chat tab', async () => {
-  const { calls, deps, state } = createTabRoutingHarness({ grouped: true })
+  const { calls, deps, state } = createTabRoutingHarness()
 
   const tabId = await openTarget({ kind: 'internal-split', url: 'radius://diffs/' }, deps, state)
 
@@ -266,11 +261,7 @@ test('internal chat links create a split anchored to the source chat tab', async
     direction: 'right',
     anchorTabId: 101,
   }])
-  assert.deepEqual(calls.group, [])
-  assert.deepEqual(state.ownedCompanionBySourceTabId.get(101), {
-    tabId: 303,
-    lastRoutedUrl: 'radius://diffs/',
-  })
+  assert.equal(state.ownedCompanionBySourceTabId.get(101)?.tabId, 303)
 })
 
 test('internal chat links do not navigate an unrelated existing split pane', async () => {
@@ -296,10 +287,8 @@ test('internal chat links do not navigate an unrelated existing split pane', asy
 })
 
 test('internal chat links reuse only a chat-owned companion split pane', async () => {
-  const { calls, deps, loadedUrls, state } = createTabRoutingHarness({
-    companion: true,
-    ownedCompanion: true,
-  })
+  const { calls, deps, loadedUrls, state, seedOwnedCompanion } = createTabRoutingHarness({ companion: true })
+  await seedOwnedCompanion()
 
   const tabId = await openTarget(
     { kind: 'internal-split', url: 'radius://files/?path=%2Frepo%2Fapp.ts' },
@@ -314,13 +303,11 @@ test('internal chat links reuse only a chat-owned companion split pane', async (
 })
 
 test('internal chat links stop owning a companion after the user repurposes it', async () => {
-  const { calls, deps, handles, loadedUrls, state } = createTabRoutingHarness({
+  const { calls, deps, loadedUrls, state, seedOwnedCompanion } = createTabRoutingHarness({
     companion: true,
-    ownedCompanion: true,
     splitResult: null,
   })
-  const companionHandle = handles.get(202)
-  assert.ok(companionHandle)
+  const companionHandle = await seedOwnedCompanion()
   companionHandle.url = 'https://example.com/repurposed'
 
   const tabId = await openTarget(
@@ -336,7 +323,7 @@ test('internal chat links stop owning a companion after the user repurposes it',
   assert.equal(calls.split.length, 1)
 })
 
-test('concurrent internal chat links serialize split creation per source tab', async () => {
+test('concurrent web links reuse the split created by the first click', async () => {
   const { calls, deps, handles, loadedUrls, splitSlots, state } = createTabRoutingHarness()
   let resolveSplit: ((tabId: number | null) => void) | null = null
   let markSplitStarted: (() => void) | null = null
@@ -351,23 +338,21 @@ test('concurrent internal chat links serialize split creation per source tab', a
     })
   }
 
-  const firstOpen = openTarget({ kind: 'internal-split', url: 'radius://diffs/' }, deps, state)
+  const firstOpen = openTarget({ kind: 'web', url: 'https://example.com' }, deps, state)
   await splitStarted
   const secondOpen = openTarget(
-    { kind: 'internal-split', url: 'radius://files/?path=%2Frepo%2Fapp.ts' },
+    { kind: 'web', url: 'https://example.com/docs' },
     deps,
     state,
   )
   await Promise.resolve()
   assert.equal(calls.split.length, 1)
 
-  const companionHandle: FakeHandle = {
-    id: 202,
-    url: 'radius://diffs/',
-    loadURL: (url) => {
-      companionHandle.url = url
-      loadedUrls.push({ tabId: 202, url })
-    },
+  const companionHandle = new FakeHandle(202, 'https://example.com/')
+  companionHandle.loadURL = url => {
+    loadedUrls.push({ tabId: 202, url })
+    companionHandle.start(url)
+    companionHandle.commit(url)
   }
   handles.set(202, companionHandle)
   splitSlots[0] = {
@@ -387,7 +372,47 @@ test('concurrent internal chat links serialize split creation per source tab', a
   assert.deepEqual(await Promise.all([firstOpen, secondOpen]), [202, 202])
   assert.equal(calls.split.length, 1)
   assert.deepEqual(calls.switchTab, [{ tabId: 202, focusedCellId: 'companion-cell' }])
-  assert.deepEqual(loadedUrls, [{ tabId: 202, url: 'radius://files/?path=%2Frepo%2Fapp.ts' }])
+  assert.deepEqual(loadedUrls, [{ tabId: 202, url: 'https://example.com/docs' }])
+})
+
+test('web links reuse the pane after delayed commits and server redirects', async () => {
+  const initialUrl = 'https://example.com/redirect'
+  const { calls, deps, handles, state } = createTabRoutingHarness({
+    companion: true,
+    companionUrl: initialUrl,
+  })
+  const handle = handles.get(202)
+  assert.ok(handle)
+  deps.splitTabWithUrl = async (url, direction, { anchorTabId }) => {
+    calls.split.push({ url, direction, anchorTabId })
+    return 202
+  }
+  assert.equal(await openTarget({ kind: 'web', url: initialUrl }, deps, state), 202)
+  handle.start(initialUrl)
+  handle.commit('https://example.com/landing')
+
+  const nextUrl = 'https://example.com/slow'
+  handle.loadURL = url => { handle.start(url) }
+  assert.equal(await openTarget({ kind: 'web', url: nextUrl }, deps, state), 202)
+  assert.equal(handle.url, 'https://example.com/landing')
+  handle.start('https://example.com/iframe', false)
+  handle.commit('https://example.com/iframe', false)
+  handle.commit(nextUrl)
+
+  assert.equal(await openTarget({ kind: 'web', url: 'https://example.com/third' }, deps, state), 202)
+  assert.equal(calls.split.length, 1)
+  assert.equal(calls.switchTab.length, 2)
+})
+
+test('a user navigation releases pane ownership before it commits', async () => {
+  const { calls, deps, loadedUrls, state, seedOwnedCompanion } = createTabRoutingHarness({ companion: true })
+  const handle = await seedOwnedCompanion()
+  handle.start('https://example.com/manual')
+
+  const url = 'https://example.com/next'
+  assert.equal(await openTarget({ kind: 'web', url }, deps, state), 303)
+  assert.deepEqual(calls.split, [{ url, direction: 'right', anchorTabId: 101 }])
+  assert.deepEqual(loadedUrls, [])
 })
 
 test('chat link routing is wired through chat surfaces, internal chat pages, and the host bridge', () => {
