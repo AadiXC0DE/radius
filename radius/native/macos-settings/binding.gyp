@@ -11,11 +11,11 @@
           "import-prototype/prepare-nux-picker.py",
           "import-prototype/build-nux-terminal.mjs",
           "import-prototype/build-nux-chat.mjs",
-          "<!@(rg --files ../../src/renderer/features/chat/preview -g '*.tsx' -g '*.css')",
-          "<!@(rg --files ../../../packages/chat-ui/src ../../../packages/ui/src -g '*.tsx' -g '*.ts' -g '*.css')",
+          "<!@(find ../../src/renderer/features/chat/preview -type f \\( -name '*.tsx' -o -name '*.css' \\) | sort)",
+          "<!@(find ../../../packages/chat-ui/src ../../../packages/ui/src -type f \\( -name '*.tsx' -o -name '*.ts' -o -name '*.css' \\) | sort)",
           "../../src/renderer/shared/styles/browser-shell.css",
           "../../build/radius-vite-aliases.ts",
-          "<!@(rg --files ../../../packages/brand/src/css ../../../packages/chat-core/src -g '*.ts' -g '*.css')",
+          "<!@(find ../../../packages/brand/src/css ../../../packages/chat-core/src -type f \\( -name '*.ts' -o -name '*.css' \\) | sort)",
           "../../src/renderer/features/terminal/passive-nux-terminal.ts",
           "../../src/renderer/features/terminal/terminal-presentation.ts",
           "../../src/renderer/features/terminal/terminal-engine.ts",
@@ -30,7 +30,7 @@
           "../../assets/settings/browser-import/arc-logo.png",
           "../../../packages/brand/src/assets/logos/logomark-solid.png",
           "../../src/renderer/features/tabs/lib/chat-page-favicon.ts",
-          "<!@(rg --files ../../../packages/ghostty-terminal -g '*.ts' -g '*.wasm' -g '*.json')",
+          "<!@(find ../../../packages/ghostty-terminal -path '*/node_modules' -prune -o -type f \\( -name '*.ts' -o -name '*.wasm' -o -name '*.json' \\) -print | sort)",
           "import-prototype/RadiusNuxPrototypeBridge.swift",
           "import-prototype/RadiusNuxTutorialGlassView.swift",
           "import-prototype/RadiusNuxKeychainPrompt.swift",
@@ -40,7 +40,7 @@
           "src/ui/settings_controls.inc.mm",
           "src/ui/settings_design_system.inc.mm",
           "src/common/drawing.inc.mm",
-          "<!@(rg --files ../macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs -g '*.swift')"
+          "<!@(find ../macos-native-browser-shell/src/swift/Sources/RadiusNativeTabs -type f -name '*.swift' | sort)"
         ],
         "outputs": [
           "<(PRODUCT_DIR)/libradius-nux-preview.dylib",
