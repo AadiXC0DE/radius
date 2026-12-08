@@ -53,8 +53,6 @@ jobs:
       preview:
         arch:
           - arm64
-    secrets:
-      - SENTRY_AUTH_TOKEN
     steps:
       - name: Install workspace dependencies
         timeoutMinutes: 20
