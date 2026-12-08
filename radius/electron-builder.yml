@@ -284,4 +284,8 @@ dmg:
   window:
     width: 640
     height: 450
+publish:
+  - provider: generic
+    url: https://radiusbrowser.com/updates/stable
+    useMultipleRangeRequest: false
 npmRebuild: false
