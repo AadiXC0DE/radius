@@ -116,11 +116,6 @@ extraResources:
       - '*/build/Release/*.node'
       - '*/build/Release/*.dylib'
       - 'macos-settings/build/Release/RadiusNuxPreviewResources.bundle/**'
-  - from: ../memories
-    to: memories
-    filter:
-      - 'read/templates/**'
-      - 'write/templates/**'
   - from: resources/agent-binaries.yaml
     to: agent-runtimes/manifest.yaml
 asarUnpack:

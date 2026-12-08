@@ -144,21 +144,13 @@ test('fetch_web_content tool telemetry does not name the page on any outcome', a
   }
 })
 
-test('default telemetry sink writes [TELEMETRY] entries to .cursor/tab-context-debug.log', async () => {
-  // Reset to default so we exercise the production path.
+test('default telemetry sink is a no-op without explicit TAB_CONTEXT_LIVE_LOG', async () => {
   resetTelemetrySink()
   const { tabContextDebugLog } = await import('../../../src/main/lib/content-fetch/debug-log.ts')
-  const { promises: fs } = await import('node:fs')
-  // Truncate the log so this test sees only its own writes.
-  await fs.writeFile(tabContextDebugLog.path, '', 'utf8').catch(() => undefined)
+  assert.equal(tabContextDebugLog.path, '')
 
   const cache = new ContentFetchCache()
   const key = { partition: 'p-default', urlTransformHash: 'hh', conversionStrategy: 'convertHTMLToMarkdown' as const }
   cache.set(key, FRESH)
   cache.get(key) // hit
-
-  // Give the async append a moment to flush.
-  await new Promise((r) => setTimeout(r, 50))
-  const body = await fs.readFile(tabContextDebugLog.path, 'utf8').catch(() => '')
-  assert.match(body, /\[TELEMETRY\] inspector\.tab-context\.cache_hit/)
 })

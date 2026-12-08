@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -91,15 +92,17 @@ test('new project settings files advertise the hosted repository schema', () => 
       import.meta.dirname,
       '../../../website/public/schemas/settings.repo.schema.json',
     )
-    const schema = JSON.parse(readFileSync(schemaPath, 'utf8')) as {
-      $id?: unknown
-      properties?: Record<string, unknown>
+    if (existsSync(schemaPath)) {
+      const schema = JSON.parse(readFileSync(schemaPath, 'utf8')) as {
+        $id?: unknown
+        properties?: Record<string, unknown>
+      }
+      assert.equal(schema.$id, PROJECT_SETTINGS_SCHEMA_URL)
+      assert.ok(schema.properties?.environment)
+      assert.ok(schema.properties?.files)
+      assert.ok(schema.properties?.git)
+      assert.ok(schema.properties?.scripts)
     }
-    assert.equal(schema.$id, PROJECT_SETTINGS_SCHEMA_URL)
-    assert.ok(schema.properties?.environment)
-    assert.ok(schema.properties?.files)
-    assert.ok(schema.properties?.git)
-    assert.ok(schema.properties?.scripts)
   } finally {
     shutdownProjectSettingsWatchers()
     rmSync(projectPath, { recursive: true, force: true })

@@ -52,11 +52,11 @@ test('non-chat tabs do not receive chat display metadata', () => {
 
 test('diff tabs use the plus-minus indicator instead of the page title', () => {
   const diffUrl = buildRadiusCoreProjectGitDiffPageUrl({
-    projectPath: '/Users/dev/work/inspector',
+    projectPath: '/Users/dev/work/radius',
     projectLabel: 'inspector',
   })
   const turnDiffUrl = buildRadiusCoreProjectGitDiffPageUrl({
-    projectPath: '/Users/dev/work/inspector',
+    projectPath: '/Users/dev/work/radius',
     projectLabel: 'inspector',
     turnFiles: [
       { path: 'src/a.ts', additions: 12, deletions: 2 },
@@ -118,7 +118,7 @@ test('diff tabs use the plus-minus indicator instead of the page title', () => {
 
 test('file viewer tabs display the file name and target line', () => {
   const fileUrl = buildRadiusCoreFileViewerPageUrl({
-    filePath: '/Users/dev/sandbox-technologies-dot-dev/app/page.jsx',
+    filePath: '/Users/dev/example-site/app/page.jsx',
     line: 1,
   })
 
@@ -132,16 +132,16 @@ test('file viewer tabs display the file name and target line', () => {
     {
       displayTitle: 'page.jsx:1',
       displayTitleSource: 'file',
-      hoverPreviewText: '/Users/dev/sandbox-technologies-dot-dev/app/page.jsx',
+      hoverPreviewText: '/Users/dev/example-site/app/page.jsx',
     },
   )
 
   assert.deepEqual(
-    deriveFileViewerTabDisplayMetadata('chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/Users/dev/sandbox-technologies-dot-dev/app/page.jsx:1'),
+    deriveFileViewerTabDisplayMetadata('chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/Users/dev/example-site/app/page.jsx:1'),
     {
       displayTitle: 'page.jsx:1',
       displayTitleSource: 'file',
-      hoverPreviewText: '/Users/dev/sandbox-technologies-dot-dev/app/page.jsx',
+      hoverPreviewText: '/Users/dev/example-site/app/page.jsx',
     },
   )
 
@@ -194,7 +194,7 @@ test('chat address bar display uses attached project metadata for new chat tabs'
         conversationHistoryByScopeId: {},
         tabExtrasById: {
           7: {
-            projectPath: '/Users/dev/work/inspector',
+            projectPath: '/Users/dev/work/radius',
             projectLabel: 'inspector',
           },
         },
@@ -204,7 +204,7 @@ test('chat address bar display uses attached project metadata for new chat tabs'
     {
       displayTitle: DEFAULT_CHAT_CHROME_TITLE,
       displaySubtitle: 'inspector',
-      projectPath: '/Users/dev/work/inspector',
+      projectPath: '/Users/dev/work/radius',
     },
   )
 })
@@ -355,7 +355,7 @@ test('chat address bar display combines the chat title and project folder from s
   assert.deepEqual(
     deriveChatAddressBarDisplayMetadata('radius://chat/?id=chat-3', {
       conversationsByScopeId: {
-        'scope:project:/Users/dev/inspector-monorepo': [
+        'scope:project:/Users/dev/radius-repo': [
           { id: 'chat-3', label: 'Address Bar Polish' },
         ],
       },
@@ -363,8 +363,8 @@ test('chat address bar display combines the chat title and project folder from s
     }),
     {
       displayTitle: 'Address Bar Polish',
-      displaySubtitle: 'inspector-monorepo',
-      projectPath: '/Users/dev/inspector-monorepo',
+      displaySubtitle: 'radius-repo',
+      projectPath: '/Users/dev/radius-repo',
     },
   )
 })

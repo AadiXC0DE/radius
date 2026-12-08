@@ -23,7 +23,9 @@ const pngOutputs = [
   path.join(radiusRoot, 'resources/build/icons/radius-prod.png'),
   path.join(radiusRoot, 'resources/build/icons/radius-dev.png'),
   path.join(radiusRoot, 'src/renderer/assets/brand/app-icon.png'),
-  path.join(workspaceRoot, 'website/src/app/(marketing)/icon.png'),
+  ...(existsSync(path.join(workspaceRoot, 'website'))
+    ? [path.join(workspaceRoot, 'website/src/app/(marketing)/icon.png')]
+    : []),
 ]
 
 const iconsetEntries = [

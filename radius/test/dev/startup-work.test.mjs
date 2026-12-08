@@ -7,7 +7,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { buildConcurrency, mapLimited } from '../../scripts/lib/build-concurrency.cjs'
 import { runCachedTask } from '../../scripts/lib/predev-task-cache.mjs'
-import { waitForDevBackend } from '../../scripts/wait-for-dev-backend.mjs'
+
+const waitForDevBackendUrl = new URL('../../scripts/wait-for-dev-backend.mjs', import.meta.url)
+const hasWaitForDevBackend = existsSync(waitForDevBackendUrl)
+const { waitForDevBackend } = hasWaitForDevBackend
+  ? await import(waitForDevBackendUrl.href)
+  : { waitForDevBackend: null }
 
 test('build queue overlaps independent work, respects the limit, and drains work on failure', async () => {
   let active = 0
@@ -65,7 +70,7 @@ async function serverFor(t, handler) {
   return `http://127.0.0.1:${server.address().port}`
 }
 
-test('backend readiness retries a slow existing server and checks its Radius identity', async t => {
+test('backend readiness retries a slow existing server and checks its Radius identity', { skip: !hasWaitForDevBackend && 'wait-for-dev-backend.mjs is monorepo-only' }, async t => {
   let requests = 0
   const url = await serverFor(t, (_req, res) => {
     requests++
@@ -76,7 +81,7 @@ test('backend readiness retries a slow existing server and checks its Radius ide
   assert.equal(result.attempts, 3)
 })
 
-test('backend deadline covers hung responses, and preparation can cancel the wait', async t => {
+test('backend deadline covers hung responses, and preparation can cancel the wait', { skip: !hasWaitForDevBackend && 'wait-for-dev-backend.mjs is monorepo-only' }, async t => {
   const url = await serverFor(t, (_req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.write('{')
@@ -92,7 +97,7 @@ test('backend deadline covers hung responses, and preparation can cancel the wai
   await assert.rejects(waiting, /preparation failed/)
 })
 
-test('backend timeout identifies an unrelated HTTP server instead of hiding its 404', async t => {
+test('backend timeout identifies an unrelated HTTP server instead of hiding its 404', { skip: !hasWaitForDevBackend && 'wait-for-dev-backend.mjs is monorepo-only' }, async t => {
   const url = await serverFor(t, (_req, res) => {
     res.writeHead(404)
     res.end('not a Radius backend')

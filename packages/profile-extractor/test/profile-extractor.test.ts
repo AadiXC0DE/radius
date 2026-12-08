@@ -863,7 +863,7 @@ test('Radius compatibility helpers preserve selected profile inputs and filter u
     browser: 'arc' as const,
     browserName: 'Arc',
     profileName: 'Quentin',
-    profileDetail: 'quentin@example.com',
+    profileDetail: 'dev@example.com',
     profilePath: '/Users/test/Library/Application Support/Arc/User Data/Default',
     userDataPath: '/Users/test/Library/Application Support/Arc/User Data',
     workspaceId: 'workspace-1',

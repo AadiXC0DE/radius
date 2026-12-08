@@ -7,11 +7,11 @@
   "homepage": "https://radiusbrowser.com/docs",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sandbox-technologies/inspector.git",
+    "url": "git+https://github.com/sandbox-technologies/radius.git",
     "directory": "packages/radius-cli"
   },
   "bugs": {
-    "url": "https://github.com/sandbox-technologies/inspector/issues"
+    "url": "https://github.com/sandbox-technologies/radius/issues"
   },
   "keywords": [
     "radius",

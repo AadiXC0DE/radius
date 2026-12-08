@@ -15,7 +15,7 @@ import {
 import { attachDiaTabFavicons } from '../../src/main/features/profiles/import/lib/dia-tab-favicons'
 import type { DiscoveredBrowserImportProfile } from '../../src/shared/profiles/contracts'
 
-// Content pane ids and cache file names observed in a Dia 1.57.1 profile.
+// Synthetic content pane ids used to verify Dia's md5("content_" + id) cache naming.
 const CALENDAR_PANE = '11111111-2222-4333-8444-555555555555'
 const YOUTUBE_PANE = 'AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE'
 

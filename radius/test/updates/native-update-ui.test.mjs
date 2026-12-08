@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
-test('install capability predicate accepts actual Radius and SDK state types', () => {
+test('install capability predicate accepts actual Radius and SDK state types', {
+  skip: !existsSync(new URL('../../../release-kit/packages/desktop-updates/src/electron.ts', import.meta.url))
+    && 'Requires private release-kit/ workspace sources outside the standalone OSS repo',
+}, () => {
   const parse = path => ts.createSourceFile(path, readFileSync(new URL(path, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true)
   const controller = parse('../../src/main/lib/updates/update-controller.ts')
   const sdk = parse('../../../release-kit/packages/desktop-updates/src/electron.ts')

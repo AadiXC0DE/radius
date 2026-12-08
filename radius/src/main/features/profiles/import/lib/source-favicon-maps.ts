@@ -171,7 +171,7 @@ function pngDataUrlWidth(dataUrl: string): number {
 }
 
 /** Dia's FaviconStore (a hashed-filename disk cache) names each tab's PNG
- * md5("content_" + content pane id): pane 11111111-2222-4333-8444-555555555555
+ * md5("content_" + content pane id): e.g. pane 11111111-2222-4333-8444-555555555555
  * is stored as Favicons/ed73c06f09802885cf61385ec4a63dbe. Imported Dia tabs
  * carry the pane id as sourceId once tabs.db has been read. */
 export function diaFaviconCacheKeyForContentPaneId(contentPaneId: string): string {

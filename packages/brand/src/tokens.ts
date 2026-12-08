@@ -7,13 +7,11 @@ import {
   radiusBrandOrnamentAssets,
 } from "./assets";
 
-export const RADIUS_BRAND_FIGMA_URL =
-  "https://www.figma.com/design/EXAMPLE_FIGMA_KEY_1/Sol-Browser?node-id=0-1&p=f&t=example";
+export const RADIUS_BRAND_FIGMA_URL = "";
 
 export const RADIUS_BRAND_SOURCE_DATE = "2026-05-21";
 
-export const RADIUS_LOGO_FIGMA_URL =
-  "https://www.figma.com/design/EXAMPLE_FIGMA_KEY_2/Sol-Web---Product-Design?node-id=1849-19&p=f";
+export const RADIUS_LOGO_FIGMA_URL = "";
 
 export const RADIUS_LOGO_SOURCE_DATE = "2026-08-22";
 

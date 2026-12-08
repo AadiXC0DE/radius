@@ -11,9 +11,9 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
 
   private static let mixed = #"""
     {"id":"machine:mini","name":"mini","kind":"mini","detail":"devrunner@workstation-mini.local","state":"added","machine":"mini"},
-    {"id":"host:studio","name":"studio","kind":"studio","detail":"michael@workstation-studio.local","state":"available","actionLabel":"Add"},
+    {"id":"host:studio","name":"studio","kind":"studio","detail":"dev@workstation-studio.local","state":"available","actionLabel":"Add"},
     {"id":"host:builder","name":"builder","detail":"builder@workstation-studio.local","state":"working","message":"Installing Radius on builder (this downloads about 320 MB there)"},
-    {"id":"host:studio-default","name":"studio-default","detail":"runner@192.0.2.10","state":"needs-terminal","message":"studio-default wants a login typed by a person (a password, a passphrase or a code). Run this in a terminal, then come back:","command":"radius machine add studio-default","actionLabel":"Try Again"},
+    {"id":"host:workstation-default","name":"workstation-default","detail":"runner@192.0.2.10","state":"needs-terminal","message":"workstation-default wants a login typed by a person (a password, a passphrase or a code). Run this in a terminal, then come back:","command":"radius machine add workstation-default","actionLabel":"Try Again"},
     {"id":"host:old","name":"old-mini","detail":"me@old-mini.local","state":"needs-install","message":"Radius is not installed on old-mini.","actionLabel":"Install Radius"},
     {"id":"host:gone","name":"gone","detail":"me@gone.local","state":"failed","message":"Cannot reach gone: ssh: connect to host gone.local port 22: Operation timed out","actionLabel":"Try Again"}
     """#
@@ -66,7 +66,7 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     XCTAssertEqual(decoded.machines[0].machine, "mini")
     XCTAssertEqual(decoded.machines[0].kind, .mini)
     XCTAssertEqual(decoded.machines[1].kind, .studio)
-    XCTAssertEqual(decoded.machines[3].command, "radius machine add studio-default")
+    XCTAssertEqual(decoded.machines[3].command, "radius machine add workstation-default")
     XCTAssertEqual(decoded.machines[1].actionLabel, "Add")
     XCTAssertNil(decoded.folders)
     XCTAssertNil(decoded.chosen)
@@ -356,7 +356,7 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
   }
 
   @MainActor func testTheMenuOnThePlaceIsTheWholeChoiceOfWhereWithAPictureOfEachMac() throws {
-    let two = RadiusNativeAddProjectDialogTests.mixed + #","# + #"{"id":"host:studio-added","name":"studio-quentin","kind":"studio","detail":"","state":"added","machine":"studio-quentin"}"#
+    let two = RadiusNativeAddProjectDialogTests.mixed + #","# + #"{"id":"host:studio-added","name":"workstation-primary","kind":"studio","detail":"","state":"added","machine":"workstation-primary"}"#
     func sent(_ machines: String, extra: String = "") throws -> RadiusNativeAddProjectDialogRequest {
       try request(#"{"source":"this-mac","thisMacKind":"laptop","machines":[\#(machines)]\#(extra)}"#)
     }
@@ -371,7 +371,7 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     // This Mac, the person's other Macs by name, and adding one, each with the picture of what it is.
     // Hosts that are not theirs yet are not in it.
     XCTAssertEqual(overlay.debugMenuTitles, [
-      "✓ This Mac <computer:laptop>", "[Other Macs]", "mini <computer:mini>", "studio-quentin <computer:studio>", "Add a Mac… <plus>",
+      "✓ This Mac <computer:laptop>", "[Other Macs]", "mini <computer:mini>", "workstation-primary <computer:studio>", "Add a Mac… <plus>",
     ])
     let height = overlay.debugCardFrame.height
 
@@ -425,14 +425,14 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
     overlay.choose(.machine("studio"))
     XCTAssertEqual(overlay.place, .thisMac)
     // An update from the main process does not move the person.
-    overlay.choose(.machine("studio-quentin"))
+    overlay.choose(.machine("workstation-primary"))
     XCTAssertTrue(session.update(try sent(two)))
-    XCTAssertEqual(overlay.place, .machine("studio-quentin"))
+    XCTAssertEqual(overlay.place, .machine("workstation-primary"))
     // The Mac that was picked was removed elsewhere: back to this Mac.
     XCTAssertTrue(session.update(try sent("")))
     XCTAssertEqual(overlay.place, .thisMac)
     // Nothing was decided: only the two Macs that were picked were read ahead, each once.
-    XCTAssertEqual(events(), [.listFolders(machine: "mini", path: ""), .listFolders(machine: "studio-quentin", path: "")])
+    XCTAssertEqual(events(), [.listFolders(machine: "mini", path: ""), .listFolders(machine: "workstation-primary", path: "")])
 
     // Opened for another Mac: the first of them is picked; with none, it opens on adding one.
     let (_, _, other, _) = host(try otherMac())
@@ -971,7 +971,7 @@ final class RadiusNativeAddProjectDialogTests: XCTestCase {
       ("this-mac-light", try request(#"{"source":"this-mac"}"#)),
       ("this-mac-dark", try request(#"{"source":"this-mac","dark":true}"#)),
       ("other-mac-light", try otherMac()),
-      ("menu-light", try request(#"{"source":"this-mac","thisMacKind":"laptop","machines":[\#(RadiusNativeAddProjectDialogTests.mini),{"id":"machine:xnu","name":"xnu","kind":"desktop","detail":"","state":"added","machine":"xnu"},{"id":"host:studio-quentin","name":"studio-quentin","kind":"studio","detail":"","state":"added","machine":"studio-quentin"},{"id":"host:tower","name":"tower","kind":"pro","detail":"","state":"added","machine":"tower"},{"id":"host:book","name":"macbook-air","kind":"laptop","detail":"","state":"added","machine":"macbook-air"}]}"#)),
+      ("menu-light", try request(#"{"source":"this-mac","thisMacKind":"laptop","machines":[\#(RadiusNativeAddProjectDialogTests.mini),{"id":"machine:xnu","name":"xnu","kind":"desktop","detail":"","state":"added","machine":"xnu"},{"id":"host:workstation-primary","name":"workstation-primary","kind":"studio","detail":"","state":"added","machine":"workstation-primary"},{"id":"host:tower","name":"tower","kind":"pro","detail":"","state":"added","machine":"tower"},{"id":"host:book","name":"macbook-air","kind":"laptop","detail":"","state":"added","machine":"macbook-air"}]}"#)),
       ("menu-dark", try request(#"{"source":"this-mac","dark":true,"thisMacKind":"laptop","machines":[\#(RadiusNativeAddProjectDialogTests.mini)]}"#)),
       ("chosen-this-mac-light", try request(#"{"source":"this-mac","chosen":{"machine":"","path":"/Users/me/code/browser-use"}}"#)),
       ("chosen-other-mac-light", try otherMac(extra: #","chosen":{"machine":"mini","path":"/Users/dev/code/browser-use"}"#)),

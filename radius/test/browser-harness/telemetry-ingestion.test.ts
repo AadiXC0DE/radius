@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import vm from 'node:vm'
 import ts from 'typescript'
@@ -21,7 +21,10 @@ function loadModule<T>(file: string, dependencies: Record<string, unknown>, glob
   return exports
 }
 
-test('producer -> delivery -> authenticated route -> capture preserves outcomes, recovery and retry identity', async () => {
+test('producer -> delivery -> authenticated route -> capture preserves outcomes, recovery and retry identity', {
+  skip: !existsSync(new URL('../../../website/src/lib/posthog.ts', import.meta.url))
+    && 'Requires private website/ backend sources outside the standalone OSS repo',
+}, async () => {
   const captured: Array<{ event: string; uuid: string; timestamp: string; properties: contracts.BrowserTelemetryProperties }> = []
   const posthog = loadModule<Record<string, unknown>>('../../../website/src/lib/posthog.ts', {
     '@inspector/contracts': contracts,

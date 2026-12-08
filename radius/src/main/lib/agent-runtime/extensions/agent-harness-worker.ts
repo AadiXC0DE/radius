@@ -100,13 +100,8 @@ function notify(message: AgentHarnessProcessNotification): void {
   send(message)
 }
 
-function logHarnessTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
-  process.stderr.write(`${JSON.stringify({
-    tag: 'browser-shell:chat-title-debug',
-    stage,
-    atMs: Date.now(),
-    ...redactHarnessLogValue(detail) as Record<string, unknown>,
-  })}\n`)
+function logHarnessTitleDebug(_stage: string, _detail: Record<string, unknown> = {}): void {
+  // Intentionally disabled so conversation titles are not printed to worker stderr.
 }
 
 function applyScopedEnv<T>(

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
+import { electronSourceTest } from '../helpers/electron-source.ts'
 
 const dockPath = join(
   import.meta.dirname,
@@ -327,7 +328,7 @@ test('project terminal owns file drops before xterm child handlers can consume t
   )
 })
 
-test('native file paths are exposed only to first-party Radius drop targets', async () => {
+electronSourceTest('native file paths are exposed only to first-party Radius drop targets', async () => {
   const source = await readFile(electronBrowserClientPath, 'utf8')
 
   assert.match(source, /url\.SchemeIs\("radius"\)/)

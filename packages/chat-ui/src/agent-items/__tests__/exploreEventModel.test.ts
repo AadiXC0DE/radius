@@ -779,19 +779,17 @@ describe('explore event model', () => {
     const command = "printf 'Terminal test OK\\n'; pwd; date; uname -srm; ls | head -10"
     const finalOutput = [
       'Terminal test OK',
-      '/Users/dev/yoCode',
-      'Sun Jun 21 22:55:44 PDT 2026',
-      'Darwin 24.6.0 arm64',
+      '/Users/dev/sample-app',
+      'Mon Jan 01 12:00:00 UTC 2026',
+      'Darwin 24.0.0 arm64',
       'AGENTS.md',
-      'CLAUDE.md',
       'CONTRIBUTING.md',
       'LICENSE',
       'README.md',
       'assets',
       'build',
-      'bun.lock',
-      'bun.lockb',
-      'drizzle',
+      'package.json',
+      'src',
       '',
     ].join('\n')
     const model = __sharedInterleavedExploreViewTest.buildWorkModel([
@@ -806,7 +804,7 @@ describe('explore event model', () => {
               content: [{ type: 'text', text: finalOutput }],
             },
           },
-          streamingOutput: `{\n  "content": []\n}${finalOutput}Terminal test OK\n/Users/dev/yoCode`,
+          streamingOutput: `{\n  "content": []\n}${finalOutput}Terminal test OK\n/Users/dev/sample-app`,
         },
         tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false },
       }),

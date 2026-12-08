@@ -292,11 +292,8 @@ function warnChatSendDebug(stage: string, detail: Record<string, unknown> = {}):
   console.warn('[browser-shell:chat-send-debug]', stage, detail)
 }
 
-function logChatTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
-  console.info('[browser-shell:chat-title-debug]', stage, {
-    atMs: Date.now(),
-    ...detail,
-  })
+function logChatTitleDebug(_stage: string, _detail: Record<string, unknown> = {}): void {
+  // Intentionally disabled so conversation titles are not printed to main logs.
 }
 
 function sanitizeHarnessConversationTitle(title: string): string | null {

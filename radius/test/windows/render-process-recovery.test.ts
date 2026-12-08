@@ -63,8 +63,8 @@ test('pruneRecoveryAttempts keeps in-window timestamps and drops stale ones', ()
 
 test('circuit breaker stops a SLOW loop that never fills the short window', () => {
   // Attempts spaced 4 min apart: none within the 60s short window, but enough
-  // within the 30min circuit window to trip the cumulative breaker. This is the
-  // a user case — a renderer that lives minutes, OOMs, reloads, re-detonates.
+  // within the 30min circuit window to trip the cumulative breaker — a renderer
+  // that lives minutes, OOMs, reloads, and re-detonates.
   const now = 10_000_000
   const spacingMs = 4 * 60_000
   const recent = Array.from(

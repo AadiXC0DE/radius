@@ -21,7 +21,7 @@ test('bar cursor rasterizes at full font height and aligns with the text baselin
     stdin: { resolveDir: root, contents: String.raw`
       import {CanvasRenderer} from '../packages/ghostty-terminal/vendor/ghostty-web/lib/renderer';
       window.runCursorChecks=async()=>{
-        const text='quentin@workstation-studio ~ % ', lines=[text+'pwd','/Users/dev',text], scale=devicePixelRatio, results=[];
+        const text='dev@workstation ~ % ', lines=[text+'pwd','/Users/dev',text], scale=devicePixelRatio, results=[];
         for(const before of [true,false]){
           const label=document.createElement('div');label.textContent=before?'Before':'After';document.body.append(label);
           const canvas=document.createElement('canvas');document.body.append(canvas);

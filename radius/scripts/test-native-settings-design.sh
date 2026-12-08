@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 radius_root="$(cd "$(dirname "$0")/.." && pwd)"
-settings_headers="${RADIUS_NODE_HEADERS:-$radius_root/../vendor/electron-dev/src/third_party/electron_node/src}"
+default_headers="$(dirname "$(command -v node)")/../include/node"
+settings_headers="${RADIUS_NODE_HEADERS:-$default_headers}"
 settings_output="$(mktemp -d "${TMPDIR:-/tmp}/radius-settings-design.XXXXXX")"
 trap 'rm -rf "$settings_output"' EXIT
 if [[ ! -f "$settings_headers/node_api.h" ]]; then

@@ -28,7 +28,7 @@ static int RunPasswordPreviewModelChecks(void) {
   PasswordCheck(PasswordApprove(m,@"edit") && m.draft != nil,@"edit requires simulated authorization");
   m.draft[@"name"] = @"   "; PasswordCheck(![m saveDraft] && m.draft != nil,@"empty name rejected without losing draft");
   m.draft[@"name"] = @"Synthetic renamed account";
-  m.draft[@"username"] = @"real@somewhere.com"; PasswordCheck(![m saveDraft],@"non-synthetic username rejected");
+  m.draft[@"username"] = @"person@example.org"; PasswordCheck(![m saveDraft],@"non-synthetic username rejected");
   m.draft[@"username"] = @"demo@example.test";
   for (NSString* origin in @[@"https://example.com",@"http://example.test",@"https://example.test.evil.com",@"https://user:pass@example.test",@"https://example.test/path",@"https://example.test?token=demo",@"https://example.test#demo",@"https://example.test:443",@"https://-bad.example.test",@"file:///tmp/example.test"]) {
     m.draft[@"origin"] = origin; PasswordCheck(![m saveDraft],@"only strict synthetic HTTPS origins accepted");

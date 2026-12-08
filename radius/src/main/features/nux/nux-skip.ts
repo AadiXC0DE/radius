@@ -2,7 +2,7 @@
  * a late auth/import result from completing a closed or replayed NUX. */
 export function createNuxSkipController(deps: {
   authBusy: () => boolean
-  getSession: () => Promise<{ authenticated: boolean; expiresAt: number | null }>
+  getSession: () => Promise<{ authenticated: boolean; authDisabled?: boolean; expiresAt: number | null }>
   showAuth: () => void
   settleOptionalSetup: () => Promise<void>
   complete: () => Promise<void>
@@ -11,7 +11,8 @@ export function createNuxSkipController(deps: {
   let generation = 0
   let requested = false
   let pending: Promise<void> | null = null
-  const confirmSession = (session: { authenticated: boolean; expiresAt: number | null }) => {
+  const confirmSession = (session: { authenticated: boolean; authDisabled?: boolean; expiresAt: number | null }) => {
+    if (session.authDisabled) return true
     if (!session.authenticated) { deps.showAuth(); return false }
     // A transient refresh failure intentionally retains stored credentials and
     // reports authenticated. That is not confirmation that auth can be skipped.

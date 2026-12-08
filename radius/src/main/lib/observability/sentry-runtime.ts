@@ -127,6 +127,7 @@ export function initSentryMain(): void {
   try {
     Sentry.init({
       dsn,
+      sendDefaultPii: false,
       environment: harnessRun ? RADIUS_BROWSER_SENTRY_EVAL_ENVIRONMENT : getRadiusBrowserSentryEnvironment({ ...metadata, version: app.getVersion() }, app.isPackaged),
       release: buildRadiusBrowserSentryRelease(app.getVersion()),
       tracesSampler: ({ inheritOrSampleWith }) => sentryDiagnosticTraceSampleRate(

@@ -26,7 +26,7 @@ import {
 const mini: RemoteMachine = { name: 'mini', target: 'mini', machineId: 'm_1', hostname: 'workstation-mini.local', user: 'devrunner', arch: 'arm64' }
 const hosts: SshHost[] = [
   { alias: 'mini', aliases: [], hostname: 'workstation-mini.local', user: 'devrunner', addedAs: 'mini' },
-  { alias: 'studio', aliases: ['studio-lan'], hostname: 'studio.local', user: 'michael', addedAs: null },
+  { alias: 'studio', aliases: ['studio-lan'], hostname: 'studio.local', user: 'dev', addedAs: null },
   { alias: 'jump', aliases: ['bastion'], hostname: null, user: null, addedAs: null },
 ]
 
@@ -86,7 +86,7 @@ test('the card lists added Macs and ssh hosts, and a folder on this Mac hands ov
   assert.deepEqual([requests[0].chosen, requests[0].picking], [null, false])
   assert.deepEqual(requests[0].machines.map((machine) => [machine.id, machine.name, machine.detail, machine.state, machine.actionLabel, machine.machine]), [
     ['host:mini', 'mini', 'devrunner@workstation-mini.local', 'added', '', 'mini'],
-    ['host:studio', 'studio', 'michael@studio.local', 'available', 'Add', ''],
+    ['host:studio', 'studio', 'dev@studio.local', 'available', 'Add', ''],
     ['host:jump', 'jump', 'also bastion', 'available', 'Add', ''],
   ])
   send({ action: 'choose-local-folder' })
@@ -328,7 +328,7 @@ test('adding a host: working, then added under the same row', async () => {
   send({ action: 'add-machine', id: 'host:evil; rm -rf' })
   assert.equal(added.length, 1)
 
-  const studio: RemoteMachine = { name: 'studio', target: 'studio', machineId: 'm_2', hostname: 'studio.local', user: 'michael', arch: 'arm64' }
+  const studio: RemoteMachine = { name: 'studio', target: 'studio', machineId: 'm_2', hostname: 'studio.local', user: 'dev', arch: 'arm64' }
   machines.push(studio)
   answer({ ok: true, machine: studio, alreadyAdded: false, installedVersion: null })
   await settle()
@@ -356,7 +356,7 @@ test('what ssh needs a person for is the line to run in a terminal, and the list
   assert.equal(timers.length, 1)
 
   // The terminal finished: the Mac is in the list of machines, and the row says so without a press.
-  machines.push({ name: 'studio', target: 'studio', machineId: 'm_2', hostname: 'studio.local', user: 'michael', arch: 'arm64' })
+  machines.push({ name: 'studio', target: 'studio', machineId: 'm_2', hostname: 'studio.local', user: 'dev', arch: 'arm64' })
   timers[0].callback()
   assert.deepEqual([row('host:studio')?.state, row('host:studio')?.command, row('host:studio')?.machine], ['added', '', 'studio'])
   assert.equal(timers[0].stopped, true, 'nothing left to watch for')
@@ -386,7 +386,7 @@ test('a Mac with no Radius is asked about with a button, and the next press inst
   assert.deepEqual([row('host:studio')?.state, row('host:studio')?.message], ['working', 'Installing Radius on studio…'])
   progress('studio now has Radius 0.1.102')
   assert.equal(row('host:studio')?.message, 'studio now has Radius 0.1.102.')
-  const studio: RemoteMachine = { name: 'studio', target: 'studio', machineId: 'm_2', hostname: 'studio.local', user: 'michael', arch: 'arm64' }
+  const studio: RemoteMachine = { name: 'studio', target: 'studio', machineId: 'm_2', hostname: 'studio.local', user: 'dev', arch: 'arm64' }
   machines.push(studio)
   answer({ ok: true, machine: studio, alreadyAdded: false, installedVersion: '0.1.102' })
   await settle()

@@ -1,13 +1,23 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { existsSync } from 'node:fs'
+import { test as nodeTest } from 'node:test'
 import { createRequire } from 'node:module'
 import { SyncEngine, type SyncEngineState, type SyncAdapter } from '../../src/main/features/sync/sync-engine'
 import { generateSyncSecret, syncKeyId, encryptSyncMap, decryptSyncMap } from '../../src/main/features/sync/sync-crypto'
 import { editSyncMap, emptySyncMap, mergeSyncMaps, readSyncMap, type SyncValues } from '../../src/main/features/sync/sync-model'
 import { createBookmarkSyncAdapter, type SyncBookmark } from '../../src/main/features/sync/sync-bookmarks'
 import type { SyncAccount } from '../../../website/src/lib/browser-sync-store'
-const { transactSync } = createRequire(import.meta.url)('../../../website/src/lib/browser-sync-store.ts') as typeof import('../../../website/src/lib/browser-sync-store')
 import { parseSyncRequest, type SyncRequest } from '../../../packages/contracts/src/browser-sync'
+
+const syncStoreUrl = new URL('../../../website/src/lib/browser-sync-store.ts', import.meta.url)
+const hasSyncStore = existsSync(syncStoreUrl)
+const { transactSync } = hasSyncStore
+  ? (createRequire(import.meta.url)('../../../website/src/lib/browser-sync-store.ts') as typeof import('../../../website/src/lib/browser-sync-store'))
+  : { transactSync: null as never }
+const test: typeof nodeTest = ((name: string, fnOrOpts: unknown, maybeFn?: unknown) =>
+  typeof fnOrOpts === 'function'
+    ? nodeTest(name, { skip: !hasSyncStore && 'Requires private website/ browser-sync-store outside standalone OSS repo' }, fnOrOpts as never)
+    : nodeTest(name, { skip: !hasSyncStore && 'Requires private website/ browser-sync-store outside standalone OSS repo', ...(fnOrOpts as object) }, maybeFn as never)) as typeof nodeTest
 
 const account = 'workos:user_test'
 const profile = 'profile:shared_profile_123456'

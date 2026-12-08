@@ -1,20 +1,19 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import test from 'node:test'
+import { electronSourceTest, resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
-const electronRoot = resolve(repoRoot, '../electron-dev/src/electron')
 
 function source(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
 function electronSource(path: string): string {
-  return readFileSync(resolve(electronRoot, path), 'utf8')
+  return readFileSync(resolveElectronSourcePath(`electron/${path}`), 'utf8')
 }
 
-test('contentview link target preview is owned by the native Electron host', () => {
+electronSourceTest('contentview link target preview is owned by the native Electron host', () => {
   const browserCellContent = source('src/renderer/features/shell/components/browser-cell-content.tsx')
   const hostHeader = electronSource('shell/browser/api/electron_api_contents_view_host.h')
   const hostSource = electronSource('shell/browser/api/electron_api_contents_view_host.cc')

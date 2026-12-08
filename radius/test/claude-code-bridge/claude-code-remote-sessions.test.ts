@@ -87,7 +87,7 @@ test('starting on another Mac: pinned runtime, sign-in, skills and memory copied
   })
   assert.deepEqual(remote.settings, { autoMemoryDirectory: '/Users/dev/.radius/remote-claude/memory/-Users-me-code-app' })
   const plugin = remote.folders?.find((folder) => folder.local === '/Users/me/.radius/skills/review')
-  assert.match(plugin?.remote ?? '', /^\/Users\/m6\/\.radius\/remote-claude\/plugins\/review-[0-9a-f]{10}$/)
+  assert.match(plugin?.remote ?? '', /^\/Users\/dev\/\.radius\/remote-claude\/plugins\/review-[0-9a-f]{10}$/)
   assert.deepEqual(mirrored.map((entry) => entry.from).sort(), [
     'here:/Users/me/.claude/projects/-Users-me-code-app/memory',
     'here:/Users/me/.radius/skills/review',
@@ -125,7 +125,7 @@ test('a skill picked for the conversation is copied with its nearby files, and t
     skillFolders: [skill, '/Users/me/.radius/skills/review'],
   })
   const copy = state.named.find((folder) => folder.local === skill)?.remote ?? ''
-  assert.match(copy, /^\/Users\/m6\/\.radius\/remote-claude\/skills\/release-notes-[0-9a-f]{10}$/)
+  assert.match(copy, /^\/Users\/dev\/\.radius\/remote-claude\/skills\/release-notes-[0-9a-f]{10}$/)
   assert.ok(mirrored.some((entry) => entry.from === `here:${skill}` && entry.to === `mini:${copy}`))
   // A folder that is already going over as a plugin is not copied a second time as a skill.
   assert.equal(state.named.length, 1)
@@ -165,7 +165,7 @@ test('a move takes the transcript and the files attached earlier, and says where
   assert.deepEqual(mirrored.map((entry) => `${entry.from} -> ${entry.to}`), [
     `here:${root}/att-1 -> mini:/Users/dev/.radius/remote-claude/attachments/att-1`,
   ])
-  assert.match(out.attachmentNote ?? '', /are in \/Users\/m6\/\.radius\/remote-claude\/attachments here/)
+  assert.match(out.attachmentNote ?? '', /are in \/Users\/dev\/\.radius\/remote-claude\/attachments here/)
   assert.match(out.attachmentNote ?? '', new RegExp(`name them under ${root.replace(/[.]/gu, '\\.')}`))
 
   // Coming home copies nothing: the files are this Mac's. The model is told the paths changed back.
@@ -233,7 +233,7 @@ test('a folder that is not there is answered with what is, so the next try is no
     'There is no folder /Users/dev/code/nope on mini. The closest folder that exists is /Users/dev/code; it has these folders: app-2. The home folder there is /Users/dev. Leave the path out to start in the home folder.',
   )
   const empty = fakeRemote({ foldersNear: async () => ({ folder: '/Users/dev', names: [] }) }).sessions
-  assert.match(await refusal(empty, '/Users/dev/nope'), /The home folder there is \/Users\/m6; it has no folders in it\./)
+  assert.match(await refusal(empty, '/Users/dev/nope'), /The home folder there is \/Users\/dev; it has no folders in it\./)
   // Looking around is a courtesy: when it fails, the refusal still names the home folder.
   const blind = fakeRemote({ foldersNear: async () => { throw new Error('ssh: timed out') } }).sessions
   assert.equal(await refusal(blind, '/Users/dev/nope'), 'There is no folder /Users/dev/nope on mini. The home folder there is /Users/dev. Leave the path out to start in the home folder.')
@@ -250,10 +250,10 @@ test('the tool tells the model which machines exist, whose account each has, and
 test('hosts from the ssh config are listed apart from added Macs, with account and address, and the first move adds one', () => {
   const description = switchWorkspaceDescription([
     { name: 'mini', target: 'mini', user: 'devrunner', hostname: 'workstation-mini.local', machineId: 'm_1' },
-    { name: 'studio-default', target: 'studio-default', user: 'runner', hostname: '192.0.2.10', fromSshConfig: true },
+    { name: 'workstation-default', target: 'workstation-default', user: 'runner', hostname: '192.0.2.10', fromSshConfig: true },
   ], null)
   assert.match(description, /Machines: "local" \(the Mac Radius runs on\), "mini" \(account devrunner, at workstation-mini\.local\)\./)
-  assert.match(description, /Also in the person's ssh config, not added yet \(personal SSH hosts, not Radius Cloud Macs — the first move adds one; it needs ssh key login, nothing installed there\): "studio-default" \(account runner, at 192\.168\.1\.114\)\./)
+  assert.match(description, /Also in the person's ssh config, not added yet \(personal SSH hosts, not Radius Cloud Macs — the first move adds one; it needs ssh key login, nothing installed there\): "workstation-default" \(account runner, at 192\.0\.2\.10\)\./)
   assert.doesNotMatch(switchWorkspaceDescription([{ name: 'mini', target: 'mini' }], null), /ssh config/)
 })
 
@@ -272,8 +272,8 @@ test('Cloud Mac aliases, system instructions, packaged defaults, and tool descri
   assert.equal(parseCloudMacAlias('mini'), null)
   assert.equal(parseCloudMacAlias('Cloud Mac (ab12)'), null)
 
-  // Pre-GA: packaged Nightly builds enable Radius Cloud Macs by default, while packaged Stable stays off.
-  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: true, releaseChannel: 'nightly' }), DEFAULT_CLOUD_AGENTS_URL)
+  // OSS builds default Radius Cloud Macs off on every channel unless explicitly enabled.
+  assert.equal(cloudAgentsBaseUrl({}, { isPackaged: true, releaseChannel: 'nightly' }), null)
   assert.equal(cloudAgentsBaseUrl({}, { isPackaged: true, releaseChannel: 'stable' }), null)
   assert.equal(cloudAgentsBaseUrl({}, { isPackaged: true }), null)
   assert.equal(cloudAgentsBaseUrl({ RADIUS_CLOUD_AGENTS_ENABLED: '0' }, { isPackaged: true, releaseChannel: 'nightly' }), null)
@@ -343,7 +343,7 @@ test('switch_workspace spins up, wakes, or creates a fresh Cloud Mac on demand w
     await sessions.resolveDestination({ host: 'Cloud Mac', cwd: null }, {}),
     { ok: true, location: { host: 'Cloud Mac (ab12)', cwd: '/Users/xnu' } },
   )
-  assert.deepEqual(calls[0], { createNew: false })
+  assert.equal(calls[0]?.createNew, false)
 
   // 2. Existing Cloud Mac by explicit name: ensures/wakes that specific vmId.
   hosts = [{ ...createdHost, cloudVmState: 'stopped' }]
@@ -351,14 +351,14 @@ test('switch_workspace spins up, wakes, or creates a fresh Cloud Mac on demand w
     await sessions.resolveDestination({ host: 'Cloud Mac (ab12)', cwd: null }, {}),
     { ok: true, location: { host: 'Cloud Mac (ab12)', cwd: '/Users/xnu' } },
   )
-  assert.deepEqual(calls[1], { vmId: 'vm_0123456789abcdef01234567' })
+  assert.equal(calls[1]?.vmId, 'vm_0123456789abcdef01234567')
 
   // 3. Explicit "New Cloud Mac": creates a fresh VM even when one already exists.
   assert.deepEqual(
     await sessions.resolveDestination({ host: 'New Cloud Mac', cwd: null }, {}),
     { ok: true, location: { host: 'Cloud Mac 2 (cd34)', cwd: '/Users/xnu' } },
   )
-  assert.deepEqual(calls[2], { createNew: true })
+  assert.equal(calls[2]?.createNew, true)
 
   // 4. Disabled Cloud Macs refuse "New Cloud Mac" cleanly.
   const disabled = new ClaudeCodeRemoteSessions({

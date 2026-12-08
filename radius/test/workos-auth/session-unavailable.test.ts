@@ -27,6 +27,10 @@ test('strict session reads distinguish temporary Keychain failures from confirme
     './callback-url': {},
     './protocol': {},
     './debug': { workOSAuthDebug: () => {} },
+    '@main/lib/observability/operation': {
+      observeOperation: (_opts: unknown, fn: () => unknown) => fn(),
+      ownedServiceTraceHeaders: () => ({}),
+    },
     '../observability/sentry-platform': { captureMainException: () => {} },
     '../storage/secure-json-store-errors': { SecureJsonStoreTransientCryptoError },
     '../storage/secure-json-store': { SecureJsonStore: class {

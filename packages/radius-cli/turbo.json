@@ -6,8 +6,7 @@
   "tasks": {
     "test": {
       "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/website/public/install.sh"
+        "$TURBO_DEFAULT$"
       ],
       "cache": true
     },

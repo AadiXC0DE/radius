@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 radius_root="$(cd "$(dirname "$0")/.." && pwd)"
-headers="${RADIUS_NODE_HEADERS:-$radius_root/../vendor/electron-dev/src/third_party/electron_node/src}"
+default_headers="$(dirname "$(command -v node)")/../include/node"
+headers="${RADIUS_NODE_HEADERS:-$default_headers}"
 if [[ ! -f "$headers/node_api.h" ]]; then
   echo 'Set RADIUS_NODE_HEADERS to the directory containing node_api.h.' >&2
   exit 1

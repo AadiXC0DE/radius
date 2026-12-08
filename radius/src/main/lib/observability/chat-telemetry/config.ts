@@ -4,6 +4,8 @@
  * sender from the access token or the install id.
  */
 
+import { telemetryDisabled } from '../telemetry-switch.ts'
+
 export type ChatTelemetryEnv = Record<string, string | undefined>
 
 export type ChatTelemetrySettings = {
@@ -49,8 +51,11 @@ export function readChatTelemetrySettings(env: ChatTelemetryEnv = process.env): 
 export function shouldRecordChatTelemetry(
   userPreference: boolean,
   env: ChatTelemetryEnv = process.env,
+  options?: { isPackaged?: boolean },
 ): boolean {
   if (!userPreference) return false
+  if (telemetryDisabled(env)) return false
+  if (options?.isPackaged === false && !isTruthyEnv(env.RADIUS_CHAT_TELEMETRY_ENABLE_DEV)) return false
   const settings = readChatTelemetrySettings(env)
   if (settings.agentHarness) return false
   return Boolean(settings.backendBaseUrl)

@@ -40,13 +40,11 @@ export type TelemetrySink = (event: TelemetryEvent) => void
 import { tabContextDebugLog } from './debug-log.ts'
 
 /**
- * Default sink: write a single line per event to the debug log via
- * `tabContextDebugLog.force` so events show up regardless of the
- * `TAB_CONTEXT_DEBUG` env flag. Production wiring overrides this with
- * a real telemetry pipe at boot via `setTelemetrySink`.
+ * Default sink: no-op unless explicitly opted in via `TAB_CONTEXT_DEBUG=1` and
+ * `TAB_CONTEXT_LIVE_LOG`. Production wiring overrides this via `setTelemetrySink`.
  */
 const debugLogSink: TelemetrySink = (event) => {
-  tabContextDebugLog.force(
+  tabContextDebugLog(
     '[TELEMETRY]',
     event.name,
     event.attributes ? JSON.stringify(event.attributes) : '',

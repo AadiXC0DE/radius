@@ -117,7 +117,7 @@ test('targets: nothing that ssh would read as an option or as two words is accep
 
 test('names: what can be a machine name, so the app can tell an ssh alias apart', async () => {
   const { isMachineName } = await import('../src/machines-api.js')
-  assert.deepEqual(['studio', 'studio-default', 'Studio', 'local', 'a'.repeat(33), 'mac.lan'].map(isMachineName), [true, true, false, false, false, true])
+  assert.deepEqual(['studio', 'workstation-default', 'Studio', 'local', 'a'.repeat(33), 'mac.lan'].map(isMachineName), [true, true, false, false, false, true])
 })
 
 test('names: come from the host, stay whole for IPs, and avoid ones already taken', () => {
@@ -181,7 +181,7 @@ test('ssh failures are classified by what a person has to do about them', () => 
   assert.equal(classifySshFailure('studio', { status: 255, stderr: 'REMOTE HOST IDENTIFICATION HAS CHANGED', timedOut: false }).details?.command, undefined)
 
   // An Amika rig that turns this Mac's key away is not a password to type: nothing to run in a terminal would let it in.
-  const rig = classifySshFailure('amika:demo-mac', { status: 255, stderr: 'admin@demo-mac.9e8a.app-amika-dev.amika: Permission denied (publickey).', timedOut: false })
+  const rig = classifySshFailure('amika:demo-mac', { status: 255, stderr: 'admin@demo-mac.9e8a.example.test: Permission denied (publickey).', timedOut: false })
   assert.equal(rig.kind, 'unreachable')
   assert.equal(rig.message, 'demo-mac did not accept the key Amika uses from this Mac')
   assert.equal(rig.details?.command, undefined)
@@ -722,8 +722,11 @@ test('installer: the CLI embeds the script it ships, and the script is valid sh'
   const embedded = execFileSync(cli, ['app', 'install-script'], { encoding: 'utf8' })
   assert.equal(embedded, readFileSync(installScript, 'utf8'))
   assert.equal(spawnSync('sh', ['-n', installScript]).status, 0)
-  // radiusbrowser.com/install.sh serves a copy: `curl | sh` and `machine add --install` must run the same thing.
-  assert.equal(readFileSync(resolve(import.meta.dirname, '../../../website/public/install.sh'), 'utf8'), embedded)
+  // In the monorepo, radiusbrowser.com/install.sh serves a copy: `curl | sh` and `machine add --install` must run the same thing.
+  const websiteInstallScript = resolve(import.meta.dirname, '../../../website/public/install.sh')
+  if (existsSync(websiteInstallScript)) {
+    assert.equal(readFileSync(websiteInstallScript, 'utf8'), embedded)
+  }
 })
 
 test('installer: plans without touching anything, and refuses bad input before downloading', { skip: process.platform !== 'darwin' }, () => {

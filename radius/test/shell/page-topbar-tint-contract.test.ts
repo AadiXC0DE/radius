@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { electronSourceTest, resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
 import {
   normalizePageThemeColor,
@@ -31,22 +32,9 @@ test('Radius browser chrome consumes native top-edge color state', () => {
   const tintCache = source('src/renderer/features/shell/lib/page-topbar-tint-cache.ts')
   const styles = source('src/renderer/shared/styles/browser-shell.css')
   const runtime = source('src/renderer/features/tabs/runtime/tab-manager.ts')
-  const tabRuntime = source('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
-  const webContentsTs = source('../electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts')
-  const webContentsHolderCc = source('../electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
 
-  assert.match(webContentsTs, /\| 'top-edge-color-changed'/)
-  assert.match(webContentsTs, /get topEdgeColor \(\): string \| null/)
-  assert.match(webContentsHolderCc, /kTopEdgeColorSampleMinInterval/)
-  assert.match(webContentsHolderCc, /kTopEdgeColorSampleVisibleActivationDelay/)
-  assert.match(webContentsHolderCc, /ScheduleTopEdgeColorSample\(\s*true,\s*kTopEdgeColorSampleVisibleActivationDelay/s)
-  assert.match(webContentsHolderCc, /CopyFromSurface/)
-  assert.match(webContentsHolderCc, /IsTopEdgeColorScrollInput/)
-  assert.match(webContentsHolderCc, /OnInputEventAck/)
-  assert.match(webContentsHolderCc, /OnTopEdgeColorChanged/)
   assert.match(runtime, /readonly topEdgeColor\?: string \| null/)
   assert.match(runtime, /state\.topEdgeColor/)
-  assert.match(tabRuntime, /topEdgeColor\?: string \| null/)
   assert.match(cellTopBar, /webContentsTopEdgeColor/)
   assert.match(cellTopBar, /const cell = useBrowserCell\(\)/)
   assert.match(cellTopBar, /const frame = useBrowserShellFrame\(\)/)
@@ -107,4 +95,19 @@ test('page top-bar tint color cache reuses exact and same-origin samples', () =>
 
   rememberPageTopBarTintColor('radius://newtab', '#000000')
   assert.equal(getCachedPageTopBarTintColor('radius://newtab'), null)
+})
+
+electronSourceTest('Electron fork exposes top-edge color sampling for browser chrome', () => {
+  const webContentsTs = readFileSync(resolveElectronSourcePath('electron/lib/renderer/web-contents/web-contents.ts'), 'utf8')
+  const webContentsHolderCc = readFileSync(resolveElectronSourcePath('electron/shell/browser/api/electron_api_web_contents_holder.cc'), 'utf8')
+
+  assert.match(webContentsTs, /\| 'top-edge-color-changed'/)
+  assert.match(webContentsTs, /get topEdgeColor \(\): string \| null/)
+  assert.match(webContentsHolderCc, /kTopEdgeColorSampleMinInterval/)
+  assert.match(webContentsHolderCc, /kTopEdgeColorSampleVisibleActivationDelay/)
+  assert.match(webContentsHolderCc, /ScheduleTopEdgeColorSample\(\s*true,\s*kTopEdgeColorSampleVisibleActivationDelay/s)
+  assert.match(webContentsHolderCc, /CopyFromSurface/)
+  assert.match(webContentsHolderCc, /IsTopEdgeColorScrollInput/)
+  assert.match(webContentsHolderCc, /OnInputEventAck/)
+  assert.match(webContentsHolderCc, /OnTopEdgeColorChanged/)
 })

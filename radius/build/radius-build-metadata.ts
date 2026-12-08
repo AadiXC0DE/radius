@@ -5,28 +5,53 @@ export function readRadiusBrowserBuildMetadata(
   packageMetadata: Record<string, unknown>,
   options: { isPackaged: boolean },
 ): RadiusBrowserBuildMetadata {
-  void options
   const releaseKit = packageMetadata.releaseKit && typeof packageMetadata.releaseKit === 'object'
     ? packageMetadata.releaseKit as Record<string, unknown>
     : {}
+  const lane = releaseKit.lane ?? packageMetadata.radiusBrowserReleaseLane
+  const channel = releaseKit.channel ?? packageMetadata.radiusBrowserReleaseChannel
+  const configuredUrl = releaseKit.url ?? packageMetadata.radiusBrowserReleaseKitUrl
+  const configuredUpdateChecks =
+    releaseKit.updateChecksEnabled ?? packageMetadata.radiusBrowserUpdateChecksEnabled
+  const envUpdateChecks =
+    process.env.RELEASE_KIT_UPDATE_CHECKS_ENABLED ?? process.env.RADIUS_BROWSER_UPDATE_CHECKS_ENABLED
+  const envUpdateChecksDisabled =
+    envUpdateChecks === '0' || envUpdateChecks?.toLowerCase() === 'false'
+  const envUpdateChecksEnabled =
+    envUpdateChecks === '1' || envUpdateChecks?.toLowerCase() === 'true'
+  const hasOfficialReleaseMetadata =
+    configuredUpdateChecks === true
+    || (typeof lane === 'string' && lane.trim() !== '' && lane.trim() !== 'development')
+    || (typeof configuredUrl === 'string' && configuredUrl.trim() !== '')
+  // Source/dev and unsigned OSS builds never phone home to release-kit.dev by
+  // default. Only packaged official release builds (with releaseKit metadata
+  // stamped at release time) or explicit env opt-in enable update checks.
+  const updateChecksEnabled = envUpdateChecksDisabled
+    ? false
+    : configuredUpdateChecks === false
+      ? false
+      : Boolean(
+          (options.isPackaged && hasOfficialReleaseMetadata)
+          || envUpdateChecksEnabled,
+        )
   const metadata = readReleaseKitBuildMetadata({
     ...packageMetadata,
     releaseKit: {
       ...releaseKit,
-      lane: releaseKit.lane ?? packageMetadata.radiusBrowserReleaseLane,
-      channel: releaseKit.channel ?? packageMetadata.radiusBrowserReleaseChannel,
-      url: releaseKit.url ?? packageMetadata.radiusBrowserReleaseKitUrl,
-      updateChecksEnabled: releaseKit.updateChecksEnabled ?? packageMetadata.radiusBrowserUpdateChecksEnabled,
+      lane,
+      channel,
+      url: configuredUrl,
+      updateChecksEnabled,
     },
   }, {
     appId: 'radiusbrowser',
-    defaultReleaseKitUrl: 'https://release-kit.dev',
+    defaultReleaseKitUrl: updateChecksEnabled ? 'https://release-kit.dev' : '',
     env: {
       ...process.env,
       RELEASE_KIT_LANE: process.env.RELEASE_KIT_LANE ?? process.env.RADIUS_BROWSER_RELEASE_LANE,
       RELEASE_KIT_CHANNEL: process.env.RELEASE_KIT_CHANNEL ?? process.env.RADIUS_BROWSER_RELEASE_CHANNEL,
       RELEASE_KIT_URL: process.env.RELEASE_KIT_URL ?? process.env.RADIUS_BROWSER_RELEASE_KIT_URL,
-      RELEASE_KIT_UPDATE_CHECKS_ENABLED: process.env.RELEASE_KIT_UPDATE_CHECKS_ENABLED ?? process.env.RADIUS_BROWSER_UPDATE_CHECKS_ENABLED,
+      RELEASE_KIT_UPDATE_CHECKS_ENABLED: updateChecksEnabled ? '1' : '0',
     },
   })
   return metadata

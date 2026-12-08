@@ -120,7 +120,7 @@ test('what becomes part of a command line on the other Mac is held to plain path
   )
   // A folder name with a quote in it travels as one argument.
   const command = buildRemoteCodexCommand({ host, cwd: "/Users/dev/it's here", pinned }, ['app-server'])
-  assert.match(command.args.at(-1) ?? '', /'\/Users\/m6\/it'\\''s here'/)
+  assert.match(command.args.at(-1) ?? '', /'\/Users\/dev\/it'\\''s here'/)
 })
 
 function token(claims: Record<string, unknown>): string {
@@ -361,7 +361,7 @@ test('a project on another Mac is a folder of Radius\'s own here, and names the 
   const project = { host: 'mini', cwd: '/Users/dev/code/app' }
 
   const folder = ensureRemoteProjectFolder(project, env)
-  assert.equal(folder, join(remoteProjectsRoot(env), 'mini', 'Users', 'm6', 'code', 'app'))
+  assert.equal(folder, join(remoteProjectsRoot(env), 'mini', 'Users', 'dev', 'code', 'app'))
   assert.equal(existsSync(folder), true)
   assert.equal(ensureRemoteProjectFolder(project, env), folder, 'adding the same project again finds the same folder')
   assert.deepEqual(remoteProjectOf(folder, env), project)

@@ -58,7 +58,6 @@ import {
   type HorizontalSourceGroupPlaceholder,
   type HorizontalSourceGroupPlaceholderSide,
 } from '@renderer/features/tabs/lib/horizontal-layout-model'
-import { logHorizontalStripDebug } from '@renderer/features/tabs/lib/horizontal-strip-debug-log'
 import { planHorizontalDragGhostFrame } from '@renderer/features/tabs/lib/horizontal-motion-model'
 import type { HorizontalGroupPreviewCandidate } from '@renderer/features/tabs/lib/horizontal-pending-group-drop'
 import type { HorizontalTabSlotEntry } from '@renderer/features/tabs/lib/horizontal-tab-slot-entries'
@@ -1475,7 +1474,6 @@ export const TabsBar = memo(function TabsBar() {
     readDraggedTabClientRect,
     readDraggedTabSlotScreenRect,
     readHorizontalGroupTabSlots,
-    readHorizontalStripDebugSnapshot,
     readPreparedHorizontalTabOrderIndex,
     readStableGroupRects,
     refreshPreparedHorizontalGeometry,
@@ -1723,17 +1721,12 @@ export const TabsBar = memo(function TabsBar() {
         .find((item) => item.kind === 'group-run' && item.group.id === groupId)
         ?.tabs.flatMap((entry) => entry.leaves.map((leaf) => leaf.tabId))
       const committedTabIds = visibleGroupTabIds && visibleGroupTabIds.length > 0 ? visibleGroupTabIds : group.tabIds
-      logHorizontalStripDebug('reorder.commit.group', readHorizontalStripDebugSnapshot('reorderHorizontalUnpinnedGroup', {
-        groupId,
-        committedTabIds,
-        targetIndex,
-      }))
       reorderHorizontalUnpinnedBlock(
         committedTabIds,
         targetIndex,
       )
     },
-    [horizontalPinnedAreaTabCountExcluding, horizontalTabItems, readHorizontalStripDebugSnapshot, reorderHorizontalUnpinnedBlock, reorderTabGroup, tabGroups],
+    [horizontalPinnedAreaTabCountExcluding, horizontalTabItems, reorderHorizontalUnpinnedBlock, reorderTabGroup, tabGroups],
   )
 
   const applyHorizontalDragGhostTransform = useCallback(() => {
@@ -2121,13 +2114,6 @@ export const TabsBar = memo(function TabsBar() {
       const nextTargetIndex = Math.max(0, targetIndex)
       if (current.lastTargetIndex === nextTargetIndex) return
       current.lastTargetIndex = nextTargetIndex
-      logHorizontalStripDebug('reorder.preview.tab', readHorizontalStripDebugSnapshot('updateHorizontalReorderPreview', {
-        draggedTabId: current.tabId,
-        lastTargetIndex: current.lastTargetIndex,
-        nextTargetIndex,
-        sourceGroupId: current.sourceGroupId,
-        sourcePinned: current.sourcePinned,
-      }))
       setHorizontalReorderPreviewState({
         draggedTabIds: current.draggedTabIds,
         targetIndex: nextTargetIndex,
@@ -2137,7 +2123,7 @@ export const TabsBar = memo(function TabsBar() {
       }
       window.browserShell.performTearOutHapticFeedback('alignment')
     },
-    [readHorizontalStripDebugSnapshot],
+    [],
   )
 
   const commitHorizontalReorderPreview = useCallback(
@@ -2146,16 +2132,10 @@ export const TabsBar = memo(function TabsBar() {
       current.lastTargetIndex = null
       setHorizontalReorderPreviewState(null)
       if (targetIndex === null) return false
-      logHorizontalStripDebug('reorder.commit.tab', readHorizontalStripDebugSnapshot('commitHorizontalReorderPreview', {
-        draggedTabId: current.tabId,
-        sourceGroupId: current.sourceGroupId,
-        sourcePinned: current.sourcePinned,
-        targetIndex,
-      }))
       reorderHorizontalUnpinnedBlock(current.draggedTabIds, targetIndex)
       return true
     },
-    [readHorizontalStripDebugSnapshot, reorderHorizontalUnpinnedBlock],
+    [reorderHorizontalUnpinnedBlock],
   )
 
   useLayoutEffect(() => {

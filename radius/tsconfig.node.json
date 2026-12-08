@@ -17,8 +17,6 @@
     "../packages/radius-cli/src/client.ts",
     "../packages/radius-cli/src/machine-identity.ts",
     "../packages/logger/src/**/*",
-    "../release-kit/packages/desktop-updates/src/index.ts",
-    "../release-kit/packages/desktop-updates/src/electron.ts",
     "../packages/chat-core/src/**/*",
     "electron.vite.config.ts",
     "internal-pages.vite.config.ts"
@@ -43,8 +41,6 @@
       "@sandbox-technologies/radius-cli/protocol": ["../packages/radius-cli/src/protocol.ts"],
       "@sandbox-technologies/radius-cli/machines": ["../packages/radius-cli/src/machines-api.ts"],
       "@inspector/logger": ["../packages/logger/src/index.ts"],
-      "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
-      "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],
       "@inspector/chat-core/composer-keybindings": ["../packages/chat-core/src/composerKeybindings.ts"],
       "@inspector/chat-core/model-picker": ["../packages/chat-core/src/modelPickerResolver.ts"]

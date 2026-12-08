@@ -76,6 +76,7 @@ type ChatTurnTelemetryRecorderOptions = {
   readShareChatTelemetry?: () => Promise<boolean>
   resolveSender?: () => Promise<ChatTelemetrySender>
   resolveAppContext?: () => Promise<ChatTelemetryAppContext>
+  resolveIsPackaged?: () => Promise<boolean | undefined>
 }
 
 type TurnRecord = {
@@ -279,6 +280,15 @@ function serializeTurnPayload(payload: ChatTurnTelemetryPayload): string {
   return JSON.stringify({ ...payload, truncated: true, tools })
 }
 
+async function resolveElectronIsPackaged(): Promise<boolean | undefined> {
+  try {
+    const { app } = await import('electron')
+    return typeof app?.isPackaged === 'boolean' ? app.isPackaged : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export class ChatTurnTelemetryRecorder {
   private readonly env: ChatTelemetryEnv
   private readonly fetch?: ChatTelemetryFetch
@@ -286,6 +296,7 @@ export class ChatTurnTelemetryRecorder {
   private readonly readPreference: () => Promise<boolean>
   private readonly resolveSender: () => Promise<ChatTelemetrySender>
   private readonly resolveAppContext: () => Promise<ChatTelemetryAppContext>
+  private readonly resolveIsPackaged: () => Promise<boolean | undefined>
   private readonly records = new Map<string, TurnRecord>()
   private readonly pendingSends = new Set<Promise<void>>()
 
@@ -296,12 +307,19 @@ export class ChatTurnTelemetryRecorder {
     this.readPreference = options.readShareChatTelemetry ?? readShareChatTelemetryPreference
     this.resolveSender = options.resolveSender ?? resolveElectronSender
     this.resolveAppContext = options.resolveAppContext ?? resolveElectronAppContext
+    this.resolveIsPackaged = options.resolveIsPackaged ?? resolveElectronIsPackaged
+  }
+
+  private async isRecordingEnabled(): Promise<boolean> {
+    const [preference, isPackaged] = await Promise.all([
+      this.readPreference(),
+      this.resolveIsPackaged().catch(() => undefined),
+    ])
+    return shouldRecordChatTelemetry(preference, this.env, { isPackaged })
   }
 
   beginTurn(context: ChatTurnTelemetryStart): void {
-    const gate = this.readPreference()
-      .then((preference) => shouldRecordChatTelemetry(preference, this.env))
-      .catch(() => false)
+    const gate = this.isRecordingEnabled().catch(() => false)
     const record: TurnRecord = {
       context,
       gate,
@@ -421,8 +439,10 @@ export class ChatTurnTelemetryRecorder {
     if (!record) return Promise.resolve()
     this.records.delete(turnId)
     const send = (async () => {
-      const enabled = await record.gate
-      if (!enabled) return
+      const enabledAtStart = await record.gate
+      if (!enabledAtStart) return
+      const enabledAtFinish = await this.isRecordingEnabled().catch(() => false)
+      if (!enabledAtFinish) return
       try {
         const [current, startedBy, appContext] = await Promise.all([
           this.resolveSender(),

@@ -2280,11 +2280,11 @@ test('the model moves its own session to another Mac and back: checked first, mo
     // No folder named: the session would start in that Mac's home folder, and the reply says where that is.
     const home = await tool(0).handler({ machine: 'mini' }, {})
     assert.equal(home.isError, false)
-    assert.match(home.content[0].text, /The move to mini:\/Users\/m6 is scheduled/)
+    assert.match(home.content[0].text, /The move to mini:\/Users\/dev is scheduled/)
 
     const scheduled = await tool(0).handler({ machine: 'mini', path: '/Users/dev/app' }, {})
     assert.equal(scheduled.isError, false)
-    assert.match(scheduled.content[0].text, /The move to mini:\/Users\/m6\/app is scheduled/)
+    assert.match(scheduled.content[0].text, /The move to mini:\/Users\/dev\/app is scheduled/)
     // Nothing moves under the tool call: the process is replaced only after the model's turn ends.
     assert.equal(clients.length, 1)
     assert.equal(clients[0].closed, false)
@@ -2301,21 +2301,21 @@ test('the model moves its own session to another Mac and back: checked first, mo
     assert.equal(options(1).remote?.target, 'dev@mini.local')
     assert.equal(options(1).sdkOptions.resume, sessionId)
     await waitUntil(() => clients[1].sent.length === 1)
-    assert.match(clients[1].sent[0].text, /This session now runs on mini:\/Users\/m6\/app/)
+    assert.match(clients[1].sent[0].text, /This session now runs on mini:\/Users\/dev\/app/)
     // On a Mac that is not signed in to the person's account their connectors are gone: not news for every move.
     assert.match(clients[1].sent[0].text, /Connectors and tools that were signed in on the Mac Radius runs on may be missing here.* do not mention that unless the task needs one of them\./)
-    assert.match(tool(1).description, /This session is now on: mini, in \/Users\/m6\/app\./)
+    assert.match(tool(1).description, /This session is now on: mini, in \/Users\/dev\/app\./)
     // Asked for the Mac it is already on, with no folder: there is nowhere to go.
     const same = await tool(1).handler({ machine: 'mini' }, {})
     assert.equal(same.isError, true)
-    assert.match(same.content[0].text, /already on mini:\/Users\/m6\/app/)
+    assert.match(same.content[0].text, /already on mini:\/Users\/dev\/app/)
     // The transcript shows the move as one row of that turn: live while it happens, then where it went.
     const moveRows = human.events.filter((event) => event.payload?.toolName === 'mcp__radius_workspace__switch_workspace')
     assert.deepEqual(moveRows.map((event) => [event.kind, event.status]), [['tool.started', 'running'], ['tool.completed', 'completed']])
     assert.equal(moveRows[0].payload?.toolId, moveRows[1].payload?.toolId)
     const landed = moveRows[1].payload?.result as { success?: { text?: string; move?: { state?: string } } }
     assert.equal(landed.success?.move?.state, 'moved')
-    assert.match(landed.success?.text ?? '', /^From this Mac:\/tmp\nTo mini:\/Users\/m6\/app\nTook \d+\.\d s$/)
+    assert.match(landed.success?.text ?? '', /^From this Mac:\/tmp\nTo mini:\/Users\/dev\/app\nTook \d+\.\d s$/)
     assert.equal(human.events.some((event) => event.kind === 'system.notice' && JSON.stringify(event).includes('Moved the Claude Code session')), false)
 
     // Coming back: memory written there is pulled home, and the transcript returns to this Mac.
@@ -2375,7 +2375,7 @@ test('a move that fails leaves the session where it was and tells the model why'
     await waitUntil(() => clients.length === 2)
     assert.equal((clientOptions[1] as { remote?: unknown }).remote, undefined)
     await waitUntil(() => clients[1].sent.length === 1)
-    assert.match(clients[1].sent[0].text, /The move to mini:\/Users\/m6\/app failed: Could not write the conversation where it will run: disk full/)
+    assert.match(clients[1].sent[0].text, /The move to mini:\/Users\/dev\/app failed: Could not write the conversation where it will run: disk full/)
     assert.match(clients[1].sent[0].text, /still on this Mac:\/tmp/)
     // Same turn, still open; its move row says the move did not happen.
     assert.deepEqual(human.ends, [])
@@ -2505,7 +2505,7 @@ test('a destination that never starts gives the session back to where it was, an
     assert.equal(options(1).remote, undefined)
     assert.equal(options(1).sdkOptions.resume, sessionId)
     await waitUntil(() => clients[1].sent.length === 1)
-    assert.match(clients[1].sent[0].text, /^\[Radius\] The move to mini:\/Users\/m6\/app failed: .*disk full/)
+    assert.match(clients[1].sent[0].text, /^\[Radius\] The move to mini:\/Users\/dev\/app failed: .*disk full/)
     assert.match(clients[1].sent[0].text, /still on this Mac:\/tmp/)
     assert.match(clients[1].sent[0].text, /What happened\?$/)
     await manager.closeAll()

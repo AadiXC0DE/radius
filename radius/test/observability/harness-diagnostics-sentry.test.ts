@@ -21,7 +21,7 @@ import {
 } from '../../src/main/lib/observability/agent-turn-stall-monitor.ts'
 
 // Regression model of Relay's default @password:filter rule, whose _meta
-// annotations identified the loss in ISSUE-0. This is not a full Relay SDK.
+// annotations identified filtered payload loss. This is not a full Relay SDK.
 // Source: getsentry/relay, relay-pii/src/regexes.rs (verified 2026-10-07).
 // TOKEN_KEY_REGEX applies to keys; PASSWORD_KEY_REGEX applies to keys AND values.
 // The real Relay check also confirms filtered numeric fields become null.

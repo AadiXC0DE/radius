@@ -115,14 +115,20 @@ test('main process resyncs Sentry user context after WorkOS auth changes', () =>
 })
 
 test('unavailable auth keeps the cached diagnostic account and recovers without an auth event', async (t) => {
+  const previous = process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS
+  const diagnosticAccount = { id: 'user_01TESTDIAGNOSTIC0000000000' }
+  process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS = diagnosticAccount.id
   const userData = mkdtempSync(join(tmpdir(), 'sentry-auth-recovery-'))
-  t.after(() => rmSync(userData, { recursive: true, force: true }))
-  const diagUser = { id: 'user_01TESTDIAGNOSTIC0000000000' }
-  writeSentryDiagnosticUser(userData, diagUser)
+  t.after(() => {
+    if (previous === undefined) delete process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS
+    else process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS = previous
+    rmSync(userData, { recursive: true, force: true })
+  })
+  writeSentryDiagnosticUser(userData, diagnosticAccount)
   const retries: Array<{ callback: () => void; delayMs: number; canceled: boolean }> = []
   const users: string[] = []
   let available = false
-  let authSession = workOSSession(diagUser)
+  let authSession = workOSSession(diagnosticAccount)
   const sync = createSentryUserSynchronizer({
     getInstallId: () => 'install_123',
     getWorkOSAuthSession: async () => {
@@ -139,7 +145,7 @@ test('unavailable auth keeps the cached diagnostic account and recovers without 
   })
 
   await sync()
-  assert.deepEqual(readSentryDiagnosticUser(userData), diagUser)
+  assert.deepEqual(readSentryDiagnosticUser(userData), diagnosticAccount)
   assert.deepEqual(users, [])
   assert.equal(retries[0].delayMs, 1_000)
   retries[0].callback()
@@ -148,8 +154,8 @@ test('unavailable auth keeps the cached diagnostic account and recovers without 
   available = true
   retries[1].callback()
   await new Promise(setImmediate)
-  assert.deepEqual(users, [diagUser.id])
-  assert.deepEqual(readSentryDiagnosticUser(userData), diagUser)
+  assert.deepEqual(users, [diagnosticAccount.id])
+  assert.deepEqual(readSentryDiagnosticUser(userData), diagnosticAccount)
 
   available = false
   await sync()
@@ -160,11 +166,11 @@ test('unavailable auth keeps the cached diagnostic account and recovers without 
   await sync()
   assert.equal(staleRetry.canceled, true)
   assert.equal(readSentryDiagnosticUser(userData), null)
-  assert.deepEqual(users, [diagUser.id, 'install_123'])
-  authSession = workOSSession(diagUser)
+  assert.deepEqual(users, [diagnosticAccount.id, 'install_123'])
+  authSession = workOSSession(diagnosticAccount)
   staleRetry.callback()
   await new Promise(setImmediate)
-  assert.deepEqual(users, [diagUser.id, 'install_123'], 'canceled retry cannot re-enable after sign-out')
+  assert.deepEqual(users, [diagnosticAccount.id, 'install_123'], 'canceled retry cannot re-enable after sign-out')
 })
 
 test('a stale failed auth read does not retry after a confirmed account change', async () => {

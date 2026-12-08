@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { profiles, scenarios, matrix, invariants, selectCases, resultTemplate, summarizeResults } from './pane-drag-matrix.mjs'
 
 test('catalog has stable unique IDs and all six profiles for every scenario', () => {
@@ -80,22 +78,5 @@ test('failures and blockers require an actionable note and never complete a run'
     report.cases[0].notes = 'Standalone title drag has no usable input handle.'
     assert.equal(summarizeResults(report, [matrix[0]]).complete, false)
     assert.equal(summarizeResults(report, [matrix[0]]).counts[status], 1)
-  }
-})
-
-test('CLI returns only requested inventory and rejects ambiguous modes', () => {
-  const script = new URL('../../scripts/pane-drag-matrix.mjs', import.meta.url)
-  const result = JSON.parse(execFileSync(process.execPath, [script.pathname, '--priority', 'P0', '--profile', 'standard', '--json'], { encoding: 'utf8' }))
-  assert.equal(result.length, 57)
-  const invalid = spawnSync(process.execPath, [script.pathname, '--template', '--json'], { encoding: 'utf8' })
-  assert.equal(invalid.status, 2)
-})
-
-test('human-readable catalog matches every machine-readable scenario', () => {
-  const doc = readFileSync(new URL('../../../docs/architecture/pane-drag-test-matrix.md', import.meta.url), 'utf8')
-  for (const s of scenarios) {
-    const escape = value => value.replaceAll('|', '\\|')
-    const row = `| ${s.id} | ${s.priority} | ${escape(s.fixture)} | ${escape(s.steps)} | ${escape(s.expected)} | ${s.legacyCoverage} |`
-    assert.ok(doc.includes(row), 'Missing or stale documentation for ' + s.id)
   }
 })

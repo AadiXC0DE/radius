@@ -1,19 +1,30 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { test } from 'node:test'
+import { test as nodeTest } from 'node:test'
 import { createHash } from 'node:crypto'
 import { generateSyncSecret, syncKeyId, decryptSyncMap, encryptSyncMap } from '../../src/main/features/sync/sync-crypto'
 import { editSyncMap, readSyncMap } from '../../src/main/features/sync/sync-model'
 import type { BrowserSyncService } from '../../src/main/features/sync/sync-service'
 import type { SyncAccount } from '../../../website/src/lib/browser-sync-store'
 
+const syncStoreUrl = new URL('../../../website/src/lib/browser-sync-store.ts', import.meta.url)
+const hasSyncStore = existsSync(syncStoreUrl)
 const require = createRequire(import.meta.url)
-const { build } = createRequire(new URL('../../../website/package.json', import.meta.url))('esbuild')
-const { transactSync } = require('../../../website/src/lib/browser-sync-store.ts') as typeof import('../../../website/src/lib/browser-sync-store')
+const { build } = hasSyncStore
+  ? createRequire(new URL('../../../website/package.json', import.meta.url))('esbuild')
+  : { build: null as never }
+const { transactSync } = hasSyncStore
+  ? (require('../../../website/src/lib/browser-sync-store.ts') as typeof import('../../../website/src/lib/browser-sync-store'))
+  : { transactSync: null as never }
+const test: typeof nodeTest = ((name: string, fnOrOpts: unknown, maybeFn?: unknown) =>
+  typeof fnOrOpts === 'function'
+    ? nodeTest(name, { skip: !hasSyncStore && 'Requires private website/ browser-sync-store outside standalone OSS repo' }, fnOrOpts as never)
+    : nodeTest(name, { skip: !hasSyncStore && 'Requires private website/ browser-sync-store outside standalone OSS repo', ...(fnOrOpts as object) }, maybeFn as never)) as typeof nodeTest
 type Timer = { fn: () => void; delay: number }
 type Fixture = { directory: string; user?: string; failedSessionReads?: number; timers: Set<Timer>; keys: Map<string, unknown>; profile: { id: string; name: string; color: string; searchProvider?: { id: string; searchUrlTemplate?: string } } }
 type FixtureBuilder = {

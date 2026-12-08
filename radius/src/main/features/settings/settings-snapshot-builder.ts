@@ -1456,13 +1456,13 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('privacy-data-header', 'Data'),
-            infoRow('share-content-data', 'Share content data to help improve Radius', {
-              description: 'This data will not be tied to your profile',
-              checkboxValue: preferences.shareContentData,
+            infoRow('share-chat-telemetry', 'Use my chats to improve Radius', {
+              description: 'Share agent chat telemetry to help us improve Radius.',
+              checkboxValue: preferences.shareChatTelemetry,
               actionPayload: {
                 type: 'update-preference',
-                key: 'shareContentData',
-                value: !preferences.shareContentData,
+                key: 'shareChatTelemetry',
+                value: !preferences.shareChatTelemetry,
               },
             }),
           ],
@@ -1614,15 +1614,6 @@ export async function buildNativeSettingsSnapshot(
                 type: 'update-preference',
                 key: 'addCoAuthorTrailer',
                 value: !preferences.addCoAuthorTrailer,
-              },
-            }),
-            infoRow('share-chat-telemetry', 'Use my chats to improve Radius', {
-              description: 'Share agent chat telemetry to help us improve Radius.',
-              checkboxValue: preferences.shareChatTelemetry,
-              actionPayload: {
-                type: 'update-preference',
-                key: 'shareChatTelemetry',
-                value: !preferences.shareChatTelemetry,
               },
             }),
             infoRow('completion-sound', 'Agent Completion Sound', {

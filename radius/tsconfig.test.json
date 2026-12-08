@@ -10,7 +10,6 @@
     "jsx": "react-jsx",
     "types": ["node", "react", "react-dom"],
     "paths": {
-      "vitest": ["../website/node_modules/vitest"],
       "@main/*": ["src/main/*"],
       "@preload/*": ["src/preload/*"],
       "@renderer/*": ["src/renderer/*"],
@@ -25,9 +24,6 @@
       "@sandbox-technologies/radius-cli/machines": ["../packages/radius-cli/src/machines-api.ts"],
       "@inspector/chat-agents": ["../packages/chat-agents/src/index.ts"],
       "@inspector/profile-extractor": ["../packages/profile-extractor/src/index.ts"],
-      "@inspector/logger": ["../packages/logger/src/index.ts"],
-      "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
-      "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],
       "@inspector/chat-core/visualization": ["../packages/chat-core/src/visualization.ts"],
       "@inspector/chat-core/composer-keybindings": ["../packages/chat-core/src/composerKeybindings.ts"],

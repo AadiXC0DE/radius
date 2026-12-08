@@ -12,7 +12,7 @@ import {
   type ParsedTabTearOutProbeRun,
 } from '@shared/tabs/tab-tearout-probe-parser'
 
-const TAB_TEAR_OUT_DEBUG_LOG_PATH = '/Users/dev/inspector-monorepo/.cursor/debug-example.log'
+const TAB_TEAR_OUT_DEBUG_LOG_PATH = process.env.RADIUS_TAB_TEAR_OUT_DEBUG_LOG_PATH?.trim() || ''
 const MAX_DEBUG_RUNS = 12
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -104,6 +104,7 @@ function sortRunsNewestFirst(runs: ParsedTabTearOutProbeRun[]): ParsedTabTearOut
 let currentConfig = cloneConfig(DEFAULT_TAB_TEAR_OUT_DEBUG_CONFIG)
 
 export async function getTabTearOutDebugRuns(): Promise<ParsedTabTearOutProbeRun[]> {
+  if (!TAB_TEAR_OUT_DEBUG_LOG_PATH) return []
   try {
     const ndjson = await readFile(TAB_TEAR_OUT_DEBUG_LOG_PATH, 'utf8')
     return sortRunsNewestFirst(parseTabTearOutProbeLogNdjson(ndjson)).slice(0, MAX_DEBUG_RUNS)

@@ -1,36 +1,27 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import test from 'node:test'
+import { electronSourceTest as test, resolveElectronSourcePath } from '../helpers/electron-source.ts'
 
-const repoRoot = join(import.meta.dirname, '../../..')
-const webContentsSourcePath = join(
-  repoRoot,
-  'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+const webContentsSourcePath = resolveElectronSourcePath(
+  'electron/lib/renderer/web-contents/web-contents.ts',
 )
-const contentViewElementSourcePath = join(
-  repoRoot,
-  'electron-dev/src/electron/lib/renderer/content-view/content-view-element.ts',
+const contentViewElementSourcePath = resolveElectronSourcePath(
+  'electron/lib/renderer/content-view/content-view-element.ts',
 )
-const browserWindowSourcePath = join(
-  repoRoot,
-  'electron-dev/src/electron/shell/browser/api/electron_api_browser_window.cc',
+const browserWindowSourcePath = resolveElectronSourcePath(
+  'electron/shell/browser/api/electron_api_browser_window.cc',
 )
-const webContentsHolderSourcePath = join(
-  repoRoot,
-  'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+const webContentsHolderSourcePath = resolveElectronSourcePath(
+  'electron/shell/browser/api/electron_api_web_contents_holder.cc',
 )
-const webAuthnDelegateMacSourcePath = join(
-  repoRoot,
-  'electron-dev/src/electron/shell/browser/webauthn/electron_authenticator_request_delegate_mac.mm',
+const webAuthnDelegateMacSourcePath = resolveElectronSourcePath(
+  'electron/shell/browser/webauthn/electron_authenticator_request_delegate_mac.mm',
 )
-const browserContextSourcePath = join(
-  repoRoot,
-  'electron-dev/src/electron/shell/browser/electron_browser_context.cc',
+const browserContextSourcePath = resolveElectronSourcePath(
+  'electron/shell/browser/electron_browser_context.cc',
 )
-const axPlatformNodeCocoaSourcePath = join(
-  repoRoot,
-  'electron-dev/src/ui/accessibility/platform/ax_platform_node_cocoa.mm',
+const axPlatformNodeCocoaSourcePath = resolveElectronSourcePath(
+  'ui/accessibility/platform/ax_platform_node_cocoa.mm',
 )
 
 test('Electron renderer webContents.getAll reuses existing handles without native rehydration', async () => {

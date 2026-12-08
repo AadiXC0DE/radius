@@ -11,13 +11,21 @@ import {
   withSentryDiagnosticFilter,
 } from '../../src/shared/observability/sentry-diagnostics.ts'
 
-const diagUser = { id: 'user_01TESTDIAGNOSTIC0000000000' }
+const diagnosticAccount = { id: 'user_01TESTDIAGNOSTIC0000000000' }
 
-test('full diagnostics matches only the verified account ID', () => {
-  assert.equal(isFullSentryDiagnosticsUser(diagUser), true)
-  for (const user of [null, undefined, {}, { id: 'Example User' }, { id: diagUser.id.toLowerCase() }, { id: 'other' }]) {
+test('full diagnostics matches only configured account IDs', (t) => {
+  const previous = process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS
+  process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS = diagnosticAccount.id
+  t.after(() => {
+    if (previous === undefined) delete process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS
+    else process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS = previous
+  })
+  assert.equal(isFullSentryDiagnosticsUser(diagnosticAccount), true)
+  for (const user of [null, undefined, {}, { id: 'Example User' }, { id: diagnosticAccount.id.toLowerCase() }, { id: 'other' }]) {
     assert.equal(isFullSentryDiagnosticsUser(user), false)
   }
+  delete process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS
+  assert.equal(isFullSentryDiagnosticsUser(diagnosticAccount), false)
 })
 
 test('diagnostic sampling overrides dropped parents while normal accounts inherit unchanged', () => {
@@ -92,12 +100,18 @@ test('diagnostic lookup failure disables diagnostics and disposed lookups are ig
 })
 
 test('startup state persists only the allowlisted ID and is cleared when the account changes', (t) => {
+  const previous = process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS
+  process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS = diagnosticAccount.id
   const userData = mkdtempSync(join(tmpdir(), 'sentry-diagnostic-state-'))
-  t.after(() => rmSync(userData, { recursive: true, force: true }))
+  t.after(() => {
+    if (previous === undefined) delete process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS
+    else process.env.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS = previous
+    rmSync(userData, { recursive: true, force: true })
+  })
   assert.equal(readSentryDiagnosticUser(userData), null)
-  writeSentryDiagnosticUser(userData, diagUser)
-  assert.deepEqual(readSentryDiagnosticUser(userData), diagUser)
-  assert.deepEqual(JSON.parse(readFileSync(join(userData, 'sentry-diagnostic-user.json'), 'utf8')), diagUser)
+  writeSentryDiagnosticUser(userData, diagnosticAccount)
+  assert.deepEqual(readSentryDiagnosticUser(userData), diagnosticAccount)
+  assert.deepEqual(JSON.parse(readFileSync(join(userData, 'sentry-diagnostic-user.json'), 'utf8')), diagnosticAccount)
   writeSentryDiagnosticUser(userData, { id: 'other' })
   assert.equal(readSentryDiagnosticUser(userData), null)
   writeFileSync(join(userData, 'sentry-diagnostic-user.json'), '{invalid')

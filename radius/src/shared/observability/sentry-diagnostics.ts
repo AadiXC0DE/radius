@@ -8,14 +8,18 @@ export type SentryDiagnosticBridge = {
   onChanged: (callback: (enabled: boolean) => void) => () => void
 }
 
-// Example User: verified against the account identity on ISSUE-0 and
-// Sentry issue. Match the account ID, never a display name/email.
-const FULL_DIAGNOSTICS_USER_IDS: ReadonlySet<string> = new Set([
-  'user_01TESTDIAGNOSTIC0000000000',
-])
+const EMPTY_DIAGNOSTICS_USER_IDS: ReadonlySet<string> = new Set()
+
+// Optional comma-separated account IDs configured via private runtime env
+// (never hardcoded in public source). Match exact account IDs only.
+function getFullDiagnosticsUserIds(): ReadonlySet<string> {
+  const raw = typeof process !== 'undefined' ? process.env?.RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS : undefined
+  if (!raw) return EMPTY_DIAGNOSTICS_USER_IDS
+  return new Set(raw.split(',').map((entry) => entry.trim()).filter(Boolean))
+}
 
 export function isFullSentryDiagnosticsUser(user: { id?: string } | null | undefined): boolean {
-  return typeof user?.id === 'string' && FULL_DIAGNOSTICS_USER_IDS.has(user.id)
+  return typeof user?.id === 'string' && getFullDiagnosticsUserIds().has(user.id)
 }
 
 export function trackSentryDiagnosticState(

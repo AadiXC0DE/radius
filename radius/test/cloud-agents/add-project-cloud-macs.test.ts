@@ -25,7 +25,7 @@ describe('Add Project dialog Cloud Macs integration and clean naming', () => {
     assert.equal(computerKindIn('Cloud Mac 2'), 'cloud')
     assert.equal(computerKindIn('xnulinux'), 'cloud')
     assert.equal(computerKindIn('xnu'), 'cloud')
-    assert.equal(guessComputerKind(['studio-default']), 'studio')
+    assert.equal(guessComputerKind(['workstation-default']), 'studio')
     assert.equal(guessComputerKind(['mini']), 'mini')
   })
 
@@ -33,7 +33,7 @@ describe('Add Project dialog Cloud Macs integration and clean naming', () => {
     const radiusHome = mkdtempSync(path.join(tmpdir(), 'radius-remote-proj-'))
     try {
       const env = { RADIUS_HOME: radiusHome }
-      for (const host of ['Cloud Mac', 'Cloud Mac 2', 'Cloud Mac (4a9c)', 'studio-default', 'build..mac', 'vm_0123456789abcdef01234a9c']) {
+      for (const host of ['Cloud Mac', 'Cloud Mac 2', 'Cloud Mac (4a9c)', 'workstation-default', 'build..mac', 'vm_0123456789abcdef01234a9c']) {
         const project = { host, cwd: '/Users/xnu/work/inspector' }
         const folder = ensureRemoteProjectFolder(project, env)
         assert.equal(remoteProjectPath(project, env), folder)

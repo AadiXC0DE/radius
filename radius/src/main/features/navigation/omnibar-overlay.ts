@@ -26,7 +26,6 @@ import {
   type NativeOmnibarDiagnostics,
   type OmnibarOverlayScope,
   type OmnibarOverlaySelection,
-  type OmnibarOverlaySuggestion,
   type OmnibarOverlayUpdateRequest,
   type OmnibarOverlayShowRequest,
   type OmnibarOverlayShowResponse,
@@ -112,27 +111,6 @@ function hasUsableLegacyAnchorRect(request: OmnibarOverlayShowRequest): boolean 
     Number.isFinite(anchor.height) &&
     anchor.height > 0
   )
-}
-
-function summarizeSuggestionForDebug(
-  suggestion: OmnibarOverlaySuggestion,
-  index: number,
-): Record<string, unknown> {
-  return {
-    index,
-    title: suggestion.title,
-    subtitle: suggestion.subtitle,
-    type: suggestion.type,
-    provider: suggestion.provider,
-    keyword: suggestion.keyword,
-    keywordMode: suggestion.keywordMode,
-    keywordHint: suggestion.keywordHint,
-    keywordPlaceholder: suggestion.keywordPlaceholder,
-    fillIntoEdit: suggestion.fillIntoEdit,
-    inlineAutocompletion: suggestion.inlineAutocompletion,
-    allowedToBeDefaultMatch: suggestion.allowedToBeDefaultMatch,
-    nativeLineIndex: suggestion.nativeLineIndex,
-  }
 }
 
 function sanitizeRequest(
@@ -290,29 +268,11 @@ export function registerOmnibarOverlayHandlers(): void {
         sourceWindow.getContentBounds().width,
         getNativeAppearanceForWindow(sourceWindow),
       )
-      const suggestions = request.suggestions ?? []
-      console.log('[browser-shell:omnibar] show', JSON.stringify({
-        promptId: request.promptId,
-        initialValue: request.initialValue,
-        scope: request.scope?.keyword ?? null,
-        scopeLabel: request.scope?.label ?? null,
-        suggestions: suggestions.length,
-        rows: suggestions.map((suggestion, index) =>
-          summarizeSuggestionForDebug(suggestion, index)),
-      }))
       const sourceWindowId = sourceWindow.id
       const surfaceToken = `omnibar:${request.promptId}`
       const inputHandler = (input: Parameters<Parameters<
         typeof nativeShellBridge.showOmnibox
       >[2]>[0]) => {
-        console.log('[browser-shell:omnibar] input', JSON.stringify({
-          promptId: request.promptId,
-          type: input.type ?? 'input',
-          value: input.value,
-          keywordHintActivated: input.keywordHintActivated === true,
-          preventInlineAutocomplete: input.preventInlineAutocomplete === true,
-          selectedSuggestion: input.selectedSuggestion ?? null,
-        }))
         if (!sourceWindow.isDestroyed()) {
           sourceWindow.webContents.send(OMNIBAR_OVERLAY_INPUT_EVENT, input)
         }
@@ -400,19 +360,6 @@ export function registerOmnibarOverlayHandlers(): void {
     const defaultIndex = sanitizeDefaultIndex(request?.defaultIndex)
     const defaultMatchChanged = request?.defaultMatchChanged !== false
     const appearance = getNativeAppearanceForWindow(sourceWindow)
-    console.log('[browser-shell:omnibar] update', JSON.stringify({
-      promptId,
-      scope: scope?.keyword ?? null,
-      scopeLabel: scope?.label ?? null,
-      suggestions: suggestions.length,
-      selection: selection?.line ?? null,
-      defaultIndex,
-      defaultMatchChanged,
-      appearance,
-      titles: suggestions.map((suggestion) => suggestion.title),
-      rows: suggestions.map((suggestion, index) =>
-        summarizeSuggestionForDebug(suggestion, index)),
-    }))
     return presentationController.submit({
       promptId,
       suggestions,

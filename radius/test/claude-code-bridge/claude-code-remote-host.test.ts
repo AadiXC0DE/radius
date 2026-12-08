@@ -54,12 +54,12 @@ function otherMac(t: test.TestContext): { host: RemoteHost; home: string; root: 
 
 test('hosts come from added Macs plus the environment list, by name', (t) => {
   otherMac(t)
-  const env = { RADIUS_CLAUDE_REMOTE_HOSTS: 'mini, studio=michael@studio.local ,bad name=x, =y' }
+  const env = { RADIUS_CLAUDE_REMOTE_HOSTS: 'mini, studio=dev@studio.local ,bad name=x, =y' }
   assert.deepEqual(listRemoteHosts(env), [
     { name: 'mini', target: 'mini' },
-    { name: 'studio', target: 'michael@studio.local' },
+    { name: 'studio', target: 'dev@studio.local' },
   ])
-  assert.deepEqual(findRemoteHost('studio', env), { name: 'studio', target: 'michael@studio.local' })
+  assert.deepEqual(findRemoteHost('studio', env), { name: 'studio', target: 'dev@studio.local' })
   assert.equal(findRemoteHost('nope', env), null)
 })
 
@@ -146,7 +146,7 @@ test('a transcript and its subagent folder move to the other Mac and back, into 
   utimesSync(join(stale, `${id}.jsonl`), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
 
   await copyTranscript(id, { place: null, claudeHome: localHome, cwd: '/Users/me/my app' }, { place: host, cwd: '/Users/dev/app' })
-  const remoteProject = join(home, '.claude', 'projects', '-Users-m6-app')
+  const remoteProject = join(home, '.claude', 'projects', '-Users-dev-app')
   assert.equal(readFileSync(join(remoteProject, `${id}.jsonl`), 'utf8'), '{"n":1}\n')
   assert.equal(readFileSync(join(remoteProject, id, 'subagents', 'agent-a.jsonl'), 'utf8'), '{"sub":1}\n')
 
@@ -277,7 +277,7 @@ test('a runtime that is already there is held to the pinned checksum, not just t
 test('the attachment folders a transcript refers to are found by name, for every root they were ever under', async (t) => {
   const { host, home } = otherMac(t)
   const id = '11111111-2222-4333-8444-555555555555'
-  const project = join(home, '.claude', 'projects', '-Users-m6-app')
+  const project = join(home, '.claude', 'projects', '-Users-dev-app')
   mkdirSync(project, { recursive: true })
   const localRoot = '/Users/me/Library/Application Support/Radius/chat-attachments'
   const remoteRoot = `${home}/.radius/remote-claude/attachments`
@@ -347,7 +347,7 @@ function sshConfigHome(t: test.TestContext, root: string, config: string): void 
 test('hosts in the ssh config are offered for moves but not otherwise, without Amika aliases or Git forges', (t) => {
   const { root } = otherMac(t)
   sshConfigHome(t, root, [
-    'Host studio-default',
+    'Host workstation-default',
     '  HostName 192.0.2.10',
     '  User runner',
     'Host github.com',
@@ -360,10 +360,10 @@ test('hosts in the ssh config are offered for moves but not otherwise, without A
   ].join('\n'))
   assert.deepEqual(listRemoteHosts({}), [])
   assert.deepEqual(listRemoteHosts({}, { sshConfig: true }), [
-    { name: 'studio-default', target: 'studio-default', user: 'runner', hostname: '192.0.2.10', fromSshConfig: true },
+    { name: 'workstation-default', target: 'workstation-default', user: 'runner', hostname: '192.0.2.10', fromSshConfig: true },
   ])
-  assert.equal(findRemoteHost('studio-default', {}), null)
-  assert.equal(findRemoteHost('studio-default', {}, { sshConfig: true })?.fromSshConfig, true)
+  assert.equal(findRemoteHost('workstation-default', {}), null)
+  assert.equal(findRemoteHost('workstation-default', {}, { sshConfig: true })?.fromSshConfig, true)
 })
 
 test('the first move to an ssh config host adds it with plain ssh, no Radius there, and later moves check it is the same Mac', async (t) => {

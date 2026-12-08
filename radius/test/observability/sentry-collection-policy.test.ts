@@ -25,11 +25,12 @@ test('large and circular diagnostic data is bounded without losing stack identit
   assert.equal(input.user.email, 'private@example.com')
 })
 
-test('logs preserve token measurements but remove credentials and arbitrary tool content', () => {
-  const result = sanitizeSentryLog({ message: 'request Bearer abcdefg', attributes: { inputTokens: 17, cachedTokens: 2, apiKey: 'secret', access_token: 'private-access-token', refresh_token: 'private-refresh-token', client_secret: 'private-client-secret', args: { command: 'private code' }, result: 'private output' } })
+test('logs preserve token measurements but remove credentials, visited URLs, and arbitrary tool content', () => {
+  const result = sanitizeSentryLog({ message: 'request Bearer abcdefg https://private.example/doc/42', attributes: { inputTokens: 17, cachedTokens: 2, url: 'https://private.example/secret', apiKey: 'secret', access_token: 'private-access-token', refresh_token: 'private-refresh-token', client_secret: 'private-client-secret', args: { command: 'private code' }, result: 'private output' } })
   assert.equal(result.attributes?.inputTokens, 17)
   assert.equal(result.attributes?.cachedTokens, 2)
-  assert.doesNotMatch(JSON.stringify(result), /abcdefg|"secret"|private code|private output|private-access-token|private-refresh-token|private-client-secret/)
+  assert.equal(result.attributes?.url, '[Filtered URL]')
+  assert.doesNotMatch(JSON.stringify(result), /abcdefg|"secret"|private\.example|private code|private output|private-access-token|private-refresh-token|private-client-secret/)
   assert.deepEqual(sanitizeDiagnosticData({ count: Infinity }), { count: null })
 })
 

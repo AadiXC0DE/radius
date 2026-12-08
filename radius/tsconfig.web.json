@@ -5,9 +5,6 @@
     "src/renderer/**/*",
     "src/shared/**/*",
     "src/shared/**/*.json",
-    "../release-kit/packages/desktop-updates/src/index.ts",
-    "../release-kit/packages/desktop-updates/src/electron.ts",
-    "../src/electron/npm/index.d.ts",
     "../packages/radius-cli/src/protocol.ts"
   ],
   "compilerOptions": {
@@ -36,8 +33,6 @@
       "@inspector/contracts": ["../packages/contracts/src/index.ts"],
       "@inspector/ghostty-terminal": ["../packages/ghostty-terminal/src/index.ts"],
       "@sandbox-technologies/radius-cli/protocol": ["../packages/radius-cli/src/protocol.ts"],
-      "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
-      "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],
       "@inspector/chat-core/composer-keybindings": ["../packages/chat-core/src/composerKeybindings.ts"],
       "@inspector/chat-core/model-picker": ["../packages/chat-core/src/modelPickerResolver.ts"],

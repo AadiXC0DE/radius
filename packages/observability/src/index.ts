@@ -1,7 +1,25 @@
 /** Shared collection policy. No SDK dependency; usable in Node, Edge and renderers. */
 const PRIVATE_FIELD = /^(?:authorization|cookie|set-cookie|password|secret|client[_-]?secret|credentials|token|(?:access|refresh|id)[_-]?token|api[_-]?key|prompt|response|messageContent|messages|args|arguments|result|stdout|stderr|body|requestBody|responseBody|attachments|code|patch|diff|html|content|text)$/i
+const URL_FIELD = /^(?:url|href|from|to|pageUrl|tabUrl|referrer|referer)$/i
+const FIRST_PARTY_URL_HOST = /^(?:(?:[a-z0-9-]+\.)?radiusbrowser\.com|(?:[a-z0-9-]+\.)?release-kit\.dev)$/i
 const MAX_STRING = 1_024
 const MAX_NODES = 1_500
+
+function isFirstPartyUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol === 'radius:') return true
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    return FIRST_PARTY_URL_HOST.test(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
+function redactThirdPartyUrls(value: string): string {
+  return value.replace(/\bhttps?:\/\/[^\s"'<>)\]]+/gi, (match) =>
+    isFirstPartyUrl(match) ? match : '[Filtered URL]')
+}
 
 /**
  * Event fields keep the 1,024 default. Attachments are not scrubbed by beforeSend, so
@@ -95,7 +113,13 @@ export function sanitizeSentryEvent<T extends DiagnosticEvent>(event: T): T {
   if (event.contexts) result.contexts = sanitizeDiagnosticData(event.contexts) as Record<string, unknown>
   if (event.user) result.user = event.user.id == null ? {} : { id: event.user.id }
   if (event.request) {
-    result.request = { method: event.request.method, url: event.request.url ? redactDiagnosticText(event.request.url.split(/[?#]/)[0]) : undefined }
+    const strippedUrl = event.request.url ? event.request.url.split(/[?#]/)[0] : undefined
+    result.request = {
+      method: event.request.method,
+      url: strippedUrl
+        ? (isFirstPartyUrl(strippedUrl) ? redactDiagnosticText(strippedUrl) : '[Filtered URL]')
+        : undefined,
+    }
   }
   result.breadcrumbs = event.breadcrumbs?.slice(-60).map(crumb => ({
     ...crumb,
@@ -181,8 +205,28 @@ function serializedSize(value: unknown): number {
   try { return new TextEncoder().encode(JSON.stringify(value)).length } catch { return Infinity }
 }
 
+function sanitizeLogAttributes(attributes: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  const sanitized = sanitizeDiagnosticData(attributes) as Record<string, unknown> | undefined
+  if (!sanitized || typeof sanitized !== 'object') return sanitized
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(sanitized)) {
+    if (URL_FIELD.test(key) && typeof value === 'string') {
+      out[key] = isFirstPartyUrl(value) ? value : '[Filtered URL]'
+    } else if (typeof value === 'string') {
+      out[key] = redactThirdPartyUrls(value)
+    } else {
+      out[key] = value
+    }
+  }
+  return out
+}
+
 export function sanitizeSentryLog<T extends { message: string; attributes?: Record<string, unknown> }>(log: T): T {
-  return { ...log, message: redactDiagnosticText(log.message), attributes: sanitizeDiagnosticData(log.attributes) as Record<string, unknown> }
+  return {
+    ...log,
+    message: redactThirdPartyUrls(redactDiagnosticText(log.message)),
+    attributes: sanitizeLogAttributes(log.attributes),
+  }
 }
 
 /**
@@ -191,11 +235,12 @@ export function sanitizeSentryLog<T extends { message: string; attributes?: Reco
  * console arguments (page URLs, prompt requests). Each process needs this hook,
  * because renderer breadcrumbs reach the main scope without passing main's.
  */
-export function sanitizeSentryBreadcrumb<T extends { message?: string; data?: Record<string, unknown> }>(crumb: T): T {
+export function sanitizeSentryBreadcrumb<T extends { category?: string; message?: string; data?: Record<string, unknown> }>(crumb: T): T {
+  const sanitizedData = crumb.data ? sanitizeLogAttributes(crumb.data) : undefined
   return {
     ...crumb,
-    ...(typeof crumb.message === 'string' ? { message: redactDiagnosticText(crumb.message) } : {}),
-    ...(crumb.data ? { data: sanitizeDiagnosticData(crumb.data) as Record<string, unknown> } : {}),
+    ...(typeof crumb.message === 'string' ? { message: redactThirdPartyUrls(redactDiagnosticText(crumb.message)) } : {}),
+    ...(sanitizedData ? { data: sanitizedData } : {}),
   }
 }
 

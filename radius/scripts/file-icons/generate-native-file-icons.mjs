@@ -3,7 +3,7 @@
 // The existing WOFF is byte-identical to VS Code@038fc2b33ba70491390813f5c2facf13c33c4ab9.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,10 +13,23 @@ const root = resolve(directory, '../../..')
 const fontBytes = readFileSync(join(root, 'packages/chat-ui/src/styles/assets/seti.woff'))
 assert.equal(createHash('sha256').update(fontBytes).digest('hex'),
   'b127762058f89b37b08d76185e3b0558f5c28859e39a3840a27cb28b9739d6e2', 'Review mapping when updating Seti')
-// Build-time only: reuse the font parser already installed with the website.
-const require = createRequire(join(root, 'website/package.json'))
-const createFont = require(join(dirname(require.resolve('next/package.json')),
-  'dist/compiled/@next/font/dist/fontkit/index.js')).default
+
+function loadFontkitCreate() {
+  const radiusRequire = createRequire(join(root, 'radius/package.json'))
+  try {
+    const mod = radiusRequire('fontkit')
+    return mod.create ?? mod.default ?? mod
+  } catch {
+    const websitePkg = join(root, 'website/package.json')
+    if (existsSync(websitePkg)) {
+      const websiteRequire = createRequire(websitePkg)
+      return websiteRequire(join(dirname(websiteRequire.resolve('next/package.json')),
+        'dist/compiled/@next/font/dist/fontkit/index.js')).default
+    }
+    throw new Error('Regenerating native file icons requires `fontkit` installed (e.g. `pnpm --dir radius add -D fontkit`).')
+  }
+}
+const createFont = loadFontkitCreate()
 const font = createFont(fontBytes)
 const glyphs = new Map(font.characterSet.map(code => {
   const glyph = font.glyphForCodePoint(code)

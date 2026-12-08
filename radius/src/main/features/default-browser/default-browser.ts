@@ -228,7 +228,7 @@ export function setDefaultBrowser(): SetDefaultBrowserResponse {
 }
 
 export function startDefaultBrowserDebugServer(): void {
-  if (!DEFAULT_BROWSER_DEBUG_PORT || defaultBrowserDebugServer) return
+  if (app.isPackaged || !DEFAULT_BROWSER_DEBUG_PORT || defaultBrowserDebugServer) return
   defaultBrowserDebugServer = createServer((_request, response) => {
     const status = getDefaultBrowserStatus()
     const body = JSON.stringify({

@@ -217,7 +217,6 @@ declare global {
   }
 }
 
-
 export function useLayoutDebug(): void {
   useEffect(() => {
     let initial = false
@@ -234,8 +233,6 @@ export function useLayoutDebug(): void {
 
     window.__toggleLayoutDebug = toggle
     window.__dumpLayoutRects = dumpRects
-
-
 
     const handleKeyDown = (event: KeyboardEvent) => {
       // ⇧⌘L on macOS / Ctrl+Shift+L on win/linux. Distinct from ⌘L

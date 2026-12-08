@@ -68,7 +68,11 @@ test('the pinned Electron runtime emits CPU samples only for the diagnostic acco
   `
   const result = spawnSync(require('electron') as string, ['-e', script], {
     cwd: process.cwd(),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      RADIUS_SENTRY_FULL_DIAGNOSTICS_USER_IDS: 'user_01TESTDIAGNOSTIC0000000000',
+    },
     encoding: 'utf8',
     timeout: 30_000,
   })

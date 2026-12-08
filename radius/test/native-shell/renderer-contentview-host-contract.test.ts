@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 
 function source(relativePath: string): string {
@@ -39,7 +39,10 @@ test('browser panes delegate native ContentView lifetime to a stable window host
   assert.doesNotMatch(browserCell, /onHtmlFullscreenChange=/)
 })
 
-test('native split smoke derives readiness and pane identity without renderer chrome geometry', () => {
+test('native split smoke derives readiness and pane identity without renderer chrome geometry', {
+  skip: !existsSync(new URL('../../scripts/radius-omnibox-parity-virtual-display.mjs', import.meta.url))
+    && 'Virtual-display parity harness script is monorepo-only',
+}, () => {
   const harness = source('scripts/radius-omnibox-parity-virtual-display.mjs')
   const splitStart = harness.indexOf('async function runSplitToolbarSmoke')
   const splitEnd = harness.indexOf('async function runExtensionToolbarSmoke')

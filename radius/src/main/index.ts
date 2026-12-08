@@ -27,9 +27,6 @@ import { nuxLegalDocumentUrl } from '@shared/nux/legal-document'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-// #region DEBUG
-import { appendFileSync } from 'node:fs'
-// #endregion DEBUG
 import { textFileRevision, writeBrowserShellTextFile } from '@main/lib/files/write-text-file'
 import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -896,6 +893,7 @@ import {
   handleWorkOSAuthCallbackUrl,
   getWorkOSAuthSession,
   isWorkOSAuthCallbackUrl,
+  isWorkOSAuthConfigured,
   passwordSignInToWorkOSAuth,
   passwordSignUpToWorkOSAuth,
   registerWorkOSAuthIpcHandlers,
@@ -3897,6 +3895,18 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
   if (action.type === 'start-auth') {
     nativeNuxPendingEmailVerification = null
+    if (!isWorkOSAuthConfigured()) {
+      bridge.updateNuxWindow({
+        phase: 'subscription',
+        accountAuthenticated: true,
+        firstName: '',
+        lastName: '',
+        agentHarnesses: nativeNuxAgentHarnesses(),
+        busy: false,
+        error: '',
+      })
+      return
+    }
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: 'signup',
@@ -5080,9 +5090,11 @@ async function confirmExtensionPermissionRequest(
   sourceWindow: BrowserWindow | null,
   request: ExtensionPermissionRequest,
 ): Promise<boolean> {
-  const autoConfirm = process.env.BROWSER_SHELL_AUTO_CONFIRM_EXTENSION_PERMISSION?.trim()
-  if (autoConfirm === '1') return true
-  if (autoConfirm === '0') return false
+  if (!app.isPackaged) {
+    const autoConfirm = process.env.BROWSER_SHELL_AUTO_CONFIRM_EXTENSION_PERMISSION?.trim()
+    if (autoConfirm === '1') return true
+    if (autoConfirm === '0') return false
+  }
 
   const extensionName = String(request.extensionName || '').trim() || 'This extension'
   const appName = getBrowserDisplayName()
@@ -6635,9 +6647,11 @@ async function confirmInstallExtension(
   sourceWindow: BrowserWindow | null,
   request: BrowserShellExtensionInstallConfirmRequest,
 ): Promise<BrowserShellExtensionInstallConfirmResponse> {
-  const autoConfirm = process.env.BROWSER_SHELL_AUTO_CONFIRM_EXTENSION_INSTALL?.trim()
-  if (autoConfirm === '1') return { install: true }
-  if (autoConfirm === '0') return { install: false }
+  if (!app.isPackaged) {
+    const autoConfirm = process.env.BROWSER_SHELL_AUTO_CONFIRM_EXTENSION_INSTALL?.trim()
+    if (autoConfirm === '1') return { install: true }
+    if (autoConfirm === '0') return { install: false }
+  }
 
   const appName = getBrowserDisplayName()
   return showExtensionInstallDialog(sourceWindow, request, appName)
@@ -6945,7 +6959,7 @@ function registerSettingsHandlers(): void {
   })
 
   ipcMain.handle(BROWSER_SHELL_TEST_FOCUS_WINDOW_CHANNEL, (event) => {
-    if (process.env.BSHELL_TEST_BRIDGE !== '1') return false
+    if (app.isPackaged || process.env.BSHELL_TEST_BRIDGE !== '1') return false
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window || window.isDestroyed()) return false
     app.focus({ steal: true })
@@ -6956,7 +6970,7 @@ function registerSettingsHandlers(): void {
   })
 
   ipcMain.handle(BROWSER_SHELL_TEST_IS_WINDOW_FOCUSED_CHANNEL, (event) => {
-    if (process.env.BSHELL_TEST_BRIDGE !== '1') return false
+    if (app.isPackaged || process.env.BSHELL_TEST_BRIDGE !== '1') return false
     const window = BrowserWindow.fromWebContents(event.sender)
     return Boolean(window && !window.isDestroyed() && window.isFocused())
   })
@@ -6984,32 +6998,6 @@ const browserShellDebugLogEvents: Array<{
   payload: BrowserShellDebugLogPayload
 }> = []
 
-// #region DEBUG
-const BROWSER_SHELL_DEBUG_LOG_PATH =
-  process.env.RADIUS_DEBUG_LOG_PATH?.trim() || join(process.cwd(), '.cursor', 'debug.log')
-const BROWSER_SHELL_DEBUG_LOG_DIR = dirname(BROWSER_SHELL_DEBUG_LOG_PATH)
-
-function appendBrowserShellDebugLogToFile(
-  timestamp: string,
-  payload: BrowserShellDebugLogPayload,
-): void {
-  try {
-    mkdirSync(BROWSER_SHELL_DEBUG_LOG_DIR, { recursive: true })
-    appendFileSync(
-      BROWSER_SHELL_DEBUG_LOG_PATH,
-      `${timestamp} [DEBUG ${payload.hypothesisId}] ${payload.location} ${JSON.stringify({
-        data: payload.data,
-        message: payload.message,
-        runId: payload.runId,
-      })}\n`,
-      'utf8',
-    )
-  } catch {
-    // Debug logging must never affect browser behavior.
-  }
-}
-// #endregion DEBUG
-
 function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void {
   const entry = {
     timestamp: new Date().toISOString(),
@@ -7017,12 +7005,6 @@ function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void 
   }
   browserShellDebugLogEvents.push(entry)
   if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
-  // #region DEBUG
-  appendBrowserShellDebugLogToFile(entry.timestamp, payload)
-  // #endregion DEBUG
-  if (payload.runId.startsWith('omnibox-keyword-label')) {
-    console.log('[browser-shell:omnibar-keyword-debug]', JSON.stringify(entry))
-  }
 }
 
 function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
@@ -7123,7 +7105,7 @@ function registerBrowserShellDebugLogHandlers(): void {
 }
 
 function startBrowserShellDebugLogServer(): void {
-  if (!BROWSER_SHELL_DEBUG_LOG_PORT || browserShellDebugLogServer) return
+  if (app.isPackaged || !BROWSER_SHELL_DEBUG_LOG_PORT || browserShellDebugLogServer) return
   browserShellDebugLogServer = createServer((request, response) => {
     const url = new URL(request.url ?? '/', `http://${request.headers.host ?? '127.0.0.1'}`)
     if (url.pathname === '/clear') {
@@ -7218,7 +7200,7 @@ function registerPagePopupHandlers(): void {
   ipcMain.handle(
     PAGE_POPUP_OPEN_TEST_BROWSER_WINDOW_CHANNEL,
     (event): BrowserShellOpenPagePopupWindowResponse => {
-      if (process.env.BSHELL_TEST_BRIDGE !== '1') {
+      if (app.isPackaged || process.env.BSHELL_TEST_BRIDGE !== '1') {
         return { opened: false, error: 'test-bridge-disabled' }
       }
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)

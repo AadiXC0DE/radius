@@ -32,13 +32,13 @@ test('a reported import failure never carries imported content or paths', () => 
   const parse = settingsImportFailureError(thrown, ['/Users/someone'])
   assert.equal(parse.name, 'SyntaxError')
   assert.equal(parse.message, 'Imported data could not be parsed.')
-  assert.doesNotMatch(`${parse.message}\n${parse.stack}`, /private|TOP_SECRET|Private page/)
+  assert.doesNotMatch(`${parse.message}\n${parse.stack}`, /private\.invalid|TOP_SECRET|Private page/)
   assert.match(parse.stack!, /\n\s+at /, 'code locations are kept')
 
   const quoted = Object.assign(new Error(`Unexpected value "${secret}" in 'Private page title' at /Users/someone/Library/History, see ${secret}`), { code: 'ERR_SYNTHETIC' })
   const safe = settingsImportFailureError(quoted, ['/Users/someone'])
   assert.equal(safe.message, 'Unexpected value <text> in <text> at <path>/Library/History, see <url> [ERR_SYNTHETIC]')
-  assert.doesNotMatch(`${safe.message}\n${safe.stack}`, /private|TOP_SECRET|Private page|someone/)
+  assert.doesNotMatch(`${safe.message}\n${safe.stack}`, /private\.invalid|TOP_SECRET|Private page|someone/)
 
   assert.equal(settingsImportFailureError(new Error('Truncated "Private page tit')).message, 'Truncated <text>')
   assert.equal(settingsImportFailureError(`ENOENT ${secret}`).message, 'ENOENT <url>')

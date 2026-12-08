@@ -99,10 +99,10 @@ test('preparePiPrompt summarizes and truncates internal diff tab URLs in browser
       diffContent: 'diff --git a/secret b/secret',
     },
   ]))
-  const turnDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/Users/dev/Desktop/inspector-root/inspector')}&projectLabel=inspector&turnId=turn-2f109bbf-5e30-47de-b50d-5ab0201ffd19&turnFiles=${longTurnFiles}`
+  const turnDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/Users/dev/projects/sample-repo')}&projectLabel=sample-repo&turnId=turn-00000000-0000-4000-8000-000000000001&turnFiles=${longTurnFiles}`
   const branchDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/tmp/agentPasswordAutofill')}&projectLabel=agentPasswordAutofill&mode=branch&baseBranch=main`
-  const stagedDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/tmp/inspector')}&projectLabel=inspector&mode=staged`
-  const unstagedDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/tmp/inspector')}&projectLabel=inspector&mode=unstaged`
+  const stagedDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/tmp/sample-repo')}&projectLabel=sample-repo&mode=staged`
+  const unstagedDiffUrl = `radius://diffs/?projectPath=${encodeURIComponent('/tmp/sample-repo')}&projectLabel=sample-repo&mode=unstaged`
   const request: BrowserShellChatStartRequest = {
     ...BASE_REQUEST,
     context: {
@@ -119,14 +119,14 @@ test('preparePiPrompt summarizes and truncates internal diff tab URLs in browser
   const prepared = await preparePiPrompt(request, '/tmp/root')
   assert.ok(prepared)
   const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
-  assert.match(text, /Diffs: worktree=inspector, mode=last turn, turn=turn-2f109bbf/)
+  assert.match(text, /Diffs: worktree=sample-repo, mode=last turn, turn=turn-00000000/)
   assert.match(text, /\[truncated\]/)
   assert.doesNotMatch(text, /hidden prompt payload/)
   assert.doesNotMatch(text, /logomark-blue\.svg/)
   assert.doesNotMatch(text, /chrome-extension:\/\/extension\/pages\/diffs\/index\.html/)
   assert.match(text, /Diffs: worktree=agentPasswordAutofill, mode=branch, branch=main/)
-  assert.match(text, /Diffs: worktree=inspector, mode=staged/)
-  assert.match(text, /Diffs: worktree=inspector, mode=unstaged/)
+  assert.match(text, /Diffs: worktree=sample-repo, mode=staged/)
+  assert.match(text, /Diffs: worktree=sample-repo, mode=unstaged/)
   assert.match(text, /\[tabId: 105\]/)
   assert.match(text, /\[tabId: 106\]/)
   assert.match(text, /\[tabId: 107\]/)
@@ -186,7 +186,7 @@ test('preparePiPrompt anchors side mode to attached internal Radius pages', asyn
       ],
       openBrowserTabs: [
         { tabId: 'tab:103', title: 'Chat', url: 'radius://chat/' },
-        { tabId: 'tab:201', title: 'example on X', url: 'https://x.com/example' },
+        { tabId: 'tab:201', title: 'Example on X', url: 'https://x.com/example' },
       ],
     },
     request: {
@@ -224,7 +224,7 @@ test('preparePiPrompt anchors side mode to attached internal Radius pages', asyn
   assert.match(text, /Focused visible tab:/)
   assert.match(text, /Chat \(radius:\/\/chat\/\)/)
   assert.match(text, /\[Other Browser Tabs Available\]/)
-  assert.match(text, /example on X \(https:\/\/x\.com\/example\)/)
+  assert.match(text, /Example on X \(https:\/\/x\.com\/example\)/)
 })
 
 test('preparePiPrompt emits attached Radius chat page messages when present', async () => {

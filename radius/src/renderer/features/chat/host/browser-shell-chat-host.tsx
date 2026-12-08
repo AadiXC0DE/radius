@@ -88,12 +88,8 @@ export type {
 
 export type { BrowserShellHostBrowserTab } from './browser-shell-chat-host-state'
 
-function logChatTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
-  console.info('[browser-shell:chat-title-debug]', JSON.stringify({
-    stage,
-    atMs: Date.now(),
-    ...detail,
-  }))
+function logChatTitleDebug(_stage: string, _detail: Record<string, unknown> = {}): void {
+  // Intentionally disabled so conversation titles are not printed to renderer logs.
 }
 
 export type {
