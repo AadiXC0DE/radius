@@ -6,7 +6,7 @@
 
 <h1 align="center">Radius Browser</h1>
 
-<p align="center">The macOS browser built for coding agents.</p>
+<p align="center">The super app for work.</p>
 
 <p align="center">
   <a href="https://github.com/sandbox-technologies/radius/stargazers"><img src="https://img.shields.io/github/stars/sandbox-technologies/radius?style=flat&logo=github" alt="GitHub stars" /></a>
