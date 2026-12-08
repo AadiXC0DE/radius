@@ -36,7 +36,13 @@ Radius pairs Chromium with a native Swift and AppKit macOS shell, an embedded Gh
 
 ### Desktop App (macOS)
 
-Download for [Apple Silicon](https://radiusbrowser.com/download/latest/darwin/arm64) or [Intel](https://radiusbrowser.com/download/latest/darwin/x64).
+Install with Homebrew (includes the `radius` CLI):
+
+```bash
+brew install --cask sandbox-technologies/tap/radius
+```
+
+Or download directly for [Apple Silicon](https://radiusbrowser.com/download/latest/darwin/arm64) or [Intel](https://radiusbrowser.com/download/latest/darwin/x64).
 
 ### CLI (`radius`)
 
