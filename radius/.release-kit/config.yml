@@ -53,6 +53,8 @@ jobs:
       preview:
         arch:
           - arm64
+    secrets:
+      - RADIUS_BRAND_OVERLAY_TGZ_B64
     steps:
       - name: Install workspace dependencies
         timeoutMinutes: 20
@@ -62,6 +64,16 @@ jobs:
       - name: Ensure Radius Electron package
         timeoutMinutes: 15
         run: node ./scripts/ensure-electron.cjs
+
+      - name: Apply optional brand font overlay
+        timeoutMinutes: 5
+        run: |
+          if [ -n "${RADIUS_BRAND_OVERLAY_TGZ_B64:-}" ]; then
+            printf '%s' "$RADIUS_BRAND_OVERLAY_TGZ_B64" | base64 -d | tar -xzf - -C ..
+            mkdir -p assets/brand/fonts/fk
+            cp -f ../packages/brand/src/fonts/fk/*.otf assets/brand/fonts/fk/
+            echo "[release-kit] applied brand font overlay"
+          fi
 
       - name: Build and package Radius
         timeoutMinutes: 60
