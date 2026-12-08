@@ -24,7 +24,7 @@
     "stage:radius-cli-runtime": "node ./scripts/stage-radius-cli-runtime.mjs",
     "stage:radius-cli-runtime:workspace": "node ./scripts/stage-radius-cli-runtime.mjs --source workspace",
     "stage:radius-cli-runtime:npm": "node ./scripts/stage-radius-cli-runtime.mjs --source npm",
-    "build:mac:unsigned": "pnpm build:app && electron-builder --mac --publish never -c.mac.identity=null -c.dmg.sign=false",
+    "build:mac:unsigned": "node ./scripts/ensure-electron.cjs && pnpm build:app && electron-builder --mac --publish never -c.mac.identity=null -c.dmg.sign=false",
     "build:native:addons": "node ./scripts/rebuild-native-addons.cjs",
     "build:internal-pages": "node ./scripts/build-internal-pages.cjs",
     "build:radius-webui-resources": "node ./scripts/build-radius-webui-resources.cjs",
