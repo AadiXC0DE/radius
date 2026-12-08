@@ -4,9 +4,7 @@
 <img src="./.github/assets/readme-hero.gif" width="880" alt="Radius Browser: an agent checks Sentry and GitHub, then updates the incident notes" />
 </a>
 
-### Radius
-
-The super-app for work
+### Radius: the super-app for work
 
 <p>
   <strong><a href="https://radiusbrowser.com/download/latest/darwin/arm64">Download Radius</a></strong> &nbsp;&middot;&nbsp; <strong><a href="https://radiusbrowser.com/docs">Read the docs &rarr;</a></strong>
