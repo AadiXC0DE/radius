@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://radiusbrowser.com">
-    <img src="./packages/brand/src/assets/logos/logomark.png" width="76" height="76" alt="Radius Browser" />
+    <img src="./radius/assets/app-icons/cobalt.png" width="84" height="84" alt="Radius Browser" />
   </a>
 </p>
 
