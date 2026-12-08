@@ -2,13 +2,13 @@
 
 ## Prerequisites
 
-- **macOS** (Apple Silicon recommended; Radius uses native AppKit/Swift addons in `radius/native/`)
+- **macOS** (Apple Silicon recommended)
 - **Xcode Command Line Tools** (`xcode-select --install`)
 - **Node.js** 22+
 - **pnpm** 10.24+ (`corepack enable` or `brew install pnpm`)
-- **clang-format** (optional, required for `pnpm lint:native`)
+- **clang-format** (optional, for `pnpm lint:native`)
 
-## First Checkout
+## Quickstart
 
 ```bash
 git clone https://github.com/sandbox-technologies/radius.git
@@ -17,68 +17,61 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` builds the workspace CLI, agent manifests, native macOS addons, internal pages, and extensions automatically, then launches Radius in **local-first mode**:
+`pnpm dev` prepares the workspace CLI, agent manifests, native macOS addons, internal pages, and extensions, then launches Radius. Connect any coding agent you already have installed (`claude`, `codex`, `cursor`) or configure API keys in Settings.
 
-- No `.env` file, backend server, or account sign-in is required.
-- Hosted WorkOS auth, device sync, cloud agents, crash reporting (Sentry), and analytics are all **off by default**.
-- Sign in directly to any coding agent you already have installed (`claude`, `codex`, `cursor`, or BYOK API keys in Settings).
-
-## Common Commands
-
-Run from the repository root unless noted:
+## Commands
 
 | Task | Command |
 | --- | --- |
 | Install dependencies | `pnpm install` |
-| Start Radius in dev mode | `pnpm dev` |
-| Production bundle (zero env) | `cd radius && pnpm generate:agent-harness-manifests && pnpm build:radius-cli && pnpm exec electron-vite build` |
-| Unsigned local macOS `.dmg` | `cd radius && pnpm build:mac:unsigned` |
+| Run in dev mode | `pnpm dev` |
+| Build app bundle | `cd radius && pnpm build:app` |
+| Package unsigned macOS `.app` / `.dmg` | `cd radius && pnpm build:mac:unsigned` |
 | ESLint | `cd radius && pnpm lint:eslint` |
-| Native Obj-C++/Swift lint + build | `cd radius && pnpm lint:native` |
-| Unit tests (observability & OSS defaults) | `cd radius && pnpm test:observability && pnpm exec tsx --tsconfig tsconfig.test.json --test test/oss/default-off.test.ts` |
-| Full Radius test runner | `cd radius && pnpm test` |
+| Native Obj-C++ / Swift lint & build | `cd radius && pnpm lint:native` |
+| Rebuild native addons | `cd radius && pnpm build:native:addons` |
+| Run unit test suites | `cd radius && pnpm test` |
+| Run chat-surface Vitest suite | `cd radius && pnpm test:chat-surface` |
 | Docs dev server | `pnpm docs:dev` |
 
 ## Native macOS Addons (`radius/native/`)
 
-Radius's native macOS UI modules (native sidebar, omnibox, split viewports, settings window, popovers, dock integration) live under `radius/native/macos-*` and compile via `node-gyp` / SwiftPM:
+Native UI modules (sidebar, omnibox, split viewports, settings window, popovers, dock integration) live under `radius/native/macos-*` and compile via `node-gyp` and SwiftPM:
 
 ```bash
 cd radius
 pnpm build:native:addons
 ```
 
-See [radius/native/README.md](./radius/native/README.md) for `clang-format`, `clangd` compile flags (`pnpm native:clangd`), and ABI smoke testing.
+See [radius/native/README.md](./radius/native/README.md) for `clangd` compile flags (`pnpm native:clangd`) and native testing.
 
-## Optional Environment Variables
+## Environment Variables
 
-Local development needs zero environment variables. Optional flags for testing or custom deployments:
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `RADIUS_TELEMETRY_DISABLED` | `1` in CI/tests | Force-disables all outbound telemetry & update checks |
-| `RADIUS_ELECTRON_EXEC_PATH` | installed `@sandbox-technologies/electron` | Override the Electron binary path (e.g. a local fork build) |
-| `RADIUS_BROWSER_SENTRY_DSN` | `""` (off) | Opt-in Sentry DSN for custom builds |
-| `RADIUS_CLOUD_AGENTS_URL` | unset (off) | Opt-in cloud agents control plane URL |
+| Variable | Purpose |
+| --- | --- |
+| `RADIUS_TELEMETRY_DISABLED=1` | Disables outbound telemetry and update checks |
+| `RADIUS_ELECTRON_EXEC_PATH` | Override the Electron binary path (for example, a local Electron build) |
+| `RADIUS_BROWSER_SENTRY_DSN` | Custom Sentry DSN for self-built distributions |
+| `RADIUS_CLOUD_AGENTS_URL` | Custom cloud-agents control plane URL |
 
 ## Repository Layout
 
 ```text
 radius/
-├── radius/              Main desktop app (Electron main, preload, renderer, native macOS addons)
+├── radius/              Desktop app (Electron main, preload, renderer, native macOS addons)
 ├── packages/
-│   ├── brand/           Design tokens, CSS variables, open fonts (DM Sans, DM Mono), logos
+│   ├── brand/           Design tokens, CSS variables, fonts, logos
 │   ├── brand-icons/     Provider & model SVG glyphs
-│   ├── chat-core/       Canonical agent event stream & turn state machine
-│   ├── chat-ui/         Shared transcript, composer, and tool rendering components
+│   ├── chat-core/       Agent event stream & turn state machine
+│   ├── chat-ui/         Transcript, composer, and tool rendering components
 │   ├── chat-agents/     Agent runtime helpers
 │   ├── contracts/       Shared IPC & domain schemas
-│   ├── ghostty-terminal/ Ghostty WASM terminal integration
+│   ├── ghostty-terminal/ Ghostty WASM terminal engine
 │   ├── logger/          Structured logger
-│   ├── observability/   Event/breadcrumb sanitization helpers
+│   ├── observability/   Event & breadcrumb sanitization helpers
 │   ├── profile-extractor/ Browser profile & bookmark/history/password readers
 │   ├── radius-cli/      CLI binary & automation protocol
 │   └── ui/              Shared React primitives
-├── docs/                Mintlify CLI & project settings docs
+├── docs/                Mintlify CLI & project-settings docs
 └── patches/             pnpm dependency patches
 ```
