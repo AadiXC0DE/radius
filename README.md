@@ -36,7 +36,13 @@ Radius pairs Chromium with a native Swift and AppKit macOS shell, an embedded Gh
 
 ### Desktop App (macOS)
 
-Install with Homebrew (includes the `radius` CLI):
+Install with `curl` (no `sudo` required, includes the `radius` CLI):
+
+```bash
+curl -fsSL https://radiusbrowser.com/install.sh | sh
+```
+
+Or install with Homebrew:
 
 ```bash
 brew install --cask sandbox-technologies/tap/radius
@@ -53,6 +59,40 @@ npx @sandbox-technologies/radius-cli --help
 ```
 
 See the [CLI documentation](./docs/introduction.mdx) for commands and examples.
+
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Cmd+T` | New tab |
+| `Cmd+N` | New tab in active group |
+| `Cmd+Opt+N` | New Git worktree for current project |
+| `Cmd+W` | Close tab |
+| `Cmd+Shift+T` | Reopen closed tab |
+| `Cmd+D` | Split tab right |
+| `Cmd+Shift+D` | Split tab down |
+| `Cmd+\` | Split tab menu |
+| `Ctrl+Opt+Left` / `Right` | Focus previous / next split pane |
+| `Cmd+J` | Split terminal down |
+| `Cmd+Shift+E` | Chat with current page |
+| `Cmd+E` | Focus chat input (or site settings on web tabs) |
+| `Cmd+O` | Open project folder |
+| `Cmd+S` | Toggle sidebar |
+| `Cmd+L` | Focus address bar |
+| `Cmd+Shift+P` | Open Actions palette |
+| `Cmd+Shift+A` | Search tabs |
+| `Cmd+Shift+[` / `]` | Previous / next tab |
+| `Cmd+1` – `Cmd+9` | Switch to tab 1–8 / last tab |
+| `Cmd+Opt+Left` / `Right` | Previous / next Space |
+| `Ctrl+1` – `Ctrl+9` | Switch to Space 1–9 |
+| `Cmd+[` / `]` | Back / forward |
+| `Cmd+R` / `Cmd+Shift+R` | Reload / force reload |
+| `Cmd+F` | Find in page |
+| `Cmd+Opt+I` | Toggle Developer Tools |
+| `Cmd+,` | Settings |
+| `Cmd+Shift+/` | All keyboard shortcuts |
+
+All shortcuts can be customized in **Settings → Shortcuts** or `config.toml`.
 
 ## Build from Source
 
@@ -84,13 +124,20 @@ radius/
 └── docs/                        CLI and project-settings documentation
 ```
 
+## Telemetry
+
+Builds from source have all telemetry, crash reporting, and update checks **off by default**.
+
+Official signed releases from [radiusbrowser.com](https://radiusbrowser.com) collect basic usage metrics and crash reports so we can catch regressions and see which features get used. We never collect visited URLs, page contents, search queries, files, or credentials, and sharing chat transcripts to help improve Radius is **off by default** (opt-in under **Settings → Privacy**).
+
+To turn off all telemetry and update checks in any build, set `RADIUS_TELEMETRY_DISABLED=1`.
+
 ## Contributing
 
 Bug fixes and focused improvements are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request.
 
 - **Docs:** [radiusbrowser.com/docs](https://radiusbrowser.com/docs)
 - **Community:** [Discord](https://discord.gg/tJ5JAryCWK) · [X (@radius_browser)](https://x.com/radius_browser) · [GitHub Discussions](https://github.com/sandbox-technologies/radius/discussions)
-- **Privacy & Telemetry:** [TELEMETRY.md](./TELEMETRY.md)
 - **Security:** [SECURITY.md](./SECURITY.md)
 
 ## License
