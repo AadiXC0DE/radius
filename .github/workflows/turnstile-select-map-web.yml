@@ -99,14 +99,16 @@ jobs:
           rm -rf "$RUNNER_TEMP/turnstile-select-coverage"
       - name: Build the Turnstile Select map
         working-directory: "."
+        shell: bash
         run: |
+          include_args=()
+          while IFS= read -r pattern; do
+            include_args+=(--include "$pattern")
+          done < <(pnpm --dir radius exec tsx -e "import cfg from './test/chat-surface/vitest.config.mjs'; for (const p of cfg.test.include) console.log(p)")
           $RUNNER_TEMP/turnstile-select/node_modules/.bin/tu-select-js map \
             --out turnstile-map.json \
             --tsconfig radius/tsconfig.test.json \
-            --include 'radius/test/chat-surface/*.test.{ts,tsx}' \
-            --include 'radius/test/terminal/terminal-tabs-header.test.tsx' \
-            --include 'packages/chat-ui/src/**/__tests__/*.test.{ts,tsx}' \
-            --include 'packages/chat-core/src/__tests__/*.test.ts' \
+            "${include_args[@]}" \
             --coverage-dir "$RUNNER_TEMP/turnstile-select-coverage"
         env:
           TURNSTILE_SELECT_URL: https://select.withturnstile.com
