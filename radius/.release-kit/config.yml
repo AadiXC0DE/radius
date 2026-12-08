@@ -1,0 +1,122 @@
+schemaVersion: 2
+
+app:
+  root: radius
+  versionFiles:
+    - package.json
+  sources:
+    include:
+      - radius/**
+      - packages/{brand,brand-icons,chat-agents,chat-core,chat-ui,contracts,ghostty-terminal,logger,observability,profile-extractor,radius-cli,ui}/**
+      - patches/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .npmrc
+      - Makefile
+    exclude:
+      - radius/{test,docs,specs}/**
+      - radius/ATTEMPTS.md
+      - radius/tsconfig.test.json
+      - packages/*/{test,docs}/**
+      - "**/__tests__/**"
+      - "**/*.test.{ts,tsx,mts,cts,js,mjs,cjs}"
+
+runtime:
+  node: "22"
+  pnpm: "10.24.0"
+
+env:
+  required:
+    - MAIN_VITE_WORKOS_CLIENT_ID
+    - MAIN_VITE_INSPECTOR_API_BASE_URL
+
+updateContract:
+  macos:
+    productName: Radius
+    bundleId: com.inspector.radiusbrowser
+    distDir: dist
+
+jobs:
+  build:
+    trigger: candidate
+    matrix:
+      platform:
+        - darwin
+      arch:
+        - arm64
+        - x64
+    laneMatrix:
+      nightly:
+        arch:
+          - arm64
+      preview:
+        arch:
+          - arm64
+    secrets:
+      - SENTRY_AUTH_TOKEN
+    steps:
+      - name: Install workspace dependencies
+        timeoutMinutes: 20
+        run: |
+          pnpm install --frozen-lockfile --os=darwin --cpu=arm64 --cpu=x64
+
+      - name: Ensure Radius Electron package
+        timeoutMinutes: 15
+        run: node ./scripts/ensure-electron.cjs
+
+      - name: Build and package Radius
+        timeoutMinutes: 60
+        run: |
+          export NODE_OPTIONS="--max-old-space-size=8192${NODE_OPTIONS:+ $NODE_OPTIONS}"
+          RAMPART_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/radius-rampart-logs.XXXXXX")"
+          RAMPART_PID=""
+          cleanup_background_work() {
+            if [ -n "${RAMPART_PID:-}" ]; then kill "$RAMPART_PID" 2>/dev/null || true; fi
+            rm -rf "$RAMPART_LOG_DIR"
+          }
+          trap cleanup_background_work EXIT
+          start_rampart_suite() {
+            suite="$1"; shift
+            "$@" > "$RAMPART_LOG_DIR/$suite.log" 2>&1 &
+            RAMPART_PID="$!"
+          }
+          finish_rampart_suite() {
+            suite="$1"; shift
+            status=0
+            wait "$RAMPART_PID" || status="$?"
+            RAMPART_PID=""
+            cat "$RAMPART_LOG_DIR/$suite.log"
+            if [ "$status" -ne 0 ]; then
+              echo "[release-kit] Rampart $suite suite failed with exit $status beside other work; rerunning it alone: $*" >&2
+              "$@"
+            fi
+          }
+          start_rampart_suite source pnpm test:rampart
+          RADIUS_CLI_STAGE_SOURCE=workspace pnpm run build:app
+          node --test test/packaging/sandboxed-preload-bundles.test.mjs
+          retry_release_step() { attempts="$1"; shift; delay=20; count=1; until "$@"; do status="$?"; if [ "$count" -ge "$attempts" ]; then return "$status"; fi; echo "[release-kit] command failed with exit $status (attempt $count/$attempts); retrying in ${delay}s: $*" >&2; sleep "$delay"; count=$((count + 1)); delay=$((delay * 2)); done; }
+          retry_release_step 3 pnpm exec electron-builder --mac --"${RELEASE_KIT_MATRIX_ARCH}" --publish never --config.forceCodeSigning=true --config.compression=store
+          if [ -n "${RELEASE_KIT_PACKAGED_APP_READY_FILE:-}" ]; then : > "$RELEASE_KIT_PACKAGED_APP_READY_FILE"; fi
+          finish_rampart_suite source pnpm test:rampart
+          APP_OUT_DIR=dist/mac
+          if [ "${RELEASE_KIT_MATRIX_ARCH}" = "arm64" ]; then APP_OUT_DIR=dist/mac-arm64; fi
+          pnpm verify:packaged-runtime "$APP_OUT_DIR" --arch "${RELEASE_KIT_MATRIX_ARCH}"
+          pnpm verify:packaged-rampart "$APP_OUT_DIR/Radius.app"
+          node scripts/verify-packaged-icon-assets.mjs "$APP_OUT_DIR"
+    artifacts:
+      - dist/*.dmg
+      - dist/*.zip
+      - dist/*.blockmap
+      - dist/*.yml
+      - dist/*.json
+
+  promote:
+    trigger: promotion
+    needs:
+      - build
+    steps:
+      - name: Verify staged release artifacts
+        run: |
+          test "$(find .release-kit/artifacts/build -type f | wc -l | tr -d ' ')" -gt 0
+          find .release-kit/artifacts/build -type f -print
