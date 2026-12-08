@@ -11,10 +11,10 @@
 <p align="center">
   <a href="https://github.com/sandbox-technologies/radius/stargazers"><img src="https://img.shields.io/github/stars/sandbox-technologies/radius?style=flat&logo=github" alt="GitHub stars" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat" alt="MIT License" /></a>
-  <a href="https://radiusbrowser.com/discord"><img src="https://img.shields.io/badge/Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
-  <a href="https://x.com/radiusbrowser"><img src="https://img.shields.io/badge/X-000000?style=flat&logo=x&logoColor=white" alt="X" /></a>
+  <a href="https://discord.gg/tJ5JAryCWK"><img src="https://img.shields.io/badge/Discord-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
+  <a href="https://x.com/radius_browser"><img src="https://img.shields.io/badge/X-000000?style=flat&logo=x&logoColor=white" alt="X" /></a>
   <a href="https://radiusbrowser.com/docs"><img src="https://img.shields.io/badge/Docs-radiusbrowser.com-2563EB?style=flat" alt="Docs" /></a>
-  <a href="https://radiusbrowser.com/download"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-0071E3?style=flat&logo=apple&logoColor=white" alt="Download for macOS" /></a>
+  <a href="https://radiusbrowser.com/download/latest/darwin/arm64"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-0071E3?style=flat&logo=apple&logoColor=white" alt="Download for macOS" /></a>
 </p>
 
 Radius pairs Chromium with a native Swift and AppKit macOS shell, an embedded Ghostty terminal, isolated Git worktrees, and built-in support for Claude Code, Codex, Cursor, and Pi — so your browser, terminals, diffs, and agents live in one window.
@@ -32,7 +32,7 @@ Radius pairs Chromium with a native Swift and AppKit macOS shell, an embedded Gh
 
 ### Desktop App (macOS)
 
-Download the macOS app at [radiusbrowser.com/download](https://radiusbrowser.com/download).
+Download for [Apple Silicon](https://radiusbrowser.com/download/latest/darwin/arm64) or [Intel](https://radiusbrowser.com/download/latest/darwin/x64).
 
 ### CLI (`radius`)
 
@@ -79,7 +79,7 @@ radius/
 Bug fixes and focused improvements are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request.
 
 - **Docs:** [radiusbrowser.com/docs](https://radiusbrowser.com/docs)
-- **Community:** [Discord](https://radiusbrowser.com/discord) · [X (@radiusbrowser)](https://x.com/radiusbrowser) · [GitHub Discussions](https://github.com/sandbox-technologies/radius/discussions)
+- **Community:** [Discord](https://discord.gg/tJ5JAryCWK) · [X (@radius_browser)](https://x.com/radius_browser) · [GitHub Discussions](https://github.com/sandbox-technologies/radius/discussions)
 - **Privacy & Telemetry:** [TELEMETRY.md](./TELEMETRY.md)
 - **Security:** [SECURITY.md](./SECURITY.md)
 
