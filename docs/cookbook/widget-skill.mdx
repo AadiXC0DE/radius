@@ -1,0 +1,244 @@
+---
+title: "Visualize a code change in 3D"
+description: "Create a /code-map skill that turns the current change and its connected systems into an interactive Three.js artifact."
+---
+
+Use a Radius skill to turn the current Git change into an interactive 3D map.
+The skill inspects changed files and their immediate relationships, generates a
+[Three.js](https://threejs.org/) artifact, and opens it beside Radius Chat.
+
+The visualization is a navigable explanation of the change: what changed,
+which modules connect to it, where tests sit, and which parts of the system may
+be affected.
+
+<Prompt
+  description={"**Adapt this recipe to your project**  \nCopy a ready-to-use prompt for your coding agent."}
+  icon="sparkles"
+  iconType="solid"
+  actions={["copy"]}
+>
+Adapt this recipe to the currently selected project:
+https://radiusbrowser.com/docs/cookbook/widget-skill
+
+If ~/.radius/skills/code-map/SKILL.md does not exist, create it and any missing
+directories. If it exists, update that skill without replacing unrelated
+personal skills. If project metadata is unavailable, keep the recipe's generic
+analysis rules and continue rather than stopping.
+
+Do not search outside the selected project except for the personal skill path.
+Do not modify application source or dependencies, invoke the skill, generate an
+artifact, or open tabs. Validate the skill file, then summarize the changes and
+any generic defaults you kept.
+</Prompt>
+
+## What you'll build
+
+After you send:
+
+```text
+/code-map Visualize the current code change and the systems it affects.
+```
+
+Radius opens the generated artifact beside the conversation:
+
+```text
+┌─────────────────────────────┬─────────────────────────────┐
+│ Radius Chat                 │ 3D code map                 │
+│                             │                             │
+│ Ask about the change…       │ Changed files, systems,     │
+│                             │ tests, and relationships    │
+└─────────────────────────────┴─────────────────────────────┘
+```
+
+Changed files sit at the center of the scene. Connected modules, entry points,
+services, and tests form surrounding layers. Select a node to see why it is
+present and how it relates to the change.
+
+## Install the skill
+
+Radius loads personal skills from `~/.radius/skills`. Create a skill named
+`code-map`:
+
+```bash
+mkdir -p ~/.radius/skills/code-map
+```
+
+Save the following exact content as `~/.radius/skills/code-map/SKILL.md`:
+
+````md
+---
+name: code-map
+description: Visualize the current code change and its connected systems as an interactive Three.js artifact.
+---
+
+# Code map
+
+Create an interactive Three.js visualization of the current Git change and open
+it beside the current Radius chat.
+
+## Requirements
+
+1. Require `RADIUS_WORKSPACE_PATH` and `RADIUS_TAB_ID`. If either is missing,
+   explain that this skill must run from a Radius project or worktree chat and
+   stop. Do not use `RADIUS_GROUP_ID`; Radius does not provide it to chat
+   agents.
+2. Work only inside `RADIUS_WORKSPACE_PATH`. Do not modify application source,
+   dependencies, lockfiles, or build configuration.
+3. Inspect the change without mutating Git state. Include committed branch
+   changes, staged changes, unstaged changes, and untracked files when present.
+   Use `RADIUS_DEFAULT_BRANCH` as the comparison base when available.
+4. Build a bounded graph with at most 40 nodes and 80 edges:
+   - changed files
+   - modules directly imported by changed files
+   - modules that directly import changed files
+   - relevant entry points, services, packages, and tests
+
+   Use repository search and manifests to verify relationships. Do not invent an
+   edge because two names appear related. If the graph is truncated, say so in
+   the artifact.
+5. Represent each node with:
+   - a stable id and display label
+   - repository-relative path
+   - kind: changed file, dependency, dependent, entry point, service, or test
+   - Git status when applicable
+   - additions and deletions when available
+   - a short, evidence-based reason it is connected
+
+   Do not include file contents, secrets, environment values, or large diff
+   excerpts in the artifact.
+6. Write the artifact to:
+
+   `$RADIUS_WORKSPACE_PATH/.radius/artifacts/code-map/index.html`
+
+   Reuse this path on later invocations so the same artifact can be refreshed.
+7. Generate one responsive HTML file with inline CSS and application code. Load
+   the same pinned Three.js version for the core library and addons:
+
+   ```html
+   <script type="importmap">
+   {
+     "imports": {
+       "three": "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js",
+       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"
+     }
+   }
+   </script>
+   ```
+
+   Import `OrbitControls` from `three/addons/controls/OrbitControls.js`.
+   The artifact requires an internet connection to load these modules.
+8. Make the visualization useful rather than decorative:
+   - place changed files in the center
+   - place directly connected systems in surrounding layers
+   - size changed nodes by lines changed
+   - distinguish added, modified, deleted, test, and unchanged context nodes
+   - distinguish import, reverse-import, test, and system-boundary edges
+   - provide orbit, pan, zoom, reset-camera, and fit-to-graph controls
+   - provide hover labels and a selectable details panel
+   - provide a legend, change summary, and filters for node and edge types
+   - include a clear empty state when there is no Git change
+
+   Use a deterministic layout so refreshing the same change does not randomly
+   rearrange every node.
+9. Serialize graph data as JSON before embedding it in the page. Escape data
+   safely; never build executable JavaScript from repository text.
+10. Convert the artifact path to an encoded `file:` URL with Bash:
+
+    ```bash
+    path_to_file_url() {
+      local LC_ALL=C input="$1" output="" character encoded index byte
+      for ((index = 0; index < ${#input}; index += 1)); do
+        character="${input:index:1}"
+        case "$character" in
+          [a-zA-Z0-9.~_/-]) encoded="$character" ;;
+          *)
+            printf -v byte '%d' "'$character"
+            printf -v encoded '%%%02X' "$((byte & 255))"
+            ;;
+        esac
+        output+="$encoded"
+      done
+      printf 'file://%s' "$output"
+    }
+
+    artifact_path="$RADIUS_WORKSPACE_PATH/.radius/artifacts/code-map/index.html"
+    artifact_url="$(path_to_file_url "$artifact_path")"
+    ```
+11. Open the artifact to the right of the current chat:
+
+    ```bash
+    radius tab open "$artifact_url" \
+      --right-of "$RADIUS_TAB_ID" \
+      --background \
+      --keep-anchor-active >/dev/null
+    ```
+
+    Both flags are required for agent automation: `--background` permits the
+    agent-scoped open, and `--keep-anchor-active` keeps focus in Radius Chat.
+12. Finish by summarizing the comparison base, changed files, graph size,
+    truncation, artifact path, and validation performed. State clearly that the
+    visualization is a generated snapshot, not an authoritative dependency
+    graph.
+````
+
+The frontmatter needs both `name` and `description` for Radius to load the
+skill. New skills can take up to ten seconds to appear in the slash menu.
+
+## Try it
+
+<Note>
+  Use Radius's **Inference provider** for this recipe. Personal Radius skills
+  appear in the shared slash menu, but selected-skill delivery is not yet
+  consistent across the Codex, Claude Code, and Cursor integrations.
+</Note>
+
+Open a full-page project or worktree chat with an active code change. Type
+`/code-map`, select **code-map** from the **Skills** section, and send:
+
+```text
+/code-map Show me how this change connects to the rest of the system, especially entry points and tests.
+```
+
+The agent inspects the repository, writes:
+
+```text
+<workspace>/.radius/artifacts/code-map/index.html
+```
+
+and opens it beside the conversation. Rotate and zoom the scene, filter the
+graph, or select a node to inspect its role in the change.
+
+## Ask for a different view
+
+Invoke `/code-map` again to regenerate the same artifact with a different
+emphasis:
+
+```text
+/code-map Regenerate this with tests and cross-package boundaries emphasized.
+```
+
+The artifact is a snapshot. Run the skill again after the code changes if you
+want the graph to reflect the new state.
+
+## Keep artifacts out of Git
+
+Add the generated artifact directory to the project's `.gitignore`:
+
+```gitignore
+.radius/artifacts/
+```
+
+Delete `.radius/artifacts/code-map` when you no longer need the visualization.
+The reusable skill remains in `~/.radius/skills/code-map`.
+
+## How it works
+
+- Radius discovers `~/.radius/skills/code-map/SKILL.md` and lists
+  `/code-map` in the chat composer.
+- The chat agent gathers Git and repository evidence, then creates a bounded
+  graph rather than sending source code to a visualization service.
+- Three.js renders the graph, while its OrbitControls addon supplies camera
+  navigation.
+- Radius supplies the agent with the workspace and current chat tab IDs. The
+  Radius CLI opens the generated artifact as a split without moving focus away
+  from chat.

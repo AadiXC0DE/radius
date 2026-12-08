@@ -1,0 +1,64 @@
+---
+title: "Groups"
+description: "Create groups, add tabs, and manage their contents."
+---
+
+Groups collect related tabs into a named section of the Radius sidebar. A split
+belongs to a group as one collection, so its panes stay together when grouped.
+
+## Create a group
+
+Create a tab, then create a group containing it:
+
+```bash
+page="$(radius tab open "https://example.com")"
+group="$(radius group create "Research" --tab "$page")"
+```
+
+If `page` is part of a split, Radius places the complete split in the new group.
+
+<video controls muted playsInline src="/videos/groups-create.mp4" />
+
+## Open more tabs in the group
+
+Pass the returned group ID explicitly:
+
+```bash
+radius tab open "https://developer.mozilla.org" --group "$group"
+```
+
+The new tab opens in the **Research** group and becomes active.
+
+<video controls muted playsInline src="/videos/groups-open-more-tabs.mp4" />
+
+## List what's in a group
+
+```bash
+radius group show "$group"
+```
+
+The output lists every tab in the group with its ID and title:
+
+```text
+Research (group_research)
+* tab_42  Example Domain
+  tab_43  MDN Web Docs
+```
+
+The `*` marks the active tab.
+
+<Tip>
+Add `--json` to `group list`, `group get`, or `group show` when a program needs
+structured group and tab records instead of displayed text. See
+[Machine-readable output](/radius-cli/commands#machine-readable-output) in the
+Command reference.
+</Tip>
+
+## Rename a group
+
+```bash
+radius group rename "$group" "Web research"
+```
+
+To arrange a group automatically when Radius creates a new worktree, see
+[Setup scripts](/project-settings/setup-scripts).

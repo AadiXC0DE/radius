@@ -1,0 +1,68 @@
+---
+title: "Quickstart"
+description: "Open a tab, split it with Radius Chat, and group the workspace."
+---
+
+With Radius open, run these commands one at a time in any terminal. Each step
+builds on the one before it.
+
+## 1. Open a tab
+
+```bash
+page="$(radius tab open "https://example.com")"
+```
+
+Radius opens the page and saves its returned `tab_...` ID in `page` so the next
+command can use it.
+
+<video controls muted playsInline src="/videos/radius-open-a-tab.mp4" />
+
+## 2. Split the tab
+
+```bash
+chat="$(radius tab open "radius://chat" --right-of "$page" --size 40%)"
+```
+
+Radius Chat opens in a new pane to the right of the page. The original page
+keeps 60% of the space and Chat uses 40%.
+
+<video controls muted playsInline src="/videos/radius-split-a-tab.mp4" />
+
+## 3. Group the workspace
+
+```bash
+group="$(radius group create "CLI Demo" --tab "$page")"
+```
+
+The split becomes a group named **CLI Demo**. Radius treats a split as one tab
+collection, so grouping either pane groups both panes together.
+
+<video controls muted playsInline src="/videos/radius-group-a-tab.mp4" />
+
+You have now created a grouped, two-pane workspace with three commands.
+
+## Keep going
+
+Inspect the group from the terminal:
+
+```bash
+radius group show "$group"
+```
+
+Open another page in the group without changing the active tab:
+
+```bash
+radius tab open "https://developer.mozilla.org" --group "$group" --background
+```
+
+Return focus to the original page:
+
+```bash
+radius tab focus "$page"
+```
+
+<video controls muted playsInline src="/videos/radius-quickstart-end.mp4" />
+
+Next, learn more about [tabs and splits](/radius-cli/tabs) or
+[groups](/radius-cli/groups), or browse the [Cookbook](/cookbook) for complete
+workspace recipes.

@@ -1,0 +1,364 @@
+---
+title: "Changelog"
+description: "See what is new in Radius."
+---
+
+<Update label="v0.1.99" description="November 11, 2026">
+  - Made Radius available in the default web browser picker in macOS System
+    Settings.
+  - Added Radius to Finder's Open With menu for JPEG, GIF, SVG, WebP, and AVIF
+    images, plain text, HTML, XHTML, MHTML, and WebM files.
+</Update>
+
+<Update label="v0.1.98" description="November 11, 2026">
+  - Fixed Radius restoring saved tabs without opening its windows after a
+    restart or update.
+  - Refreshed empty windows with native folder-and-terminal artwork, sharper
+    edges, aligned shortcut hints, and pane shadows.
+  - Kept the empty-window illustration visible while searching with Cmd+T or
+    Cmd+L, with suggestions from your browsing profile and a new tab created
+    only after choosing a destination.
+  - Added numbered tab shortcut hints that appear when you hold Command and
+    disappear when you release it.
+  - Removed the flash when closing the last terminal tab.
+  - Fixed sidebar navigation buttons staying highlighted after hiding and
+    reopening the sidebar.
+  - Corrected pane and tab-drag preview positions after moving a window.
+  - Made bookmark sync recover from interrupted updates without treating
+    temporarily excluded bookmarks as permanent deletions.
+  - Improved diagnostics for startup and update restarts to help investigate
+    missing windows and interrupted handoffs.
+</Update>
+
+<Update label="v0.1.97" description="November 11, 2026">
+  - Fixed Send staying disabled after the first response started streaming, so
+    you can send follow-up messages while an agent is working.
+  - Fixed accepted messages appearing unconfirmed and answers to agent questions
+    getting stuck on "Sending."
+  - Preserved earlier replies and background work when editing or retrying a
+    message, including after a long conversation has been compacted.
+  - Reduced layout jumps when reopening chats with inline code, bold text,
+    nested lists, and tables.
+  - Kept agent-started background tasks able to use browser tools without
+    requiring you to reopen the chat.
+  - Restored the correct tabs, groups, pinned tabs, and split panes in each Space
+    after restarting or updating Radius.
+  - Fixed New Tab and Cmd+T failing to focus search after closing every tab in a
+    Space.
+  - Made address-bar selection respond immediately to mouse movement and arrow
+    keys.
+  - Stopped windows from cycling through Spaces while closing, and kept page
+    confirmation dialogs on the Space you were viewing.
+  - Kept sidebar titles steady during Space swipes and made the Space indicators
+    fit more Spaces in a narrow sidebar.
+  - Refined tab audio buttons with consistent hover feedback and smoother
+    appearance changes, while keeping mute controls from activating the tab.
+  - Kept the focus sidebar interactive while an agent uses the browser.
+  - Restored worktree setup controls and keyboard shortcuts on internal pages.
+  - Improved Codex startup reliability and handling of streamed Unicode text.
+  - Replaced stale page and chat screenshots with loading states while tabs
+    restore after restarting Radius.
+</Update>
+
+<Update label="v0.1.96" description="November 7, 2026">
+  - Removed the blank flash when switching tabs and split panes. A newly shown
+    pane now stays covered until its page is ready.
+  - Restored tabs now show the page as you left it while they reload after
+    restarting Radius, instead of an empty pane.
+  - Opened chats faster, and restored chat and file tabs now show loading
+    placeholders instead of a blank page.
+  - Fixed split panes that kept outdated headers or content after the window
+    reloaded.
+  - Made the Rampart redaction preview apply to every tab, window, and split
+    pane at once, and kept tab previews and hover cards from showing unredacted
+    content.
+  - Let browser agents answer page alerts, confirmations, and prompts, and keep
+    working in background tabs without disturbing them.
+  - Fixed renaming grouped tabs, restored the inline rename field's appearance,
+    and stopped the old title from flashing back after a rename.
+  - Anchored grouped tab menus to the tab you clicked and kept the sidebar from
+    jumping when selecting a tab in a group.
+  - Made the sidebar toggle button fully hide the sidebar, matching the keyboard
+    shortcut.
+  - Made tab close buttons easier to see on selected tabs, and added a
+    placeholder for adding a project when the Projects section is empty.
+  - Kept Settings in front when hovering links in a page.
+  - Fixed pausing terminal output, the model picker search not taking focus the
+    first time it opens, and the chat page's list of open tabs going stale.
+  - Reduced CPU and disk work while streaming responses and loading long
+    conversations.
+</Update>
+
+<Update label="v0.1.94" description="October 29, 2026">
+  - Added native split tabs for Codex and Claude subagents, with live progress,
+    saved conversation histories, and an overview of active and completed work.
+  - Added interactive visualizations inside chat, with expandable previews and
+    saved state.
+  - Refreshed the Codex model picker with GPT-6.1 options and updated the bundled
+    Codex and Claude Code runtimes.
+  - Redesigned the chat composer and model and reasoning pickers, adding model
+    search, favorites, and improved keyboard navigation.
+  - Added file attachments to follow-up messages that steer an active response,
+    and made first-message feedback and draft clearing more reliable in worktree
+    chats.
+  - Unified command, file-change, and MCP tool permission prompts, with clearer
+    action details and failure messages.
+  - Kept macOS profile switching in one window while preserving each profile's
+    tabs, sign-ins, and chat drafts.
+  - Smoothed sidebar hover, space swipes, space creation, and tab dragging, with
+    instant tab previews and haptic feedback when reordering tabs.
+  - Kept worktree chats in their original project space, corrected project
+    labels, and stopped deleted worktrees from returning to the project picker.
+  - Refined the Downloads controls and progress indicators.
+  - Improved browser-agent handling of filters, numeric ranges, table headings,
+    keyboard focus, and returning page control to you.
+  - Fixed website sign-in links opening in the wrong kind of tab or popup, and
+    improved fullscreen video, Escape handling, and layout restoration.
+  - Restored Option shortcuts and modified-key handling in terminal apps.
+  - Added an experimental Rampart redaction preview that detects sensitive page
+    text locally and covers it with Invisible Ink, with temporary hover reveals.
+</Update>
+
+<Update label="v0.1.93" description="October 20, 2026">
+  - Improved picture-in-picture controls, hover visibility, snapping to screen
+    edges and corners, and resizing.
+  - Made the file viewer open files in the app you select and remember your
+    choice.
+  - Added recovery for Codex conversations when saved context is rejected,
+    preserving readable conversation and tool history.
+  - Removed an unnecessary Xcode license requirement when setting up agents
+    on macOS.
+  - Improved chat input focus and reliability when switching between chats.
+  - Fixed copying tab links when the page is not focused.
+  - Improved restoration of tabs, groups, and split layouts when changes
+    overlap during startup.
+  - Protected saved sign-in and session data from partial or failed disk
+    writes.
+</Update>
+
+<Update label="v0.1.92" description="October 18, 2026">
+  - Added a setting for whether follow-up messages steer the current response or
+    wait for the agent to finish, with clearer delivery status.
+  - Preserved sent attachments, draft edits, undo order, and retry contents when
+    switching tabs or creating worktrees.
+  - Improved restoration of conversations, pinned-tab favicons, and nested
+    splits after restarting Radius.
+  - Made update restarts preserve the correct browsing session when update
+    checks overlap.
+  - Improved recovery when Chrome import needs access to browser data.
+  - Added a theme-matched pointer and task labels while agents use the browser.
+  - Refined tab hover previews and the Worked drawer when returning to a chat.
+</Update>
+
+<Update label="v0.1.91" description="October 13, 2026">
+  - Introduced a native macOS sidebar, tab controls, and tab animations.
+  - Added controls for creating and switching between browsing spaces.
+  - Expanded tab search and address-bar actions for files, groups, and split
+    views.
+  - Improved tab closing, pinned splits, Retina-resolution hover previews, and
+    moving tabs between windows.
+  - Rebuilt the integrated terminal with improved rendering, startup, resizing,
+    and split-pane behavior.
+  - Made terminals opened inside a project start in that project's folder.
+  - Added update controls to the sidebar, application menus, and Settings.
+  - Added support for pasting multiple environment variables into Settings at
+    once.
+  - Improved chat recovery and kept popup and preview input separate from the
+    underlying page.
+</Update>
+
+<Update label="v0.1.90" description="October 7, 2026">
+  - Fixed agent startup when reusing an already-installed runtime.
+</Update>
+
+<Update label="v0.1.89" description="October 2, 2026">
+  - Updated Claude and refreshed its available models.
+  - Improved Claude streaming, follow-up handling, and background-task recovery.
+  - Added clearer notices for retries and usage limits.
+  - Improved retry handling while preserving conversation history and newer
+    messages.
+  - Added an Edit and retry action for messages Claude could not answer, and
+    clearer permission explanations.
+</Update>
+
+<Update label="v0.1.88" description="October 1, 2026">
+  - Fixed print preview opening in its own window while keeping the original
+    page active.
+  - Improved printing and Save As dialogs.
+</Update>
+
+<Update label="v0.1.87" description="October 1, 2026">
+  - Updated Codex and refreshed model selection to match the models available
+    to your account.
+  - Added inline question prompts that can be answered while an agent keeps
+    working, with answers preserved in chat history.
+  - Improved browser-agent interactions with forms, embedded frames,
+    navigation, and keyboard shortcuts.
+  - Kept desktop page layouts usable when an agent works in a narrow split.
+  - Improved restoration of grouped tabs and chats, and made returning to
+    background conversations smoother.
+  - Improved website compatibility, password prompts, passkey selection, and
+    clipboard handling.
+</Update>
+
+<Update label="v0.1.86" description="September 10, 2026">
+  - Restored image rendering in chat and added compact, expandable previews.
+  - Improved command labels and kept output attached to the correct tool call.
+  - Stabilized the layout of restored conversations and prevented pending
+    labels from creating an extra scrollbar.
+</Update>
+
+<Update label="v0.1.85" description="September 8, 2026">
+  - Repaired stale Sol and Radius shortcuts in the macOS Dock.
+  - Reduced layout shifts while scrolling through conversations.
+  - Fixed shell-command labels that could stall tool activity updates.
+  - Improved search-command labels and synchronized tool-activity hover timing.
+</Update>
+
+<Update label="v0.1.84" description="September 8, 2026">
+  - Fixed closing file-viewer tabs while preserving warnings for unsaved edits
+    and saves in progress.
+</Update>
+
+<Update label="v0.1.83" description="September 7, 2026">
+  - Added inline file editing, save recovery, and file-history preservation.
+  - Added support for STL attachments and opening agent settings files in
+    Radius tabs.
+  - Added a command to copy all links from a tab group.
+  - Kept chats usable while worktrees are created, with clearer progress,
+    failure recovery, and support for concurrent creation.
+  - Refreshed browser dialogs and improved keyboard focus in new chats and
+    split views.
+  - Smoothed streamed responses, restored conversation layouts, and Worked
+    disclosures when returning to background tabs.
+  - Added application icons to computer-use activity and kept browser activity
+    labels and favicons attached to the correct tab.
+  - Improved file navigation and kept the downloads popover in place when a
+    download finishes.
+</Update>
+
+<Update label="v0.1.82" description="September 4, 2026">
+  - Added GPT-6 Astra to the Codex model selector.
+  - Updated the bundled Codex runtime.
+  - Fixed documentation favicons in light and dark mode.
+</Update>
+
+<Update label="v0.1.81" description="September 3, 2026">
+  - Added Mermaid diagrams to chat and improved rendering for plain code
+    fences.
+  - Smoothed streaming and restored long conversations more reliably.
+  - Added a shortcut to Settings when an agent fails to start.
+</Update>
+
+<Update label="v0.1.80" description="September 2, 2026">
+  - Added Claude Fable 5.1 support and restart handling when the fallback model
+    changes.
+  - Added project-aware chats to the Radius CLI.
+  - Preserved project attachment when creating worktrees and refreshed branch
+    state after terminal checkouts.
+  - Improved worktree cleanup, diff rendering, and terminal reliability.
+  - Refined chat composer controls, pinned split interactions, group ordering,
+    and keyboard navigation in the Show All menu.
+</Update>
+
+<Update label="v0.1.79" description="August 28, 2026">
+  - Added Command-number shortcuts for switching tabs.
+  - Improved keyboard navigation, focus, and selection in tab search.
+  - Improved reliability when restoring saved sessions.
+  - Added built-in Radius guidance for supported agents.
+  - Refined queued-message recall, prompt history, terminal startup, and pinned
+    tab drop zones.
+</Update>
+
+<Update label="v0.1.78" description="August 27, 2026">
+  - Added GPT-5.6 models and fast mode for Codex.
+  - Unified agent authentication and model discovery, including provider API
+    key setup.
+  - Added previews for sent video attachments and refined attachment, quote,
+    inline code, and link styling.
+  - Improved keyboard shortcut routing for find, Control-Tab, the omnibox, web
+    apps, and popups.
+</Update>
+
+<Update label="v0.1.77" description="August 26, 2026">
+  - Restored consistent incognito chat colors.
+</Update>
+
+<Update label="v0.1.76" description="August 26, 2026">
+  - Added GitHub authentication recovery and recovery for worktrees whose remote
+    branch is missing.
+  - Added support for creating worktrees from fresh remote branches and a
+    keyboard shortcut for creating project worktrees.
+  - Added selected-text attachments and preserved model and effort defaults in
+    new chats.
+  - Made files draggable from the downloads popover and fixed file links in chat
+    summaries.
+  - Moved project diff enumeration off the main thread and kept nested untracked
+    files visible.
+  - Improved first-run provider selection, grouped chat creation, worktree
+    dialogs, and branch details in tab previews.
+</Update>
+
+<Update label="v0.1.75" description="August 25, 2026">
+  - Restored interactions for mentioned tabs and pasted links in chat.
+  - Persisted permission choices for new tabs and kept global permission
+    defaults synchronized with Settings.
+  - Added a setup video and clearer adaptation prompts to the worktree Cookbook
+    recipe.
+</Update>
+
+<Update label="v0.1.74" description="August 23, 2026">
+  - Refreshed the Radius logo, application icon, onboarding artwork, and disk
+    image presentation.
+</Update>
+
+<Update label="v0.1.73" description="August 23, 2026">
+  - Kept the chat permission control clear of the send button in narrow layouts.
+  - Prevented delayed terminal focus from stealing focus from the chat composer.
+</Update>
+
+<Update label="v0.1.72" description="August 22, 2026">
+  - Made Claude Code and Codex inherit the user's shell environment so agent
+    commands can find tools such as Node.js, pnpm, and GitHub CLI.
+  - Added folder creation to the project picker.
+  - Improved copied chat responses and interactions with pasted links.
+  - Reorganized the Radius CLI documentation and replaced the Cookbook with
+    composable workspace recipes.
+  - Hardened project setup cleanup and prevented settings watcher errors from
+    interrupting the app.
+</Update>
+
+<Update label="v0.1.71" description="August 21, 2026">
+  - Restored the sidebar background context menu.
+  - Kept the sidebar hidden while focus mode is active.
+</Update>
+
+<Update label="v0.1.70" description="August 21, 2026">
+  - Improved Radius CLI reliability.
+  - Shared agent permission defaults across providers and kept choices stable
+    when switching models.
+  - Synchronized appearance changes across native and web surfaces.
+  - Improved Claude recovery, Codex auto-review, authentication switching, and
+    native clipboard handling.
+</Update>
+
+<Update label="v0.1.69" description="August 20, 2026">
+  - Isolated authentication state between agent providers and made interrupted
+    sign-in flows easier to cancel and retry.
+  - Ensured popups open with the correct Radius tab session.
+</Update>
+
+<Update label="v0.1.68" description="August 20, 2026">
+  - Opened links from chat in their source group and split, and routed shell
+    links through managed Radius tabs.
+  - Made browser imports more responsive and reliable.
+  - Kept the omnibox focused in new tabs without sending its input to page
+    editors.
+  - Preserved pinned-tab favicons across restarts and added browser tab placement
+    to the Radius CLI.
+  - Kept browser-agent navigation in the background.
+</Update>
+
+<Update label="v0.1.67" description="August 19, 2026">
+  Initial release.
+</Update>

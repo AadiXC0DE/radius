@@ -1,0 +1,55 @@
+---
+title: "Errors and exit codes"
+description: "Handle Radius CLI failures with stable error codes and process exit statuses."
+---
+
+When a command fails, Radius writes a human-readable error to stderr and exits
+with a non-zero status:
+
+```text
+RADIUS_NOT_RUNNING: Radius is not running
+```
+
+Add `--json` to receive the error as a structured object:
+
+```json
+{
+  "error": {
+    "code": "RADIUS_NOT_RUNNING",
+    "message": "Radius is not running"
+  }
+}
+```
+
+## Common errors
+
+Common errors include:
+
+| Error | Meaning |
+| --- | --- |
+| `RADIUS_NOT_RUNNING` | Radius is not running or ready. |
+| `INSTANCE_AMBIGUOUS` | More than one Radius instance is running. |
+| `WINDOW_NOT_FOUND` | The window is no longer available. |
+| `GROUP_NOT_FOUND` | The group is no longer available. |
+| `TAB_NOT_FOUND` | The tab is no longer available. |
+| `INVALID_SPLIT` | The requested split cannot be created. |
+| `COMMAND_TIMEOUT` | The command did not finish before its timeout. |
+| `INVALID_REQUEST` | The command or its arguments are invalid. |
+| `CHAT_NOT_FOUND` | No conversation with that ID has run a turn in this Radius. |
+| `CHAT_TURN_FAILED` | The turn being watched failed, or never started. |
+| `MACHINE_…` | A problem reaching another Mac. See [Other Macs](/radius-cli/machines). |
+
+## Exit codes
+
+| Status | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | Runtime or command failure |
+| `2` | Invalid command or arguments |
+| `3` | Window, group, tab, conversation, or machine not found |
+| `4` | Revision or command conflict |
+| `5` | Connection or instance-selection failure |
+| `6` | Another Mac could not be reached, added, or installed to |
+
+Scripts should branch on the exit status or error code rather than parsing the
+message text.

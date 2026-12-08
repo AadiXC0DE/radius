@@ -1,0 +1,130 @@
+---
+title: "Open the Linear task for a worktree"
+description: "Read a Linear issue ID from the branch name and open the task beside the worktree chat."
+---
+
+Use a setup script to bring the task for a worktree into Radius. When the branch
+name contains a Linear issue ID, Radius opens that issue beside the new
+worktree's chat.
+
+<Prompt
+  description={"**Adapt this recipe to your project**  \nCopy a ready-to-use prompt for your coding agent."}
+  icon="sparkles"
+  iconType="solid"
+  actions={["copy"]}
+>
+Adapt this recipe to the currently selected project:
+https://radiusbrowser.com/docs/cookbook/linear-task
+
+If .radius/settings.toml does not exist, create it. Merge with existing settings
+instead of replacing them. Reuse an existing Linear workspace slug when one is
+available. Otherwise, use a clearly marked your-workspace placeholder and tell
+me where to replace it instead of stopping.
+
+Do not search outside the selected project, add a Linear API token, run setup,
+or open tabs. Validate the branch-name parsing, then summarize the changes and
+any placeholder I need to replace.
+</Prompt>
+
+## What you'll build
+
+You'll make it so that you can copy a branch name from Linear, create a Radius
+worktree from it, and automatically open the matching Linear issue beside the
+new worktree's chat.
+
+For example, Linear might give you this branch name:
+
+```text
+feat/lin-123-improve-search
+```
+
+When you create the worktree, Radius reads `LIN-123` from the branch name and
+creates this workspace:
+
+```text
+┌─────────────────────────────┬─────────────────────────────┐
+│ Worktree chat               │ LIN-123                     │
+│                             │                             │
+│ Ready for your first prompt │ The task in Linear          │
+└─────────────────────────────┴─────────────────────────────┘
+```
+
+Branches without an issue ID continue setup normally and keep the original
+chat layout.
+
+## Before you start
+
+- Sign in to Linear in Radius.
+- Find your Linear workspace slug. It is the value after `linear.app/` in a
+  workspace URL such as `linear.app/acme`.
+- Use branch names that contain the Linear issue ID. The branch name copied
+  from a Linear issue already includes it.
+
+## Configure the recipe
+
+Add this directly to `.radius/settings.toml`, replacing `acme` with your Linear
+workspace slug:
+
+```toml
+[environment.variables]
+LINEAR_WORKSPACE_SLUG = "acme"
+
+[scripts]
+setup = """
+set -euo pipefail
+
+: "${RADIUS_TAB_ID:?This command must run during Radius worktree setup}"
+: "${LINEAR_WORKSPACE_SLUG:?Set LINEAR_WORKSPACE_SLUG in project settings}"
+
+branch="$(git branch --show-current)"
+issue_id="$(
+  printf '%s' "$branch" |
+    grep -Eo '[[:alpha:]][[:alnum:]]*-[[:digit:]]+' |
+    head -n 1 |
+    tr '[:lower:]' '[:upper:]' || true
+)"
+
+if [ -n "$issue_id" ]; then
+  issue_url="https://linear.app/${LINEAR_WORKSPACE_SLUG}/issue/${issue_id}"
+  radius tab open "$issue_url" \
+    --right-of "$RADIUS_TAB_ID" \
+    --size 40% \
+    --keep-anchor-active >/dev/null
+fi
+"""
+```
+
+If the project already has a setup command, keep it in the same multiline
+value and place the Linear logic after the existing commands.
+
+## Try it
+
+Create a Radius worktree from a branch whose name contains a Linear identifier.
+The setup command extracts the first identifier, converts it to uppercase, and
+opens the corresponding issue to the right of the worktree chat. Focus remains
+in chat so you can begin working immediately.
+
+## How it works
+
+- `git branch --show-current` reads the branch checked out in the new worktree.
+- The pattern recognizes identifiers such as `LIN-123`, including lowercase
+  versions embedded in longer branch names.
+- The workspace slug and identifier form a direct Linear issue URL. The setup
+  command does not need a Linear API key or an additional CLI.
+- `RADIUS_TAB_ID` identifies the chat Radius created for the worktree and acts
+  as the split anchor.
+- `--keep-anchor-active` opens the issue without moving keyboard focus away
+  from chat.
+
+## Adapt it
+
+Change the identifier pattern when your team uses a more restrictive project
+key. You can also keep the branch parsing and replace `issue_url` with the URL
+format for another issue tracker.
+
+To open the issue as an ordinary background tab instead of a split, replace the
+final command with:
+
+```bash
+radius tab open "$issue_url" --background >/dev/null
+```
