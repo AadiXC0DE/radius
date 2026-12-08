@@ -17,6 +17,10 @@
   <a href="https://radiusbrowser.com/download/latest/darwin/arm64"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-0071E3?style=flat&logo=apple&logoColor=white" alt="Download for macOS" /></a>
 </p>
 
+<p align="center">
+  <strong><a href="https://radiusbrowser.com/download/latest/darwin/arm64">Download Radius</a></strong> &nbsp;&middot;&nbsp; <strong><a href="https://radiusbrowser.com/docs">Read the docs &rarr;</a></strong>
+</p>
+
 Radius pairs Chromium with a native Swift and AppKit macOS shell, an embedded Ghostty terminal, isolated Git worktrees, and built-in support for Claude Code, Codex, Cursor, and Pi — so your browser, terminals, diffs, and agents live in one window.
 
 ## Highlights
