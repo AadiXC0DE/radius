@@ -230,7 +230,7 @@
     "@openai/codex": "0.171.0",
     "@sandbox-technologies/electron": "44.2.0-sandbox.2.0.55",
     "@sandbox-technologies/radius-cli": "workspace:0.1.63",
-    "@sandbox-technologies/release-kit": "0.6.19",
+    "@sandbox-technologies/release-kit": "0.6.20-nightly.6",
     "@sentry/cli": "2.58.5",
     "@sentry/vite-plugin": "^5.1.1",
     "@tailwindcss/vite": "^4.0.0",

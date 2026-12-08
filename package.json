@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "@inquirer/prompts": "^7.10.1",
-    "@sandbox-technologies/release-kit": "0.6.19",
+    "@sandbox-technologies/release-kit": "0.6.20-nightly.6",
     "turbo": "^2.8.10",
     "vitest": "^4.0.18"
   },

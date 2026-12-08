@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://radius.so">
+  <a href="https://radiusbrowser.com">
     <img src="./packages/brand/src/assets/logos/logomark.png" width="76" height="76" alt="Radius Browser logo" />
   </a>
 </p>
@@ -9,9 +9,9 @@
 <p align="center">The open-source macOS browser built for coding agents.</p>
 
 <p align="center">
-  <a href="https://radius.so/download"><strong>Download for macOS</strong></a> &nbsp;&middot;&nbsp;
+  <a href="https://radiusbrowser.com/download"><strong>Download for macOS</strong></a> &nbsp;&middot;&nbsp;
   <a href="./docs/introduction.mdx">Docs</a> &nbsp;&middot;&nbsp;
-  <a href="https://radius.so/discord">Discord</a> &nbsp;&middot;&nbsp;
+  <a href="https://radiusbrowser.com/discord">Discord</a> &nbsp;&middot;&nbsp;
   <a href="https://x.com/radiusbrowser">X</a>
 </p>
 
@@ -21,9 +21,9 @@
   <a href="./DEVELOPMENT.md"><img src="https://img.shields.io/badge/platform-macOS-black?style=flat&logo=apple" alt="macOS" /></a>
 </p>
 
-<!-- Launch TODO: drop Garrett's 16:10 hero screenshot or looping GIF at docs/images/readme-hero.webp -->
+<!-- Launch TODO: drop hero screenshot or looping GIF at docs/images/readme-hero.webp -->
 <p align="center">
-  <a href="https://radius.so">
+  <a href="https://radiusbrowser.com">
     <img src="./docs/images/readme-hero.webp" width="100%" alt="Radius Browser showing a native macOS glass sidebar, split-pane web preview beside a coding agent chat, and an embedded Ghostty terminal" />
   </a>
 </p>
@@ -101,7 +101,7 @@ Open native Ghostty-powered terminals alongside any tab, or drive Radius windows
 
 ### Desktop App (macOS)
 
-[Download Radius Browser](https://radius.so/download) for Apple Silicon or Intel macOS.
+[Download Radius Browser](https://radiusbrowser.com/download) for Apple Silicon or Intel macOS.
 
 ### Command Line (`radius`)
 
@@ -162,7 +162,7 @@ We welcome focused bug fixes and small improvements. Because our core team is sm
 ## Community
 
 - **[Star this repo](https://github.com/sandbox-technologies/radius)** to follow along — we ship daily.
-- **[Discord](https://radius.so/discord)** — chat with the team and other Radius users.
+- **[Discord](https://radiusbrowser.com/discord)** — chat with the team and other Radius users.
 - **[X (@radiusbrowser)](https://x.com/radiusbrowser)** — demos, releases, and engineering notes.
 - **[GitHub Discussions](https://github.com/sandbox-technologies/radius/discussions)** — feature ideas and Q&A.
 

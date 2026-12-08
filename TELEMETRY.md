@@ -21,7 +21,7 @@ See `radius/src/main/lib/observability/telemetry-switch.ts` for the master switc
 
 ## Official Signed Releases: What Is Collected
 
-Official signed Radius Browser releases distributed from [radius.so](https://radius.so) inject production backend and Sentry configuration at release build time. Here is a complete breakdown of every telemetry pipeline in the app:
+Official signed Radius Browser releases distributed from [radiusbrowser.com](https://radiusbrowser.com) inject production backend and Sentry configuration at release build time. Here is a complete breakdown of every telemetry pipeline in the app:
 
 ### 1. Crash & Performance Diagnostics — **Sentry**
 - **Code:** `radius/src/main/lib/observability/sentry-runtime.ts`, `radius/src/renderer/lib/observability/sentry-runtime.ts`, `packages/observability/`

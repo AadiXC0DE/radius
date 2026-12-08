@@ -14,6 +14,6 @@ You are welcome to fork, modify, and build on Radius's source code under the MIT
 2. **State clearly that your project is unofficial.** Make it unmistakable that your build or fork is independent and not affiliated with, endorsed by, or maintained by Sandbox Technologies, Inc.
 3. **Do not imply official status.** Referring accurately to this repository (for example, *"based on Radius Browser"*) is fine; presenting a modified build as an official Radius Browser release is not.
 
-Official notarized releases are distributed only through [radius.so](https://radius.so) and the official GitHub releases of this repository.
+Official notarized releases are distributed only through [radiusbrowser.com](https://radiusbrowser.com) and the official GitHub releases of this repository.
 
-If you have questions about trademark use, contact **legal@radius.so**.
+If you have questions about trademark use, contact **legal@radiusbrowser.com**.
