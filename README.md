@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://radiusbrowser.com">
-<img src="./.github/assets/readme-hero.gif" width="880" alt="Radius Browser: an agent checks Sentry and GitHub, then updates the incident notes" />
+<img src="./.github/assets/readme-hero.png" width="880" alt="Radius, the super-app for work. Your apps, projects, and AI agents, all in one app." />
 </a>
 
 ### Radius
