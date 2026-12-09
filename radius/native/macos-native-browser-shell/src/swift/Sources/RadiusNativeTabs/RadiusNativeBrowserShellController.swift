@@ -2851,7 +2851,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     host.register(sidebarPageView, in: sidebarView, presented: presented ?? isSpacePresented, spacesView: spacesView,
       searchText: { [weak self] in self?.spaceSearchTextField },
-      backdrop: windowBackdropView, floatingBackdrop: floatingSidebarBackdrop.material)
+      backdrop: windowBackdropView, floatingBackdrop: floatingSidebarBackdrop.material,
+      setSidebarWidth: { [weak self] width in self?.prepareSidebarWidthForSwipe(width) })
     host.register(spaceCreationPage, in: sidebarView, presented: false)
     updateSpacePageEligibility()
     // Keep native interaction surfaces above the permanently mounted pages.
@@ -2877,8 +2878,19 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private func updateSpacePageEligibility() {
     spacePageHost?.update(sidebarPageView, eligible: !state.contentFullscreen,
-      spaceId: state.spaces.first(where: \.active)?.id, spaces: state.spaces)
+      spaceId: state.spaces.first(where: \.active)?.id, spaces: state.spaces,
+      sidebarWidth: Double(metrics.sidebarWidth))
     spacePageHost?.update(spaceCreationPage, eligible: !state.contentFullscreen)
+  }
+
+  private func prepareSidebarWidthForSwipe(_ width: Double) {
+    var presentation = sidebarPresentationState
+    presentation.sidebarWidth = width
+    presentation = presentation.clamped(
+      minimumWidth: state.sidebarMinimumWidth, maximumWidth: Double(metrics.sidebarMaximumWidth))
+    guard presentation != sidebarPresentationState else { return }
+    sidebarPresentationState = presentation
+    layoutChrome(animated: false)
   }
 
   private func updateSpaceOverlayPresentation() {
@@ -3926,6 +3938,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarResizeHandle.onResizeEnded = { [weak self] in
       guard let self else { return }
       self.sidebarPreferenceStore.save(self.sidebarPresentationState)
+      self.spacePageHost?.prepareAdjacentSidebarWidths(from: self.sidebarPageView)
       self.publishSidebarLayoutReservationIfNeeded()
     }
     sidebarResizeHandle.layer?.zPosition = RadiusNativeChromeLayer.interaction
@@ -8666,10 +8679,22 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
   }
 
+  private var sidebarLayoutMotion: RadiusNativeMotionConfiguration {
+    // The pager can reveal a retained sidebar before it becomes the selected
+    // Space. A background model update must put its rows at the committed
+    // positions immediately rather than waiting for a display-link tick.
+    let motion = self.motion
+    guard isSpacePresented, !sidebarPageView.isHidden else {
+      return motion.respectingReducedMotion(true)
+    }
+    return motion
+  }
+
   /// Pinned previews change the fixed section height as well as the tile rows.
   /// Share this layout with normal chrome updates so the first tile opens space
   /// immediately, and repeated pointer/snapshot updates preserve its animation.
   private func layoutSidebarSections(scene: RadiusSidebarScene, animated: Bool) {
+    let motion = sidebarLayoutMotion
     let sidebarWidth = CGFloat(metrics.sidebarWidth)
     let projectsHeaderFrame = CGRect(
       x: 0,
@@ -8728,7 +8753,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     defer { performanceTrace.finishSpan(.rowReconciliation, startedAt: traceStart, nativeRevision: state.nativeRevision) }
     let renderState = renderState ?? state
     let metrics = self.metrics
-    let motion = self.motion
+    let motion = sidebarLayoutMotion
     let key = RadiusNativeSidebarReconciliationKey(scene: scene, state: renderState,
       style: style, metrics: metrics, motion: motion, draggedItemID: draggedItemID,
       dragSourceGroupID: dragSourceItem?.groupId, previewGroupID: previewGroupId,
@@ -8955,7 +8980,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         dark: renderState.dark,
         metrics: metrics,
         visualStyle: style.appearance,
-        motion: motion,
+        motion: self.motion,
         selectionManagedExternally: sharedSelection && (item.kind == .tab || item.kind == .pinnedTab),
         splitFaviconSources: stack.sources
       )
@@ -9077,7 +9102,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       preserveActiveAnimation: rowMotionDurationMilliseconds == nil && draggedItemID == nil)
     if groupDisclosure {
       beginDisclosureClip()
-    } else if groupTransition || draggedItemID != nil || rowMotionDurationMilliseconds != nil {
+    } else if motion.reducedMotion || groupTransition || draggedItemID != nil || rowMotionDurationMilliseconds != nil {
       // Drags and other structural moves own row geometry; never clip them.
       endDisclosureClip()
     }
