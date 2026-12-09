@@ -8994,30 +8994,12 @@ button.tab-audio-indicator {
 }
 
 .chat-composer-file-link-icon {
-  display: inline-flex;
+  display: inline-block;
   width: 1.1em;
   height: 1.1em;
-  margin-right: 0.375rem;
-  align-items: center;
-  justify-content: center;
-  color: currentColor;
-  font-size: inherit;
-  line-height: 1;
+  margin-inline-end: 0.125rem;
   pointer-events: none;
-  text-decoration: none;
   vertical-align: middle;
-}
-
-.chat-composer-file-link-glyph {
-  display: inline-flex;
-  width: 100%;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  font-family: 'seti';
-  font-size: 1.45em;
-  font-style: normal;
-  line-height: 1;
 }
 
 .chat-composer-file-link-line {
@@ -9090,6 +9072,10 @@ button.tab-audio-indicator {
   vertical-align: baseline;
   white-space: nowrap;
   transform: none;
+}
+
+.ProseMirror .mention.browser-shell-inline-mention.browser-shell-file-mention {
+  column-gap: 0.125rem;
 }
 
 .ProseMirror .mention.browser-shell-inline-mention > button {
@@ -9251,6 +9237,10 @@ button.tab-audio-indicator {
   transition: background-color 120ms ease;
 }
 
+.browser-shell-skill-menu-item:has(.chat-path-icon) {
+  column-gap: 0.125rem;
+}
+
 .browser-shell-skill-menu-item:hover,
 .browser-shell-skill-menu-item.is-selected {
   background: #fafafa;
@@ -9304,6 +9294,10 @@ button.tab-audio-indicator {
   line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.browser-shell-skill-menu-item:has(.chat-path-icon) .browser-shell-skill-menu-description {
+  margin-inline-start: 0.25rem;
 }
 
 /* Section headings render inside the scrollable list (the menu can hold a
