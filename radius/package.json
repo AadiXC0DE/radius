@@ -259,6 +259,7 @@
     "eslint": "^9.39.4",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.0.1",
+    "fontkit": "2.0.4",
     "jiti": "^2.7.0",
     "jsdom": "^29.1.1",
     "lightningcss": "^1.32.0",
