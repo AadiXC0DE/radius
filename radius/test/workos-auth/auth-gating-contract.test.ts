@@ -381,7 +381,8 @@ test('WorkOS OAuth identity linking routes email verification into the code step
   assert.match(workOSAuthSource, /if \(error instanceof WorkOSAuthEmailVerificationRequiredError\) \{[\s\S]*?pendingEmailVerification: error\.pendingEmailVerification,/)
   assert.match(workOSMainSource, /if \(callbackResult\.pendingEmailVerification\) \{[\s\S]*?success: false,[\s\S]*?pendingEmailVerification: callbackResult\.pendingEmailVerification,/)
   assert.match(workOSContractsSource, /success: false\s+error: string[\s\S]*?pendingEmailVerification\?: BrowserShellWorkOSAuthPendingEmailVerification/)
-  assert.match(mainProcessSource, /if \(!result\.success && result\.pendingEmailVerification\) \{[\s\S]*?nativeNuxPendingEmailVerification = \{[\s\S]*?pendingAuthenticationToken: result\.pendingEmailVerification\.pendingAuthenticationToken,[\s\S]*?mode: action\.mode,[\s\S]*?authStep: 'verify-email'/)
+  assert.match(mainProcessSource, /showNativeNuxOAuthEmailVerification\(bridge, result\.pendingEmailVerification, action\.mode, action\.email\)/)
+  assert.match(mainProcessSource, /function showNativeNuxOAuthEmailVerification\([\s\S]*?nativeNuxPendingEmailVerification = \{[\s\S]*?pendingAuthenticationToken: verification\.pendingAuthenticationToken,[\s\S]*?authStep: 'verify-email'/)
   assert.equal((authGateSource.match(/if \(result\.pendingEmailVerification\) \{\s+setEmailVerification\(\{/g) ?? []).length, 2)
   // Settings has no code-entry UI: it hands the pending token to the AuthGate
   // over the auth-changed channel instead of dropping it.

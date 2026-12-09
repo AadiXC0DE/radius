@@ -48,7 +48,7 @@ import {
 } from './scoped-vm-session'
 
 export { isWorkOSAuthCallbackUrl, isWorkOSAuthConfigured, WORKOS_AUTH_PROTOCOL } from './auth'
-export { getAccessToken as getWorkOSAuthAccessToken } from './auth'
+export { getAccessToken as getWorkOSAuthAccessToken, type WorkOSAuthCallbackResult } from './auth'
 export {
   hasScopedVmScope,
   isControlActionForbiddenInVm,
@@ -279,15 +279,22 @@ async function emitWorkOSAuthChanged(): Promise<void> {
 export function handOffWorkOSAuthPendingEmailVerification(
   pendingEmailVerification: BrowserShellWorkOSAuthPendingEmailVerification,
 ): void {
+  handOffWorkOSAuthSignInState({ pendingEmailVerification })
+}
+
+function handOffWorkOSAuthSignInState(
+  state: Pick<BrowserShellWorkOSAuthSession, 'pendingEmailVerification' | 'signInError'>,
+): void {
   const session: BrowserShellWorkOSAuthSession = {
     authenticated: false,
     user: null,
     expiresAt: null,
     sessionId: null,
-    pendingEmailVerification,
+    ...state,
   }
-  authDebug('auth-changed:pending-email-verification', {
-    provider: pendingEmailVerification.provider,
+  authDebug('auth-changed:sign-in-result', {
+    provider: state.pendingEmailVerification?.provider,
+    hasError: Boolean(state.signInError),
     windows: authWindowSnapshot(),
   })
   for (const window of BrowserWindow.getAllWindows()) {
@@ -634,21 +641,34 @@ export async function handleWorkOSAuthCallbackUrl(
   return result
 }
 
-export async function handleExternalWorkOSAuthCallbackUrl(url: string): Promise<WorkOSAuthCallbackResult> {
+export async function handleExternalWorkOSAuthCallbackUrl(
+  url: string,
+  onUnclaimedCallback?: (result: WorkOSAuthCallbackResult) => boolean,
+): Promise<WorkOSAuthCallbackResult> {
   const state = new URL(url).searchParams.get('state')
   const attempt = externalAuthAttempt?.state === state
     ? externalAuthAttempt
     : undefined
   if (attempt) externalAuthAttempt = undefined
-  return runWithWorkOSAuthDebugContext(attempt?.context ?? { surface: 'callback' }, async () => {
-    const result = await handleWorkOSAuthCallbackUrl(url, { ...attempt?.options, openInDefaultBrowser: true })
-    if (!result.success && result.retryExternalUrl) return result
-
-    if (attempt?.options.onExternalCallback) {
-      attempt.options.onExternalCallback(result)
-    } else if (!result.success && result.pendingEmailVerification) {
-      handOffWorkOSAuthPendingEmailVerification(result.pendingEmailVerification)
+  const onExternalCallback = attempt?.options.onExternalCallback ?? ((result: WorkOSAuthCallbackResult) => {
+    if (!attempt && onUnclaimedCallback?.(result)) return
+    if (!result.success) {
+      if (result.pendingEmailVerification) {
+        handOffWorkOSAuthPendingEmailVerification(result.pendingEmailVerification)
+      } else if (attempt) {
+        // An unsolicited deep link cannot publish an error to the sign-in form.
+        handOffWorkOSAuthSignInState({ signInError: result.error })
+      }
     }
+  })
+  return runWithWorkOSAuthDebugContext(attempt?.context ?? { surface: 'callback' }, async () => {
+    // Carry the completion handler across any WorkOS provider retry.
+    const result = await handleWorkOSAuthCallbackUrl(url, {
+      ...attempt?.options,
+      onExternalCallback,
+      openInDefaultBrowser: true,
+    })
+    if (result.success || !result.retryExternalUrl) onExternalCallback(result)
     return result
   })
 }
