@@ -10,7 +10,7 @@ permissions:
 jobs:
   proof:
     name: Paste proof (${{ matrix.variant }})
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -31,6 +31,14 @@ jobs:
           git fetch --no-tags https://github.com/sandbox-technologies/radius.git main
           git checkout FETCH_HEAD -- packages/chat-ui/src/composer/pastedLinks.ts packages/chat-ui/src/composer/pastedLinks.js
           git diff --stat HEAD
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          xcodebuild -version
+          swift --version
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
