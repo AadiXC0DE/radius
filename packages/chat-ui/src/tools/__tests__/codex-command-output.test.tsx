@@ -40,11 +40,15 @@ it('shows file artwork on successful find results and distinguishes folders from
     ))
     expect(container.textContent).toContain('App.tsx')
     expect(iconKinds()).toEqual(['file'])
+    const fileNames = ['LICENSE', 'build@', 'notes=', '100%']
+    const stdout = ['src/', ...fileNames].join('\n')
     await act(async () => root.render(
-      <CodexLsTool item={item} payload={{ args: { command: 'ls -F .' }, result: { success: { stdout: 'src/\nLICENSE\n' } } }} />,
+      <CodexLsTool item={item} payload={{ args: { command: 'ls -F .' }, result: { success: { stdout } } }} />,
     ))
-    expect(container.textContent).toContain('LICENSE')
-    expect(iconKinds()).toEqual(['folder', 'file'])
+    const renderedNames = Array.from(container.querySelectorAll('[data-chat-path-icon]'), icon =>
+      icon.nextElementSibling?.textContent)
+    expect(renderedNames).toEqual(['src', ...fileNames])
+    expect(iconKinds()).toEqual(['folder', 'file', 'file', 'file', 'file'])
   } finally {
     await act(async () => root.unmount())
   }

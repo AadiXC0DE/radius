@@ -44,7 +44,8 @@ function parseLsOutput(output, classify) {
     const names = output.split('\n').map((line) => line.trim()).filter(Boolean);
     const hasDirectoryMarkers = classify || names.some((name) => name.endsWith('/'));
     return names.map((name) => ({
-        name: classify ? name.replace(/[/@*=|%]$/u, '') : name.replace(/\/$/u, ''),
+        // A trailing slash is the only indicator that cannot be part of a filename.
+        name: name.replace(/\/$/u, ''),
         isDirectory: name.endsWith('/') || (!hasDirectoryMarkers
             && (COMMON_DIRECTORY_NAMES.has(name.toLowerCase()) || (!name.includes('.') && !name.startsWith('.')))),
     }));
