@@ -416,7 +416,7 @@ test('WorkOS in-app sign-in deduplicates callbacks and preserves NUX focus behav
   assert.doesNotMatch(workOSAuthSource, /callbackResults/)
 })
 
-test('WorkOS OAuth opens Google, GitHub, and hosted sign-in in a compact Radius browser window', () => {
+test('WorkOS uses the default browser on sign-in pages and supports the popup for other surfaces', () => {
   assert.match(builderConfigSource, /protocols:[\s\S]*name: Radius WorkOS Auth[\s\S]*schemes:[\s\S]*- radius-workos-auth/)
   assert.doesNotMatch(packageJsonSource, /ensure-workos-auth-dev-protocol/)
   assert.match(workOSMainSource, /openAuthWindow\?: \(/)
@@ -425,7 +425,10 @@ test('WorkOS OAuth opens Google, GitHub, and hosted sign-in in a compact Radius 
   assert.doesNotMatch(workOSMainSource, /provider === 'GitHubOAuth'[\s\S]{0,80}external-browser/)
   assert.doesNotMatch(workOSMainSource, /startMacAuthSession/)
   assert.match(workOSMainSource, /shell\.openExternal\(url\)/)
-  assert.match(workOSMainSource, /sign-in:external-browser:fallback-start/)
+  assert.match(workOSMainSource, /sign-in:external-browser:start/)
+  assert.match(workOSMainSource, /if \(runtime\.openAuthWindow && !options\.openInDefaultBrowser\)/)
+  assert.match(workOSMainSource, /signIn: \(request\) => signInToWorkOSAuth\(request, \{ openInDefaultBrowser: true \}\)/)
+  assert.match(mainProcessSource, /surface: 'nux',\s+openInDefaultBrowser: true,\s+onExternalCallback:/)
   assert.match(mainProcessSource, /function openWorkOSAuthPagePopup\(/)
   assert.match(mainProcessSource, /const popupWindow = new BrowserWindow\(\{/)
   assert.match(mainProcessSource, /const WORKOS_AUTH_POPUP_PARTITION = 'persist:radius-workos-auth'/)

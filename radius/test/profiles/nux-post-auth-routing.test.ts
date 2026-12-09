@@ -90,7 +90,7 @@ test('password, verification and OAuth success branches all use the guarded dire
     ts.forEachChild(node, visit)
   }
   visit(ast)
-  assert.deepEqual(calls.sort(), ['handleNativeNuxOAuthAuth', 'handleNativeNuxPasswordAuth', 'handleNativeNuxVerifyEmail'].sort())
+  assert.deepEqual(calls.sort(), ['applyNativeNuxOAuthResult', 'handleNativeNuxPasswordAuth', 'handleNativeNuxVerifyEmail'].sort())
   assert.doesNotMatch(main, /phase: 'welcome'/)
 })
 

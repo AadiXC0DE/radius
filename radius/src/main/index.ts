@@ -882,7 +882,7 @@ import {
   type AgentHarnessSettingsConfig,
 } from '@shared/agent-runtime/harness-settings-catalog.ts'
 import {
-  handleWorkOSAuthCallbackUrl,
+  handleExternalWorkOSAuthCallbackUrl,
   getWorkOSAuthSession,
   isWorkOSAuthCallbackUrl,
   isWorkOSAuthConfigured,
@@ -901,6 +901,7 @@ import {
   type WorkOSAuthDebugContext,
 } from '@main/lib/workos-auth/debug'
 import type {
+  BrowserShellWorkOSAuthActionResult,
   BrowserShellWorkOSAuthPasswordResult,
   BrowserShellWorkOSAuthSession,
 } from '@shared/workos-auth/contracts'
@@ -3384,6 +3385,7 @@ async function handleNativeNuxPasswordSetupAction(action: Extract<NativeNuxActio
   }
 }
 let nativeNuxAuthInFlight = false
+let nativeNuxExternalOAuthRequestId: string | undefined
 let nativeNuxPendingHarnessConnection: {
   harnessId: string
   setupLaneId: string
@@ -3398,6 +3400,7 @@ let nativeNuxPendingEmailVerification: {
 async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { type: 'auth-password' }>): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
   if (nativeNuxAuthInFlight) return
+  nativeNuxExternalOAuthRequestId = undefined
   nativeNuxPendingEmailVerification = null
   nativeNuxAuthInFlight = true
   bridge.updateNuxWindow({
@@ -3574,10 +3577,76 @@ function handleNativeNuxEmailVerificationBack(): void {
   })
 }
 
+function applyNativeNuxOAuthResult(
+  bridge: MacNativeSettingsBridge,
+  action: Extract<NativeNuxAction, { type: 'auth-oauth' }>,
+  result: BrowserShellWorkOSAuthActionResult,
+): void {
+  if (result.success && result.session) {
+    nativeNuxAnalytics.markAuthenticated()
+    nativeNuxAnalytics.interaction('auth_succeeded', {
+      auth_mode: action.mode,
+      auth_method: 'oauth',
+      provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+    })
+    showNativeNuxAgentAfterAuth(bridge, result.session)
+    return
+  }
+
+  if (!result.success && result.pendingEmailVerification) {
+    nativeNuxAnalytics.interaction('auth_verification_required', {
+      auth_mode: action.mode,
+      auth_method: 'oauth',
+      provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+    })
+    const verificationEmail = result.pendingEmailVerification.email || action.email?.trim() || ''
+    nativeNuxPendingEmailVerification = {
+      pendingAuthenticationToken: result.pendingEmailVerification.pendingAuthenticationToken,
+      email: verificationEmail,
+      mode: action.mode,
+    }
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: action.mode,
+      authStep: 'verify-email',
+      email: verificationEmail,
+      busy: false,
+      error: '',
+    })
+    return
+  }
+
+  if (result.success) {
+    nativeNuxAnalytics.interaction('auth_pending_external', {
+      auth_mode: action.mode,
+      auth_method: 'oauth',
+      provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+    })
+  } else {
+    nativeNuxAnalytics.stepFailed('auth_submitted', 'oauth_failed', {
+      auth_mode: action.mode,
+      auth_method: 'oauth',
+      provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
+    })
+  }
+
+  bridge.updateNuxWindow({
+    phase: 'auth',
+    authMode: action.mode,
+    authStep: 'credentials',
+    email: action.email ?? '',
+    busy: false,
+    error: result.success
+      ? 'Finish signing in in your browser to continue.'
+      : result.error,
+  })
+}
+
 async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type: 'auth-oauth' }>): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
   if (nativeNuxAuthInFlight) return
   const debugRequestId = `oauth-nux-${randomUUID()}`
+  nativeNuxExternalOAuthRequestId = debugRequestId
   const startedAt = Date.now()
   nativeNuxAuthInFlight = true
   nativeNuxPendingEmailVerification = null
@@ -3610,6 +3679,13 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
       {
         focusFirstWindowOnCallback: false,
         surface: 'nux',
+        openInDefaultBrowser: true,
+        onExternalCallback: (callbackResult) => {
+          if (nativeNuxExternalOAuthRequestId !== debugRequestId) return
+          nativeNuxExternalOAuthRequestId = undefined
+          applyNativeNuxOAuthResult(bridge, action, callbackResult)
+          if (!callbackResult.success) bridge.focusNuxWindow()
+        },
       },
     )
     workOSAuthDebug('nux:result', {
@@ -3624,65 +3700,14 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
       provider: action.provider,
       surface: 'nux',
     })
-    if (result.success && result.session) {
-      nativeNuxAnalytics.markAuthenticated()
-      nativeNuxAnalytics.interaction('auth_succeeded', {
-        auth_mode: action.mode,
-        auth_method: 'oauth',
-        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
-      })
-      showNativeNuxAgentAfterAuth(bridge, result.session)
-      return
+    if (nativeNuxExternalOAuthRequestId !== debugRequestId) return
+    if (!result.success || !result.pendingExternalBrowser) {
+      nativeNuxExternalOAuthRequestId = undefined
     }
-
-    if (!result.success && result.pendingEmailVerification) {
-      nativeNuxAnalytics.interaction('auth_verification_required', {
-        auth_mode: action.mode,
-        auth_method: 'oauth',
-        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
-      })
-      const verificationEmail = result.pendingEmailVerification.email || action.email?.trim() || ''
-      nativeNuxPendingEmailVerification = {
-        pendingAuthenticationToken: result.pendingEmailVerification.pendingAuthenticationToken,
-        email: verificationEmail,
-        mode: action.mode,
-      }
-      bridge.updateNuxWindow({
-        phase: 'auth',
-        authMode: action.mode,
-        authStep: 'verify-email',
-        email: verificationEmail,
-        busy: false,
-        error: '',
-      })
-      return
-    }
-
-    if (result.success) {
-      nativeNuxAnalytics.interaction('auth_pending_external', {
-        auth_mode: action.mode,
-        auth_method: 'oauth',
-        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
-      })
-    } else {
-      nativeNuxAnalytics.stepFailed('auth_submitted', 'oauth_failed', {
-        auth_mode: action.mode,
-        auth_method: 'oauth',
-        provider: action.provider === 'GoogleOAuth' ? 'google' : 'github',
-      })
-    }
-
-    bridge.updateNuxWindow({
-      phase: 'auth',
-      authMode: action.mode,
-      authStep: 'credentials',
-      email: action.email ?? '',
-      busy: false,
-      error: result.success
-        ? 'Finish sign in in the browser window to continue.'
-        : result.error,
-    })
+    applyNativeNuxOAuthResult(bridge, action, result)
   } catch (error) {
+    if (nativeNuxExternalOAuthRequestId !== debugRequestId) return
+    nativeNuxExternalOAuthRequestId = undefined
     nativeNuxAnalytics.stepFailed('auth_submitted', 'exception', {
       auth_mode: action.mode,
       auth_method: 'oauth',
@@ -3961,6 +3986,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 
   if (action.type === 'start-auth') {
+    nativeNuxExternalOAuthRequestId = undefined
     nativeNuxPendingEmailVerification = null
     if (!isWorkOSAuthConfigured()) {
       bridge.updateNuxWindow({
@@ -4234,6 +4260,7 @@ function replayNuxFromDevMenu(section: DevNuxReplaySection): void {
         onClose: () => {
           releaseBrowserPrompts()
           if (isCurrentImportSession()) {
+            nativeNuxExternalOAuthRequestId = undefined
             nativeNuxImportLifecycle.invalidate()
             disposeNativeNuxPasswordSetup()
             nativeNuxSkip.reset()
@@ -4557,6 +4584,7 @@ async function playStartupNativeNux(
       nativeNuxPendingHarnessConnection?.controller?.abort()
       nativeNuxPendingHarnessConnection = null
       nativeNuxPendingEmailVerification = null
+      nativeNuxExternalOAuthRequestId = undefined
       if (isCurrentImportSession()) {
         nativeNuxImportLifecycle.invalidate()
         disposeNativeNuxPasswordSetup()
@@ -7780,9 +7808,9 @@ function openWorkOSAuthCallbackUrl(url: string): void {
     return
   }
 
-  void handleWorkOSAuthCallbackUrl(url)
+  void handleExternalWorkOSAuthCallbackUrl(url)
     .then((result) => {
-      if (!result.success) {
+      if (!result.success && !result.retryExternalUrl && !result.pendingEmailVerification) {
         console.warn('[browser-shell:workos-auth] callback failed:', result.error)
       }
       refreshSettingsWindow({
