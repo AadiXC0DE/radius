@@ -101,6 +101,33 @@ describe('TipTapEditor', () => {
     ])
   })
 
+  it('keeps balanced closing parens in pasted raw URLs', () => {
+    const url = 'https://en.wikipedia.org/wiki/Rust_(programming_language)'
+
+    expect(parsePastedLinkContent(url).ranges).toEqual([
+      { from: 0, to: url.length, href: url },
+    ])
+    expect(parsePastedLinkContent(`Read ${url}.`).ranges).toEqual([
+      { from: 5, to: 5 + url.length, href: url },
+    ])
+  })
+
+  it('drops unbalanced trailing parens and punctuation from pasted raw URLs', () => {
+    const wrapped = parsePastedLinkContent('(see https://radius.dev/docs).')
+    expect(wrapped.ranges).toEqual([
+      { from: 5, to: 28, href: 'https://radius.dev/docs' },
+    ])
+
+    const nested = parsePastedLinkContent('(https://en.wikipedia.org/wiki/Rust_(programming_language))')
+    expect(nested.ranges).toEqual([
+      {
+        from: 1,
+        to: 58,
+        href: 'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+      },
+    ])
+  })
+
   it('does not create links for unsafe Markdown destinations', () => {
     const value = '[run this](javascript:alert(1))'
 
