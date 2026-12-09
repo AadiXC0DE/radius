@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 25
     env:
       RADIUS_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: '--max-old-space-size=4096'
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -40,27 +41,32 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build CLI & agent manifests
+      - name: Build CLI and app bundles
         working-directory: radius
         run: |
+          pnpm verify:terminal-engine
+          pnpm check:native-shell-protocol
           pnpm generate:agent-harness-manifests
           pnpm build:radius-cli
-
-      - name: Zero-env electron-vite build
-        working-directory: radius
-        run: pnpm exec electron-vite build
+          pnpm exec electron-vite build
+          pnpm build:internal-pages
+          pnpm build:radius-webui-resources
+          pnpm build:radius-core-extension
+          pnpm build:pi-runtime-extension
+          pnpm lint:release-packaging
 
       - name: ESLint
         working-directory: radius
         run: pnpm lint:eslint
 
-      - name: Unit tests
+      - name: Unit & packaging tests
         working-directory: radius
         run: |
+          node --test test/packaging/sandboxed-preload-bundles.test.mjs
           pnpm test:observability
+          pnpm test:sync
           pnpm exec tsx --tsconfig tsconfig.test.json --test \
             test/oss/default-off.test.ts \
-            test/sync/sync-settings-ui.test.ts \
             test/workos-auth/callback-url.test.ts \
             test/tabs/tab-group-metadata*.test.ts
 
