@@ -1,0 +1,69 @@
+name: Paste proof (macOS)
+
+on:
+  push:
+    branches: [proof/macos-paste]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    name: Paste proof (${{ matrix.variant }})
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [main, fix]
+    env:
+      RADIUS_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Use main's paste parser for the main variant
+        if: matrix.variant == 'main'
+        run: |
+          git fetch --no-tags https://github.com/sandbox-technologies/radius.git main
+          git checkout FETCH_HEAD -- packages/chat-ui/src/composer/pastedLinks.ts packages/chat-ui/src/composer/pastedLinks.js
+          git diff --stat HEAD
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.24.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build app
+        working-directory: radius
+        run: |
+          pnpm generate:agent-harness-manifests
+          pnpm build:radius-cli
+          pnpm build:native:addons
+          pnpm exec electron-vite build
+          pnpm build:internal-pages
+          pnpm build:radius-webui-resources
+          pnpm build:radius-core-extension
+          pnpm build:pi-runtime-extension
+
+      - name: Paste a URL into the chat composer and press Open link
+        env:
+          PROOF_VARIANT: ${{ matrix.variant }}
+          PROOF_OUT: proof-out
+        run: node .github/proof/paste-proof.mjs
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paste-proof-${{ matrix.variant }}
+          path: proof-out
