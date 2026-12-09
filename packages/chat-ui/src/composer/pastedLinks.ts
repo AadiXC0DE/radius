@@ -128,9 +128,12 @@ function countCharacter(value: string, character: string): number {
 // stays intact while `(see https://radius.dev)` still drops the outer paren.
 function trimPastedLinkText(value: string): string {
   let text = value
+  let unmatchedClosingParens = countCharacter(text, ')') - countCharacter(text, '(')
   while (TRAILING_LINK_PUNCTUATION_PATTERN.test(text)) {
-    const last = text.at(-1)
-    if (last === ')' && countCharacter(text, ')') <= countCharacter(text, '(')) break
+    if (text.at(-1) === ')') {
+      if (unmatchedClosingParens <= 0) break
+      unmatchedClosingParens -= 1
+    }
     text = text.slice(0, -1)
   }
   return text

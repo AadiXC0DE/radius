@@ -128,6 +128,13 @@ describe('TipTapEditor', () => {
     ])
   })
 
+  it('trims a long run of trailing parens from a pasted URL in linear time', () => {
+    const url = 'https://radius.dev/docs'
+    const content = parsePastedLinkContent(`${url}${')'.repeat(100_000)}`)
+
+    expect(content.ranges).toEqual([{ from: 0, to: url.length, href: url }])
+  })
+
   it('does not create links for unsafe Markdown destinations', () => {
     const value = '[run this](javascript:alert(1))'
 
