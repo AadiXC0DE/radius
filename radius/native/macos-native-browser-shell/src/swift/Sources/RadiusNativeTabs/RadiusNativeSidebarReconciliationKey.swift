@@ -23,7 +23,7 @@ struct RadiusNativeSidebarReconciliationKey: Equatable {
 
   init(scene: RadiusSidebarScene, state: RadiusNativeBrowserShellState,
     style: RadiusNativeTabStyle, metrics: RadiusNativeTabMetrics,
-    motion: RadiusNativeMotionConfiguration, groupOverlayOwnsSelection: Bool,
+    motion: RadiusNativeMotionConfiguration, groupOverlayOwnsSelection: Bool = false,
     draggedItemID: String? = nil,
     dragSourceGroupID: String? = nil, previewGroupID: String? = nil,
     suppressGroupBackgrounds: Bool = false, rowMotionDuration: Double? = nil,
