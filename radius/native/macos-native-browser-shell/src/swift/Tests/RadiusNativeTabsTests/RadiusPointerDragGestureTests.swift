@@ -583,6 +583,7 @@ final class RadiusPointerDragGestureTests: XCTestCase {
     window.contentView?.addSubview(sourceView)
     let state = RadiusNativeBrowserShellState(
       shellId: "group-overlay",
+      activeTabId: 1,
       tabs: [
         RadiusNativeTab(tabId: 1, title: "One"),
         RadiusNativeTab(tabId: 2, title: "Two"),
@@ -603,6 +604,7 @@ final class RadiusPointerDragGestureTests: XCTestCase {
 
     let rows = descendants(of: RadiusNativeTabRowView.self, in: try XCTUnwrap(window.contentView))
     let header = try XCTUnwrap(rows.first(where: { $0.item.id == "group:a" }))
+    let selectedRow = try XCTUnwrap(rows.first(where: { $0.item.id == "slot:tab:1" }))
     let groupedRows = rows.filter { $0.item.groupId == "a" }
     let press = header.convert(CGPoint(x: 20, y: 17), to: nil)
     let drag = CGPoint(x: press.x, y: press.y - 50)
@@ -618,9 +620,23 @@ final class RadiusPointerDragGestureTests: XCTestCase {
       try XCTUnwrap(controller.debugGroupDragOverlaySnapshotFrames["group:a"]?.minY)
     )
     XCTAssertTrue(groupedRows.allSatisfy { $0.alphaValue == 0 })
+    XCTAssertNil(controller.debugSelectionGlideFrame)
+    let selectedSnapshotFrame = try XCTUnwrap(controller.debugGroupDragOverlaySnapshotFrames[selectedRow.item.id])
+    let selectedSnapshot = try XCTUnwrap(descendants(of: NSImageView.self, in: try XCTUnwrap(window.contentView))
+      .first { $0.frame == selectedSnapshotFrame })
+    let overlay = try XCTUnwrap(selectedSnapshot.superview)
+    let selections = overlay.subviews.compactMap { $0 as? RadiusNativeTabSelectionSurface }
+    XCTAssertEqual(selections.count, 1)
+    let selection = try XCTUnwrap(selections.first)
+    let rowSelection = selectedRow.selectionFrame(in: selectedRow)
+    XCTAssertEqual(selection.frame, rowSelection.offsetBy(dx: selectedSnapshotFrame.minX, dy: selectedSnapshotFrame.minY))
+    XCTAssertLessThan(try XCTUnwrap(overlay.subviews.firstIndex(of: selection)),
+      try XCTUnwrap(overlay.subviews.firstIndex(of: selectedSnapshot)))
+    XCTAssertTrue(selection.glassView?.isHidden == false || selection.debugFillColors != nil)
 
     header.mouseUp(with: mouseEvent(.leftMouseUp, location: drag))
     XCTAssertFalse(controller.debugGroupDragOverlayAttached)
+    XCTAssertNotNil(controller.debugSelectionGlideFrame)
     XCTAssertTrue(groupedRows.allSatisfy { $0.alphaValue == 1 })
     controller.detach()
   }

@@ -10887,12 +10887,17 @@ final class RadiusNativeBrowserShellController: NSObject {
     overlay.layer?.zPosition = RadiusNativeChromeLayer.overlay
     for (id, view, rootFrame) in allEntries {
       guard let image = snapshotImage(of: view) else { continue }
-      let snapshotFrame = CGRect(
-        x: rootFrame.minX - unionFrame.minX,
-        y: rootFrame.minY - unionFrame.minY,
-        width: rootFrame.width,
-        height: rootFrame.height
-      )
+      let snapshotFrame = rootFrame.offsetBy(dx: -unionFrame.minX, dy: -unionFrame.minY)
+      // The sidebar's shared selection is cleared at lift. Keep the glass live
+      // above the group tint and below the selected row's bitmap as they move together.
+      if let row = view as? RadiusNativeTabRowView, row.item.kind == .tab, row.item.active {
+        let selectionFrame = row.selectionFrame(in: rootView)
+          .offsetBy(dx: -unionFrame.minX, dy: -unionFrame.minY)
+        let selection = RadiusNativeTabSelectionSurface(frame: selectionFrame)
+        selection.configure(selected: true, dark: state.dark,
+          cornerRadius: CGFloat(metrics.rowCornerRadius), appearance: style.appearance, style: .selectedTab)
+        overlay.addSubview(selection)
+      }
       groupDragOverlaySnapshotFrames[id] = snapshotFrame
       let imageView = NSImageView(frame: snapshotFrame)
       imageView.image = image
