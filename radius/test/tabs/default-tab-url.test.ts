@@ -223,3 +223,31 @@ test('downloads stay on the Chrome-owned WebUI route', () => {
   assert.equal(toUserFacingInternalPageUrl('chrome://downloads'), 'chrome://downloads')
   assert.equal(toUserFacingInternalPageUrl('radius://downloads/index.html'), 'chrome://downloads')
 })
+
+test('local HTML file URLs pass through for browser rendering unless a line or column is targeted', () => {
+  for (const url of [
+    'file:///Users/dev/Documents/report.html',
+    'file:///Users/dev/Documents/page.HTM',
+    'file:///Users/dev/Documents/doc.xhtml#section',
+    'file:///Users/dev/Documents/snapshot.mhtml?raw=1',
+  ]) {
+    assert.equal(parseFileViewerPageUrl(url), null, url)
+    assert.equal(resolveInternalPageAlias(url), url, url)
+  }
+
+  const withLineSuffix = resolveInternalPageAlias('file:///Users/dev/Documents/report.html:42:7')
+  assert.deepEqual(parseFileViewerPageUrl(withLineSuffix), {
+    filePath: '/Users/dev/Documents/report.html',
+    line: 42,
+    column: 7,
+    workspacePath: null,
+  })
+
+  const withLineQuery = resolveInternalPageAlias('file:///Users/dev/Documents/report.html?line=15')
+  assert.deepEqual(parseFileViewerPageUrl(withLineQuery), {
+    filePath: '/Users/dev/Documents/report.html',
+    line: 15,
+    column: null,
+    workspacePath: null,
+  })
+})

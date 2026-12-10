@@ -165,6 +165,20 @@ function parseUrlWithScheme(rawUrl: string, schemes: readonly string[]): URL | n
 
 const LOCAL_FILE_REFERENCE_SCHEMES = ['file', 'chrome-extension'] as const
 const RADIUS_PAGE_SCHEMES = ['radius', 'chrome-extension'] as const
+const BROWSER_RENDERED_LOCAL_FILE_EXTENSIONS = new Set([
+  '.html',
+  '.htm',
+  '.xhtml',
+  '.mhtml',
+])
+
+function isBrowserRenderedLocalFilePath(filePath: string): boolean {
+  const lastSlash = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'))
+  const fileName = lastSlash >= 0 ? filePath.slice(lastSlash + 1) : filePath
+  const lastDot = fileName.lastIndexOf('.')
+  if (lastDot < 0) return false
+  return BROWSER_RENDERED_LOCAL_FILE_EXTENSIONS.has(fileName.slice(lastDot).toLowerCase())
+}
 
 export function parseLocalFileReferenceUrl(
   rawUrl: string | undefined | null,
@@ -193,10 +207,15 @@ function parseTrimmedLocalFileReference(
     if (url.protocol === 'file:') {
       const pathPayload = parseEncodedPathLineColumnSuffix(url.pathname)
       if (!pathPayload) return null
+      const line = parsePositiveIntegerText(url.searchParams.get('line')) ?? pathPayload.line
+      const column = parsePositiveIntegerText(url.searchParams.get('column')) ?? pathPayload.column
+      if (line === null && column === null && isBrowserRenderedLocalFilePath(pathPayload.filePath)) {
+        return null
+      }
       return {
         ...pathPayload,
-        line: parsePositiveIntegerText(url.searchParams.get('line')) ?? pathPayload.line,
-        column: parsePositiveIntegerText(url.searchParams.get('column')) ?? pathPayload.column,
+        line,
+        column,
       }
     }
     if (url.protocol !== 'chrome-extension:' || url.hostname !== extensionId) return null
