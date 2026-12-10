@@ -5352,6 +5352,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       spaceCreationPage.isHidden = !creatingSpace
     }
     updateSpacePageEligibility()
+    // The pager may synchronously lay out this neighbor at the selected
+    // Space's width. Stop once that newer layout has been applied.
+    guard self.metrics.sidebarWidth == metrics.sidebarWidth else { return }
     // Center the form in the visible sidebar, including the gutter before
     // the browser card. Keep the title at the top and actions above the dock.
     let creationTop = RadiusNativeSidebarBrowserGeometry.headerHeight - RadiusNativeSpaceCreationLayout.topInset

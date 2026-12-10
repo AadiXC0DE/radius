@@ -614,14 +614,14 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
       handle.mouseUp(with: try mouse(.leftMouseUp, x: width))
       XCTAssertEqual(handle.sidebarWidth, width)
     }
+    func tabRowWidth(in page: RadiusNativeSpacePageView) throws -> CGFloat {
+      try XCTUnwrap(descendants(page).compactMap { $0 as? RadiusNativeTabRowView }.first).frame.width
+    }
     func checkSwipe(translation: CGFloat) throws {
       host.trackSwipe(from: source, spaces: f.states[1].spaces, translation: translation)
       defer { host.cancelSwipe(from: source, animated: false) }
       let visiblePages = pages.filter { !$0.isHidden }
       XCTAssertEqual(visiblePages.count, 3)
-      func tabRowWidth(in page: RadiusNativeSpacePageView) throws -> CGFloat {
-        try XCTUnwrap(descendants(page).compactMap { $0 as? RadiusNativeTabRowView }.first).frame.width
-      }
       let sourceRowWidth = try tabRowWidth(in: source)
       for page in visiblePages {
         XCTAssertEqual(page.bounds.width, source.bounds.width)
@@ -646,6 +646,30 @@ final class RadiusNativeSpaceHostTests: XCTestCase {
     XCTAssertTrue(f.shells[1].presentSpace(from: f.shells[0], direction: 1))
     XCTAssertEqual(pages.filter { $0.bounds.width != source.bounds.width }.count, 1)
     try checkSwipe(translation: -120)
+
+    // A fullscreen neighbor skips resize preparation and joins the held swipe
+    // during its first layout after leaving fullscreen.
+    let neighbor = f.shells[2]
+    let neighborState = f.states[2]
+    func updateNeighbor(fullscreen: Bool, revision: Int) {
+      neighbor.update(state: .init(revision: revision, nativeRevision: revision,
+        nativeLayoutRevision: revision, shellId: neighborState.shellId, spaces: neighborState.spaces,
+        activeTabId: neighborState.activeTabId, sidebarWidth: neighborState.sidebarWidth,
+        contentFullscreen: fullscreen, tabs: neighborState.tabs), animated: false)
+    }
+    let neighborPage = try XCTUnwrap(pages.first { page in
+      descendants(page).compactMap { $0 as? RadiusNativeTabRowView }
+        .contains { $0.item.tabIds == [neighborState.activeTabId] }
+    })
+    updateNeighbor(fullscreen: true, revision: 2)
+    try resize(handle, to: handle.maximumWidth)
+    host.trackSwipe(from: source, spaces: f.states[1].spaces, translation: -120)
+    defer { host.cancelSwipe(from: source, animated: false) }
+    XCTAssertTrue(neighborPage.isHidden)
+    updateNeighbor(fullscreen: false, revision: 3)
+    XCTAssertFalse(neighborPage.isHidden)
+    XCTAssertEqual(neighborPage.bounds.width, source.bounds.width)
+    XCTAssertEqual(try tabRowWidth(in: neighborPage), try tabRowWidth(in: source))
   }
 
   func testSwipeIntoParkedSpaceShowsCommittedReorderOnFirstSample() throws {
