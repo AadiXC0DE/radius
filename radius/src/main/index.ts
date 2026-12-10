@@ -2890,7 +2890,7 @@ function refreshNewtabOverrideSessionRefreshListeners(): void {
 function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPreferences>): void {
   applyGeneralRuntimeSettings(updates)
   if ('appIcon' in updates) applySelectedAppIcon()
-  if ('spaceSwipeHaptics' in updates || 'animatePaneInsertion' in updates || 'stackSplitTabFavicons' in updates) {
+  if ('spaceSwipeHaptics' in updates || 'stackSplitTabFavicons' in updates) {
     publishNativeProfileSpaces()
   }
   if ('updateAutomatically' in updates) refreshAutomaticUpdateSettings()
@@ -8721,7 +8721,6 @@ app.whenReady().then(async () => {
     selectSpace: async (source, spaceId) => { await selectBrowserSpace(source, spaceId) },
     createSpace: async (source, input, draftId, signal) => { await createBrowserSpace(source, input, draftId, signal) },
     spaceSwipeHaptics: () => getNativeSettingsPreferences().spaceSwipeHaptics,
-    animatePaneInsertion: () => getNativeSettingsPreferences().animatePaneInsertion,
     stackSplitTabFavicons: () => getNativeSettingsPreferences().stackSplitTabFavicons,
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)

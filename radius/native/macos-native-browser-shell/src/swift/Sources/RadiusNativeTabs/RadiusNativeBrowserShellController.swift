@@ -3645,7 +3645,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       return false
     }
     parentWindow = window
-    if RadiusNativePaneInsertionPresenter.supported {
+    if RadiusNativePaneInsertionPresenter.enabled && RadiusNativePaneInsertionPresenter.supported {
       let presenter = RadiusNativePaneInsertionPresenter(root: rootView, source: modelSourceView)
       presenter.canFinish = { [weak self] in self?.panePresentationReadyForHandoff == true }
       presenter.onPrepareHandoff = { [weak self] in self?.preparePanePresentationHandoff() }
@@ -5595,7 +5595,7 @@ final class RadiusNativeBrowserShellController: NSObject {
           guard panes[String(tab.tabId)] != nil, let url = URL(string: tab.url) else { return false }
           return url.scheme == "radius" && url.host == "terminal"
         }
-        presenter.configure(next, enabled: state.animatePaneInsertion && !reducedMotion &&
+        presenter.configure(next, enabled: !reducedMotion &&
           !hasNativeTerminal && paneDragPresenter?.active != true)
       }
       if paneChromePresentation == .retained { browserCardChromeView.isHidden = true; paneBackingView.isHidden = true }
