@@ -3203,9 +3203,15 @@ const MemoizedTurnGroupContent = React.memo(
 // Scroll helpers
 // ----------------------------------------------------------------------------
 
+const REJOIN_FOLLOW_THRESHOLD_PX = 2
+
 function isAtBottom(container: HTMLElement): boolean {
   const threshold = 50
   return container.scrollHeight - container.scrollTop - container.clientHeight <= threshold
+}
+
+function isAtBottomForRejoin(container: HTMLElement): boolean {
+  return container.scrollHeight - container.scrollTop - container.clientHeight <= REJOIN_FOLLOW_THRESHOLD_PX
 }
 
 /**
@@ -4512,7 +4518,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       }
     } else {
       if (isProgrammaticScroll) return
-      shouldAutoScrollRef.current = isAtBottom(container)
+      shouldAutoScrollRef.current = isAtBottomForRejoin(container)
     }
 
     // Keep the anchor fresh while foreground history paging can prepend turns,
