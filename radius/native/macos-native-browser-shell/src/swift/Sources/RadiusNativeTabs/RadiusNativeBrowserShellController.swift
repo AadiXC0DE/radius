@@ -276,6 +276,37 @@ final class RadiusNativeProjectsToggleCell: NSButtonCell {
   }
 }
 
+private final class RadiusNativeProjectsToggleButton: NSButton {
+  var onKeyboardFocusChanged: (() -> Void)?
+  private(set) var hasKeyboardFocus = false {
+    didSet {
+      if hasKeyboardFocus != oldValue { onKeyboardFocusChanged?() }
+    }
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let accepted = super.becomeFirstResponder()
+    if accepted { hasKeyboardFocus = NSApp.currentEvent?.type != .leftMouseDown }
+    return accepted
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let accepted = super.resignFirstResponder()
+    if accepted { hasKeyboardFocus = false }
+    return accepted
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    hasKeyboardFocus = false
+    super.mouseDown(with: event)
+  }
+
+  override func keyDown(with event: NSEvent) {
+    hasKeyboardFocus = true
+    super.keyDown(with: event)
+  }
+}
+
 private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarPointerTarget {
   var alwaysShowsDisclosure = false { didSet { updatePresentation() } }
   var collapsed = false { didSet { updatePresentation() } }
@@ -287,7 +318,7 @@ private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarP
   var onToggle: (() -> Void)?
   var onAdd: (() -> Void)?
 
-  private let toggleButton = NSButton()
+  private let toggleButton = RadiusNativeProjectsToggleButton()
   private let addButton = NSButton()
   private let spinner = NSProgressIndicator()
   private var trackingAreaRef: NSTrackingArea?
@@ -302,6 +333,7 @@ private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarP
     toggleButton.font = .systemFont(ofSize: 13)
     toggleButton.target = self
     toggleButton.action = #selector(togglePressed)
+    toggleButton.onKeyboardFocusChanged = { [weak self] in self?.updatePresentation() }
     toggleButton.setAccessibilityIdentifier("radius.native-shell.projects-toggle")
     addSubview(toggleButton)
 
@@ -379,7 +411,7 @@ private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarP
     toggleButton.font = .systemFont(ofSize: CGFloat(visualStyle.headerFontSize), weight: .regular)
     toggleButton.contentTintColor = visualStyle.secondaryText(dark: dark).nsColor
     toggleButton.image =
-      hovered || alwaysShowsDisclosure
+      hovered || toggleButton.hasKeyboardFocus || alwaysShowsDisclosure
       ? NSImage(
         systemSymbolName: collapsed ? "chevron.right" : "chevron.down",
         accessibilityDescription: collapsed ? "Expand projects" : "Collapse projects"
