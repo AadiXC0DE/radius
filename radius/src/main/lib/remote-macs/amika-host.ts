@@ -73,7 +73,7 @@ function placeAmikad(deps: AmikaHostDeps): void {
 
 interface AmikaRecord { id: string; hostname?: string; name?: string; host_id?: string; provider?: string }
 
-async function api<T>(deps: AmikaHostDeps, token: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+async function api<T>(deps: Pick<AmikaHostDeps, 'apiBaseUrl' | 'fetch'>, token: string, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const response = await deps.fetch(`${deps.apiBaseUrl ?? AMIKA_API_BASE_URL}${path}`, {
     method: init.method ?? 'GET',
     headers: {
@@ -109,6 +109,25 @@ function readApplied(file: string): string | null {
   } catch {
     return null
   }
+}
+
+function appliedKeysFile(home: string): string {
+  return join(home, 'state', 'radius-ssh-keys-applied')
+}
+
+/**
+ * Whether the person registered or removed an SSH key since this Mac's rig
+ * last took its keys in: one cheap request, so it can be asked often. False
+ * when this Mac has not finished setting up as a host; its next full check
+ * does that.
+ */
+export async function amikaHostKeysChanged(
+  deps: Pick<AmikaHostDeps, 'apiBaseUrl' | 'fetch' | 'home'>,
+  token: string,
+): Promise<boolean> {
+  const applied = readApplied(appliedKeysFile(deps.home))
+  if (applied === null) return false
+  return keySetFingerprint(await api(deps, token, '/secrets/ssh-public-keys')) !== applied
 }
 
 const defaultWait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -157,7 +176,7 @@ export async function ensureAmikaHost(deps: AmikaHostDeps): Promise<AmikaHostRes
     const rigs = records(await api(deps, token, '/rigs'))
     const rig = rigs.find((entry) => entry.host_id === host.id || entry.name === deps.hostname)
     const keys = keySetFingerprint(await api(deps, token, '/secrets/ssh-public-keys'))
-    const appliedPath = join(deps.home, 'state', 'radius-ssh-keys-applied')
+    const appliedPath = appliedKeysFile(deps.home)
     if (!rig) {
       // `amika rig create` sends fields an end-user may not set, so ask Amika directly.
       await api(deps, token, '/rigs', { method: 'POST', body: { name: deps.hostname, host_id: host.id, runtime: 'bare_metal' } })
