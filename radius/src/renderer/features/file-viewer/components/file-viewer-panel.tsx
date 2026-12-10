@@ -583,7 +583,7 @@ function useDismissableFileViewerPopover<T extends HTMLElement>({
   }, [onClose, open, rootRef])
 }
 
-type FileViewerCodeHandle = { focus: () => void }
+type FileViewerEditorHandle = { focus: () => void }
 
 const FileViewerCode = React.memo(function FileViewerCode({
   cacheKey,
@@ -607,7 +607,7 @@ const FileViewerCode = React.memo(function FileViewerCode({
   onRendered?: () => void
   editing: boolean
   onEditChange: FileEditChangeHandler<undefined, undefined>
-  focusRef: React.Ref<FileViewerCodeHandle>
+  focusRef: React.Ref<FileViewerEditorHandle>
   isDarkMode: boolean
 }) {
   const editorRef = React.useRef<Editor<'file'> | null>(null)
@@ -742,7 +742,8 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const fileListRequestIdRef = React.useRef(0)
   const contentGridRef = React.useRef<HTMLDivElement | null>(null)
   const scrollerRef = React.useRef<HTMLDivElement | null>(null)
-  const codeRef = React.useRef<FileViewerCodeHandle | null>(null)
+  const codeRef = React.useRef<FileViewerEditorHandle | null>(null)
+  const markdownEditorRef = React.useRef<FileViewerEditorHandle | null>(null)
   const navigationHistoryRef = React.useRef<ReturnType<typeof createFileViewerHistory> | null>(null)
   const [codeVirtualizer] = React.useState(() => new Virtualizer())
   const scrollerCallbackRef = React.useCallback((node: HTMLDivElement | null) => {
@@ -914,7 +915,10 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const fileCacheKey = textResponse
     ? `file-viewer:${textResponse.path}:${textResponse.mtimeMs ?? 'unknown'}:${textResponse.readBytes}`
     : null
-  const restoreEditorFocus = React.useCallback(() => codeRef.current?.focus(), [])
+  const restoreEditorFocus = React.useCallback(() => {
+    const editor = markdownEditorRef.current ?? codeRef.current
+    editor?.focus()
+  }, [])
   const canPreviewMarkdown = Boolean(textResponse && /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(filePath))
   const showMarkdownPreview = canPreviewMarkdown && (
     markdownViewOverride?.payload === activePayload ? markdownViewOverride.preview : targetLine === null
@@ -1290,7 +1294,11 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
               <div className={FILE_VIEWER_SCROLLER_CLASS_NAME} style={FILE_VIEWER_SCROLLER_STYLE}>
                 {showMarkdownEditor ? (
                   <React.Suspense fallback={<FileViewerMarkdown content={textResponse.content} truncated={textResponse.truncated} />}>
-                    <FileViewerMarkdownEditor content={textResponse.content} onChange={editing.updateDraft} />
+                    <FileViewerMarkdownEditor
+                      content={textResponse.content}
+                      focusRef={markdownEditorRef}
+                      onChange={editing.updateDraft}
+                    />
                   </React.Suspense>
                 ) : <FileViewerMarkdown content={textResponse.content} truncated={textResponse.truncated} />}
               </div>

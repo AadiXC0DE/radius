@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import * as React from 'react'
 import { Editor } from '@tiptap/core'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { JSDOM } from 'jsdom'
 import { FileViewerMarkdown } from '../../src/renderer/features/file-viewer/components/file-viewer-markdown'
 import { markdownEditorExtensions, prepareMarkdownEditing } from '../../src/renderer/features/file-viewer/lib/file-viewer-markdown-editing'
 
@@ -52,4 +55,32 @@ test('rendered editing falls back to source when Markdown would lose content', (
   assert.equal(prepareMarkdownEditing('![Diagram](./diagram.png)'), null)
   assert.equal(prepareMarkdownEditing('---\nlayout: article\n---\n\n# Title'), null)
   assert.ok(prepareMarkdownEditing('- [x] Done\n\n| Left | Right |\n| :--- | ---: |\n| 1 | 2 |'))
+})
+
+test('formatted Markdown exposes a handle that restores focus after leaving the editor', async () => {
+  const dom = new JSDOM('<button>File</button><div id="root"></div>', {
+    url: 'https://radius.test',
+    pretendToBeVisual: true,
+  })
+  const previousWindow = globalThis.window
+  const previousDocument = globalThis.document
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(dom.window.document.getElementById('root')!)
+  const focusRef = React.createRef<{ focus: () => void }>()
+  try {
+    const { default: FileViewerMarkdownEditor } = await import('../../src/renderer/features/file-viewer/components/file-viewer-markdown-editor')
+    await React.act(async () => {
+      root.render(<FileViewerMarkdownEditor content="# Report" focusRef={focusRef} onChange={() => {}} />)
+    })
+    dom.window.document.querySelector('button')?.focus()
+    assert.ok(focusRef.current)
+    await React.act(async () => { focusRef.current?.focus() })
+    assert.equal(dom.window.document.activeElement?.getAttribute('aria-label'), 'Markdown editor')
+  } finally {
+    await React.act(async () => { root.unmount() })
+    // Tiptap destroys its editor on the next timer tick.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    dom.window.close()
+    Object.assign(globalThis, { window: previousWindow, document: previousDocument, IS_REACT_ACT_ENVIRONMENT: false })
+  }
 })

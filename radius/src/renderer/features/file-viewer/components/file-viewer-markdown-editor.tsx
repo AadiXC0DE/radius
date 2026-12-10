@@ -4,13 +4,17 @@ import { FileViewerMarkdown } from './file-viewer-markdown'
 import { markdownEditorExtensions, prepareMarkdownEditing } from '../lib/file-viewer-markdown-editing'
 
 type MarkdownDraft = NonNullable<ReturnType<typeof prepareMarkdownEditing>>
+type MarkdownEditorProps = {
+  focusRef: React.Ref<{ focus: () => void }>
+  onChange: (readContent: () => string) => void
+}
 
 function MarkdownEditor({
   draft,
+  focusRef,
   onChange,
-}: {
+}: MarkdownEditorProps & {
   draft: MarkdownDraft
-  onChange: (content: string) => void
 }) {
   const editor = useEditor({
     content: draft.document,
@@ -30,18 +34,21 @@ function MarkdownEditor({
         return true
       },
     },
-    onUpdate: ({ editor }) => onChange(draft.getDraft(editor.getMarkdown())),
+    onUpdate: ({ editor }) => onChange(() => draft.getDraft(editor.getMarkdown())),
   })
+  React.useImperativeHandle(focusRef, () => ({
+    focus: () => { editor?.view.focus() },
+  }), [editor])
 
   return <EditorContent editor={editor} />
 }
 
 export default function FileViewerMarkdownEditor({
   content,
+  focusRef,
   onChange,
-}: {
+}: MarkdownEditorProps & {
   content: string
-  onChange: (content: string) => void
 }) {
   // Keep the live editor and its undo history when a new snapshot is saved.
   const [draft] = React.useState(() => prepareMarkdownEditing(content))
@@ -56,5 +63,5 @@ export default function FileViewerMarkdownEditor({
     )
   }
 
-  return <MarkdownEditor draft={draft} onChange={onChange} />
+  return <MarkdownEditor draft={draft} focusRef={focusRef} onChange={onChange} />
 }

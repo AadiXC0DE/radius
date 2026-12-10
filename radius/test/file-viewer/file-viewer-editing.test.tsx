@@ -177,24 +177,37 @@ test('file editing saves snapshots, retains failed drafts and guards navigation'
     await React.act(async () => { root.render(<Harness file={markdown} autoSave />) })
     assert.equal(pending.size, 0, 'opening a file does not write it')
     writes = []
-    await React.act(async () => { controls.updateDraft('# Heading') })
+    let serializations = 0
+    const lazyDraft = (text: string) => () => {
+      serializations += 1
+      return text
+    }
+    await React.act(async () => { controls.updateDraft(lazyDraft('# Heading')) })
     const firstTimer = timerId
-    await React.act(async () => { controls.updateDraft('# Heading edited') })
+    await React.act(async () => { controls.updateDraft(lazyDraft('# Heading edited')) })
     assert.equal(pending.has(firstTimer), false)
+    assert.equal(serializations, 0, 'typing does not serialize the document')
     assert.equal(writes.length, 0)
     defer = true
     await React.act(async () => { runAutosave() })
     assert.deepEqual(writes[0], { path: markdown.path, content: '# Heading edited', expectedRevision: markdown.revision })
-    await React.act(async () => { controls.updateDraft('# Heading edited again') })
+    assert.equal(serializations, 1)
+    await React.act(async () => { controls.updateDraft(lazyDraft('# Heading edited again')) })
     assert.equal(pending.size, 0, 'an in-progress save does not overlap the next one')
     await React.act(async () => { settle?.({ success: true, path: markdown.path, revision: 'second', sizeBytes: 16, mtimeMs: 2 }) })
     assert.equal(controls!.dirty, true)
+    assert.equal(serializations, 1, 'completing a write does not serialize a newer draft')
     await React.act(async () => { runAutosave() })
+    assert.equal(serializations, 2)
     assert.deepEqual(writes[1], { path: markdown.path, content: '# Heading edited again', expectedRevision: 'second' })
     await React.act(async () => { settle?.({ success: false, path: markdown.path, error: 'Changed on disk', conflict: true }) })
     assert.equal(controls!.saveError, 'Changed on disk')
     assert.equal(controls!.dirty, true)
     assert.equal(pending.size, 0, 'a failed automatic save waits for manual recovery')
+    await React.act(async () => { controls.updateDraft(lazyDraft('# Heading edited')); await controls.save() })
+    assert.equal(controls!.dirty, false)
+    assert.equal(controls!.saveError, null)
+    assert.equal(writes.length, 2, 'reverting to saved content does not write again')
   } finally {
     await React.act(async () => { root.unmount() })
     dom.window.close()

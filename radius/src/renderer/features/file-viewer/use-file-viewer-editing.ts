@@ -8,8 +8,13 @@ import {
 } from '@shared/files/contracts'
 
 type TextFile = Extract<BrowserShellReadTextFileResponse, { previewKind: 'text' }>
-type EditSession = { original: TextFile; content: string; saving: boolean }
+type FileDraft = string | (() => string)
+type EditSession = { original: TextFile; draft: FileDraft; saving: boolean }
 const AUTO_SAVE_DELAY_MS = 650
+
+function readDraft(draft: FileDraft): string {
+  return typeof draft === 'function' ? draft() : draft
+}
 
 async function writeTextFile(request: BrowserShellWriteTextFileRequest): Promise<BrowserShellWriteTextFileResponse> {
   const corona = (window as Window & {
@@ -55,15 +60,15 @@ export function useFileViewerEditing({
     if (sessionRef.current?.original === file) return
     finish()
     if (!file || !canEdit) return
-    sessionRef.current = { original: file, content: file.content, saving: false }
+    sessionRef.current = { original: file, draft: file.content, saving: false }
     setEditing(true)
   }, [canEdit, file, finish])
 
-  const updateDraft = React.useCallback((content: string) => {
+  const updateDraft = React.useCallback((draft: FileDraft) => {
     const session = sessionRef.current
-    if (!session || session.content === content) return
-    session.content = content
-    setDirty(session.content !== session.original.content)
+    if (!session || session.draft === draft) return
+    session.draft = draft
+    setDirty(draft !== session.original.content)
     if (autoSave) setEditGeneration((generation) => generation + 1)
   }, [autoSave])
   const onEditChange = React.useCallback<FileEditChangeHandler<undefined, undefined>>((event) => {
@@ -73,7 +78,7 @@ export function useFileViewerEditing({
   const allowNavigation = React.useCallback(() => {
     const session = sessionRef.current
     if (session?.saving) return false
-    if (session && session.content !== session.original.content && !window.confirm(FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE)) {
+    if (session && session.draft !== session.original.content && !window.confirm(FILE_VIEWER_DISCARD_CONFIRMATION_MESSAGE)) {
       onDiscardCancelled()
       return false
     }
@@ -87,12 +92,21 @@ export function useFileViewerEditing({
 
   const save = React.useCallback(async () => {
     const session = sessionRef.current
-    if (!session || session.saving || !session.original.revision || session.content === session.original.content) return
-    session.saving = true
-    setSaving(true)
-    setSaveError(null)
-    const content = session.content
+    if (!session || session.saving || !session.original.revision || session.draft === session.original.content) return
+    const draft = session.draft
     try {
+      const content = readDraft(draft)
+      if (content === session.original.content) {
+        session.draft = content
+        setDirty(false)
+        setSaveError(null)
+        setRecoveryPath(null)
+        return
+      }
+
+      session.saving = true
+      setSaving(true)
+      setSaveError(null)
       const result = await writeTextFile({ path: session.original.path, content, expectedRevision: session.original.revision })
       if (sessionRef.current !== session) return
       if (!result.success) {
@@ -110,7 +124,9 @@ export function useFileViewerEditing({
         mtimeMs: result.mtimeMs,
       }
       session.original = saved
-      const hasNewEdits = session.content !== content
+      // A newer formatted draft must wait for the next autosave to serialize.
+      if (session.draft === draft) session.draft = content
+      const hasNewEdits = session.draft !== content
       setDirty(hasNewEdits)
       if (autoSave || !hasNewEdits) onSaved(saved)
     } catch (error) {
@@ -131,7 +147,7 @@ export function useFileViewerEditing({
     if (!editing || (!dirty && !saving)) return
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       const session = sessionRef.current
-      if (!session || (!session.saving && session.content === session.original.content)) return
+      if (!session || (!session.saving && session.draft === session.original.content)) return
       event.preventDefault()
       event.returnValue = ''
     }
@@ -158,7 +174,7 @@ export function useFileViewerEditing({
   const copyDraft = React.useCallback(async () => {
     const session = sessionRef.current
     if (!session) return false
-    await navigator.clipboard.writeText(session.content)
+    await navigator.clipboard.writeText(readDraft(session.draft))
     return true
   }, [])
 
