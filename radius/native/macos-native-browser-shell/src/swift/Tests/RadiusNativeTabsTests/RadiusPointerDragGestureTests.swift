@@ -642,6 +642,56 @@ final class RadiusPointerDragGestureTests: XCTestCase {
   }
 
   @MainActor
+  func testGroupReturnRestoresSelectionAfterAStateUpdateDuringLanding() throws {
+    _ = NSApplication.shared
+    let window = NSWindow(
+      contentRect: CGRect(x: 0, y: 0, width: 900, height: 700),
+      styleMask: [.borderless],
+      backing: .buffered,
+      defer: false
+    )
+    let contentView = try XCTUnwrap(window.contentView)
+    let sourceView = NSView(frame: contentView.bounds)
+    contentView.addSubview(sourceView)
+    let state = RadiusNativeBrowserShellState(
+      shellId: "group-return-selection",
+      activeTabId: 1,
+      tabs: [RadiusNativeTab(tabId: 1, title: "One")],
+      tabGroups: [RadiusNativeTabGroup(id: "a", name: "A", tabIds: [1])]
+    )
+    var reorderedGroup = false
+    let controller = RadiusNativeBrowserShellController(
+      sourceView: sourceView,
+      state: state,
+      intentHandler: { intent in
+        if intent["action"] as? String == "reorder-group" { reorderedGroup = true }
+      }
+    )
+    controller.debugSetReducedMotion(false)
+    XCTAssertTrue(controller.attach())
+    defer { controller.detach() }
+    contentView.layoutSubtreeIfNeeded()
+    let initialSelection = try XCTUnwrap(controller.debugSelectionGlideFrame)
+    let rows = descendants(of: RadiusNativeTabRowView.self, in: contentView)
+    let header = try XCTUnwrap(rows.first { $0.item.id == "group:a" })
+    let press = header.convert(CGPoint(x: 20, y: 17), to: nil)
+    let drag = CGPoint(x: press.x, y: press.y - 10)
+
+    header.mouseDown(with: mouseEvent(.leftMouseDown, location: press))
+    header.mouseDragged(with: mouseEvent(.leftMouseDragged, location: drag))
+    XCTAssertTrue(controller.debugGroupDragOverlayAttached)
+    header.mouseUp(with: mouseEvent(.leftMouseUp, location: press))
+    XCTAssertFalse(reorderedGroup)
+    XCTAssertTrue(controller.debugGroupDragOverlayAttached)
+
+    controller.update(state: state, animated: false)
+    XCTAssertNil(controller.debugSelectionGlideFrame)
+
+    XCTAssertTrue(waitUntil(timeout: 1) { !controller.debugGroupDragOverlayAttached })
+    XCTAssertEqual(controller.debugSelectionGlideFrame, initialSelection)
+  }
+
+  @MainActor
   func testWholeGroupProjectionMovesNeighborsAndKeepsTheHeaderTargetCanonical() throws {
     let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let window = try isolatedWindow()

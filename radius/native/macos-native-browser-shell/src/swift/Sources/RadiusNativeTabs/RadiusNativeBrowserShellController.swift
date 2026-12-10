@@ -8730,7 +8730,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     let metrics = self.metrics
     let motion = self.motion
     let key = RadiusNativeSidebarReconciliationKey(scene: scene, state: renderState,
-      style: style, metrics: metrics, motion: motion, draggedItemID: draggedItemID,
+      style: style, metrics: metrics, motion: motion,
+      groupOverlayOwnsSelection: groupDragOverlayView != nil, draggedItemID: draggedItemID,
       dragSourceGroupID: dragSourceItem?.groupId, previewGroupID: previewGroupId,
       suppressGroupBackgrounds: suppressCommittedGroupBackgrounds,
       rowMotionDuration: rowMotionDurationMilliseconds, observedActiveTabId: state.activeTabId)
