@@ -8795,7 +8795,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     let projectMenuSectionIDs = RadiusNativeGroupHeaderChrome.projectMenuSectionIDs(state: renderState)
     let accent = NSColor.radiusHex(renderState.accentColor, fallback: .controlAccentColor)
-    let previewOwnsSelection = dragCoordinator.ownsSidebarSelection || sidebarPreviewSession.isCommittingPane
+    let previewOwnsSelection = dragPreviewOwnsSidebarSelection
     let sharedSelection = !previewOwnsSelection && draggedItemID == nil && dragLanding == nil && finishingTearOutSources.isEmpty
 
     let presentedFrames = (groupTransition ? rowViews : [:]).reduce(into: [String: CGRect]()) { frames, pair in
@@ -9183,6 +9183,10 @@ final class RadiusNativeBrowserShellController: NSObject {
       NSAccessibility.post(element: rootView, notification: .layoutChanged)
     }
     reconcileTabPointerHover()
+  }
+
+  private var dragPreviewOwnsSidebarSelection: Bool {
+    dragCoordinator.ownsSidebarSelection || sidebarPreviewSession.isCommittingPane || groupDragOverlayView != nil
   }
 
   private func updateSelectionPresentation(enabled: Bool, dark: Bool, animated: Bool) {
@@ -10941,9 +10945,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       configuration: motion
     )
     let finish: @MainActor @Sendable () -> Void = { [weak self, weak overlay] in
-      guard let self else { return }
-      overlay?.removeFromSuperview()
-      if self.groupDragOverlayView === overlay { self.groupDragOverlayView = nil }
+      guard let self, let overlay, self.groupDragOverlayView === overlay else { return }
+      overlay.removeFromSuperview()
+      self.groupDragOverlayView = nil
       self.groupDragOverlaySnapshotFrames.removeAll()
       self.motionCoordinator.remove(key: "group-drag-overlay")
       for id in draggedRowIDs { self.rowViews[id]?.alphaValue = 1 }
@@ -10958,6 +10962,11 @@ final class RadiusNativeBrowserShellController: NSObject {
           scene: self.buildSidebarScene(state: self.state),
           animated: true
         )
+      } else if self.draggedItemID == nil, self.dragLanding == nil,
+        self.finishingTearOutSources.isEmpty, !self.dragPreviewOwnsSidebarSelection {
+        // Keep the projected row order while the reorder waits for acknowledgement.
+        for row in self.rowViews.values { row.dragPreviewOwnsSelection = false }
+        self.updateSelectionPresentation(enabled: true, dark: self.state.dark, animated: false)
       }
     }
     if motion.reducedMotion {
