@@ -19,6 +19,7 @@ import {
   PIP_LEAD_SPRING,
   interiorCorner,
   isPipCorner,
+  layoutBrowserPipControls,
   layoutBrowserPipStack,
   nearestPipCorner,
   pipOrigin,
@@ -367,6 +368,8 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
   const renderedFrame = renderedTiles[0] ?? null
   const { size: renderedSize, cascade } = snapshot?.layout ?? layout
   const renderedOrigin = snapshot?.origin ?? origin
+  const scale = present ? (dragging ? 1.025 : 1) : APPEAR_SCALE
+  const controls = layoutBrowserPipControls(layer, renderedOrigin, renderedSize, placement.corner, scale)
   // Cascade toward the middle, away from the anchored edges.
   const cascadeX = fromLeft ? cascade.x : -cascade.x
   const cascadeY = fromTop ? cascade.y : -cascade.y
@@ -386,7 +389,7 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
           className="group absolute left-0 top-0 select-none outline-none focus-visible:ring-2 focus-visible:ring-blue-500/70 motion-reduce:!transition-none"
           style={{
             borderRadius: TILE_RADIUS_PX,
-            transform: `translate3d(${renderedOrigin.x}px, ${renderedOrigin.y}px, 0) scale(${present ? (dragging ? 1.025 : 1) : APPEAR_SCALE})`,
+            transform: `translate3d(${renderedOrigin.x}px, ${renderedOrigin.y}px, 0) scale(${scale})`,
             transformOrigin: placement.corner.replace('-', ' '),
             width: renderedSize.width,
             height: renderedSize.height,
@@ -455,37 +458,37 @@ export function AgentBrowserPip({ conversationId }: { conversationId: string | n
             )
           })}
           <div
-            className="pointer-events-none absolute right-0 top-0 flex gap-1 p-2 opacity-0 transition-opacity duration-[var(--interaction-duration,80ms)] group-hover:opacity-100 group-focus-visible:opacity-100"
-            style={{ zIndex: renderedTiles.length + 1, display: finished ? 'none' : undefined }}
+            data-pip-control=""
+            className="pointer-events-none absolute grid grid-cols-2 opacity-0 transition-opacity duration-[var(--interaction-duration,80ms)] group-hover:opacity-100 group-focus-visible:opacity-100"
+            style={{ ...controls, zIndex: renderedTiles.length + 2, display: finished ? 'none' : undefined }}
           >
-            <span className="pointer-events-auto flex gap-1" data-pip-control="">
-              <button
-                type="button"
-                className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-black/70 ${GLASS}`}
-                aria-label={expanded ? 'Make preview smaller' : 'Make preview larger'}
-                onClick={toggleSize}
-              >
-                {expanded
-                  ? <Minimize2 className="h-3 w-3" strokeWidth={2.25} aria-hidden />
-                  : <Maximize2 className="h-3 w-3" strokeWidth={2.25} aria-hidden />}
-              </button>
-              <button
-                type="button"
-                className={`flex h-6 w-6 items-center justify-center rounded-full transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-black/70 ${GLASS}`}
-                aria-label="Close browser preview"
-                onClick={() => conversationId && agentBrowserPreviewStore.dismiss(conversationId)}
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden />
-              </button>
-            </span>
+            <button
+              type="button"
+              className={`pointer-events-auto flex min-w-0 items-center justify-center overflow-hidden rounded-full transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-black/70 ${GLASS}`}
+              aria-label={expanded ? 'Make preview smaller' : 'Make preview larger'}
+              onClick={toggleSize}
+            >
+              {expanded
+                ? <Minimize2 className="h-3 w-3" strokeWidth={2.25} aria-hidden />
+                : <Maximize2 className="h-3 w-3" strokeWidth={2.25} aria-hidden />}
+            </button>
+            <button
+              type="button"
+              className={`pointer-events-auto flex min-w-0 items-center justify-center overflow-hidden rounded-full transition-colors duration-[var(--interaction-duration,80ms)] hover:bg-black/70 ${GLASS}`}
+              aria-label="Close browser preview"
+              onClick={() => conversationId && agentBrowserPreviewStore.dismiss(conversationId)}
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={2.25} aria-hidden />
+            </button>
           </div>
           {/* Invisible grab area on the inner corner for resizing. */}
           <div
             aria-hidden
             data-pip-control=""
             data-pip-resize-handle=""
-            className="absolute z-50 h-6 w-6"
+            className="absolute h-6 w-6"
             style={{
+              zIndex: renderedTiles.length + 1,
               [handleCorner.startsWith('top') ? 'top' : 'bottom']: -6,
               [handleCorner.endsWith('left') ? 'left' : 'right']: -6,
               cursor: handleCorner === 'top-left' || handleCorner === 'bottom-right' ? 'nwse-resize' : 'nesw-resize',

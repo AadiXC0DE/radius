@@ -64,6 +64,19 @@ export function layoutBrowserPipStack(
   return { size: { width, height: Math.round(width * aspect) }, cascade, spread }
 }
 
+export function layoutBrowserPipControls(layer: PipSize, origin: PipPoint, size: PipSize, corner: PipCorner, scale: number) {
+  const height = 24
+  const columnGap = 4
+  const inset = 8
+  const width = Math.min(height * 2 + columnGap, layer.width / scale)
+  const cardRight = origin.x + size.width * (corner.endsWith('left') ? scale : 1)
+  const cardTop = origin.y + (corner.startsWith('top') ? 0 : size.height * (1 - scale))
+  // Clamp in transcript coordinates before converting to the scaled card's insets.
+  const right = Math.max(width * scale, Math.min(layer.width, cardRight - inset * scale))
+  const top = Math.max(0, Math.min(layer.height - height * scale, cardTop + inset * scale))
+  return { right: (cardRight - right) / scale, top: (top - cardTop) / scale, width, height, columnGap }
+}
+
 export function pipOrigin(corner: PipCorner, layer: PipSize, size: PipSize, margin = PIP_MARGIN_PX): PipPoint {
   const left = corner.endsWith('left') ? margin : layer.width - size.width - margin
   const top = corner.startsWith('top') ? margin : layer.height - size.height - margin

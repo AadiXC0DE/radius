@@ -145,12 +145,34 @@ test('offscreen previews stagger diagonally as the stack grows', async () => {
   })
 })
 
-test('previews stagger down from a top corner and reduce offsets in a small chat', async () => {
+test('a small chat reduces the cascade and keeps the controls inside the pane', async () => {
   await harness(async h => {
     await h.show([7, 8, 9])
-    const tiles = h.document.querySelectorAll<HTMLElement>('[data-pip-tile]')
+    const pip = h.document.querySelector<HTMLElement>('[data-agent-browser-pip]')!
+    const tiles = pip.querySelectorAll<HTMLElement>('[data-pip-tile]')
     assert.equal(tiles[1].style.transform, 'translate(15px, 7px) scale(1)')
     assert.equal(tiles[2].style.transform, 'translate(30px, 14px) scale(1)')
+
+    const expand = pip.querySelector<HTMLButtonElement>('[aria-label="Make preview larger"]')!
+    const controls = expand.parentElement!
+    const checkControlBounds = () => {
+      const [x, y] = pip.style.transform.match(/^translate3d\(([-.\d]+)px, ([-.\d]+)px, 0\) scale\(1\)$/)!.slice(1).map(Number)
+      const width = parseFloat(controls.style.width)
+      const right = x + parseFloat(pip.style.width) - parseFloat(controls.style.right)
+      const top = y + parseFloat(controls.style.top)
+      assert.equal(width, 52, 'both buttons retain their full widths and gap')
+      assert.ok(right - width >= 0 && right <= 160, 'both controls fit horizontally')
+      assert.ok(top >= 0 && top + parseFloat(controls.style.height) <= 150, 'both controls fit vertically')
+    }
+    assert.ok(parseFloat(pip.style.width) < 52, 'the preview is narrower than its controls')
+    checkControlBounds()
+
+    await act(async () => { expand.click() })
+    assert.equal(expand.getAttribute('aria-label'), 'Make preview smaller')
+    checkControlBounds()
+    const close = controls.querySelector<HTMLButtonElement>('[aria-label="Close browser preview"]')!
+    await act(async () => { close.click() })
+    assert.equal(pip.getAttribute('aria-hidden'), 'true')
   }, { corner: 'top-left', width: 160, height: 150 })
 })
 
