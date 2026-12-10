@@ -53,6 +53,9 @@ jobs:
       preview:
         arch:
           - arm64
+      wrecking-ball:
+        arch:
+          - arm64
     secrets:
       - SENTRY_AUTH_TOKEN
       - SENTRY_ORG
