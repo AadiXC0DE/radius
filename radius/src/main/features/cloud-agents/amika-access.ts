@@ -19,18 +19,29 @@ import {
 import { amikaControlPlaneUrl, createCloudAgentsClient } from '@main/lib/cloud-agents/client'
 import { createAmikaAccess, type AmikaAccess } from '@main/lib/remote-macs/amika-access'
 import { ensureAmikaClientKey } from '@main/lib/remote-macs/amika-client-key'
-import { AMIKA_API_BASE_URL, amikaHostOwner, amikaHostname, ensureAmikaHost, setAmikaHostOwner, stopAmikaHost } from '@main/lib/remote-macs/amika-host'
+import { AMIKA_API_BASE_URL, amikaHostKeysChanged, amikaHostOwner, amikaHostname, ensureAmikaHost, setAmikaHostOwner, stopAmikaHost } from '@main/lib/remote-macs/amika-host'
 import { installBundledAmikaTools, type AmikaTools } from '@main/lib/remote-macs/amika-tools'
 import { getWorkOSAuthAccessToken, getWorkOSAuthSession, isWorkOSAuthConfigured } from '@main/lib/workos-auth'
 
 let access: AmikaAccess | null = null
 let tools: AmikaTools | null = null
 let upkeep: ReturnType<typeof setInterval> | null = null
+let quickCheck: ReturnType<typeof setInterval> | null = null
 let upkeepRunning = false
+let quickCheckRunning = false
+/** This Mac's name on Amika, once the full check has looked it up. */
+let knownName: string | null = null
 let keyRegistered = false
 
 /** How often a host checks that it is still reachable and accepts the person's newest Mac. */
 const AMIKA_UPKEEP_INTERVAL_MS = 5 * 60_000
+
+/**
+ * How often a Mac looks for the person's other Macs, and for a newly added
+ * Mac's key: two small requests to Amika, so a Mac that signs in elsewhere
+ * shows up here within about this long. Amika has no events to wait on.
+ */
+const AMIKA_QUICK_CHECK_INTERVAL_MS = 30_000
 
 /**
  * Whether this Mac lets the person's other Macs reach it. On for everyone
@@ -186,6 +197,7 @@ async function keepAmikaWorking(): Promise<void> {
   upkeepRunning = true
   try {
     const name = amikaHostname(await computerName())
+    knownName = name
     const warn = (what: string) => console.warn(`[amika-access] ${what}`)
     if (!keyRegistered) {
       keyRegistered = await ensureAmikaClientKey({
@@ -226,6 +238,35 @@ async function keepAmikaWorking(): Promise<void> {
 }
 
 /**
+ * Between full checks: runs the full check at once if one of the person's
+ * Macs registered a key this Mac's rig does not accept yet, then lists their
+ * Macs. Does nothing before the first full check, or while one runs.
+ */
+async function checkQuickly(): Promise<void> {
+  if (upkeepRunning || quickCheckRunning || !knownName) return
+  const token = heldToken()
+  if (!token) return
+  quickCheckRunning = true
+  const epoch = accountEpoch
+  const failed = (what: string) => (error: unknown) => {
+    console.warn(`[amika-access] quick check of ${what} failed:`, error instanceof Error ? error.message : String(error))
+  }
+  try {
+    // Keys first, and on their own: a new Mac waiting to be let in must not
+    // wait behind adding Macs, which can take a while for one that is slow to answer.
+    if (hostsThisMac()) {
+      await amikaHostKeysChanged({ fetch, home: hostHome() }, token)
+        .then((changed) => (changed && epoch === accountEpoch ? keepAmikaWorking() : undefined))
+        .catch(failed('keys'))
+    }
+    if (epoch !== accountEpoch) return
+    await addOtherMacs(token, knownName, (what) => console.warn(`[amika-access] ${what}`)).catch(failed('Macs'))
+  } finally {
+    quickCheckRunning = false
+  }
+}
+
+/**
  * Starts keeping this Mac signed in to Amika as the person signed in to
  * Radius, when the control plane is configured. Runs in the background and
  * never opens a sign-in window: a Mac that is signed out simply has no token.
@@ -260,6 +301,8 @@ export function startAmikaAccess(): void {
   tick()
   upkeep = setInterval(tick, AMIKA_UPKEEP_INTERVAL_MS)
   upkeep.unref?.()
+  quickCheck = setInterval(() => { void checkQuickly() }, AMIKA_QUICK_CHECK_INTERVAL_MS)
+  quickCheck.unref?.()
 }
 
 async function afterRefresh(outcome: string): Promise<void> {
@@ -284,6 +327,8 @@ export function amikaAccountChanged(): void {
 export function stopAmikaAccess(): void {
   if (upkeep) clearInterval(upkeep)
   upkeep = null
+  if (quickCheck) clearInterval(quickCheck)
+  quickCheck = null
   access?.stop()
   access = null
 }

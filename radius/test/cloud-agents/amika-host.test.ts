@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 
-import { amikaHostEnvironment, amikaHostname, amikaHostOwner, ensureAmikaHost, setAmikaHostOwner, stopAmikaHost, type AmikaHostDeps } from '@main/lib/remote-macs/amika-host.ts'
+import { amikaHostEnvironment, amikaHostKeysChanged, amikaHostname, amikaHostOwner, ensureAmikaHost, setAmikaHostOwner, stopAmikaHost, type AmikaHostDeps } from '@main/lib/remote-macs/amika-host.ts'
 
 const TOKEN = 'amk_pt_v1_test_token_0123456789abcdef'
 
@@ -108,6 +108,29 @@ describe('making this Mac reachable through Amika', () => {
       t.setKeys([laptop, { id: 'k2', name: 'air', public_key: 'ssh-ed25519 AAAAair air' }])
       assert.equal(await ensureAmikaHost(t.deps), 'ready')
       assert.deepEqual(posts().slice(2), ['/api/rigs/rig_1/stop', '/api/rigs/rig_1/start'])
+    } finally {
+      rmSync(t.root, { force: true, recursive: true })
+    }
+  })
+
+  it('tells cheaply whether another Mac registered a key the rig has not taken in', async () => {
+    const laptop = { id: 'k1', name: 'laptop', public_key: 'ssh-ed25519 AAAAlaptop laptop' }
+    const t = rig({ running: true, rigs: [{ id: 'rig_1', host_id: 'host_1' }], keys: [laptop] })
+    try {
+      // Not set up as a host yet: the full check does that, so there is nothing to compare.
+      assert.equal(await amikaHostKeysChanged(t.deps, TOKEN), false)
+      assert.equal(t.requests.length, 0)
+      assert.equal(await ensureAmikaHost(t.deps), 'ready')
+      t.requests.length = 0
+      assert.equal(await amikaHostKeysChanged(t.deps, TOKEN), false)
+      t.setKeys([laptop, { id: 'k2', name: 'air', public_key: 'ssh-ed25519 AAAAair air' }])
+      assert.equal(await amikaHostKeysChanged(t.deps, TOKEN), true)
+      // One read of the key list per check, as the signed-in person; never a stop or start.
+      assert.deepEqual(t.requests.map((request) => `${request.method} ${request.path}`), [
+        'GET /api/secrets/ssh-public-keys',
+        'GET /api/secrets/ssh-public-keys',
+      ])
+      assert.ok(t.requests.every((request) => request.auth === `Bearer ${TOKEN}`))
     } finally {
       rmSync(t.root, { force: true, recursive: true })
     }
