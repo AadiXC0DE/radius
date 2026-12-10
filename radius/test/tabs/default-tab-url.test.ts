@@ -230,10 +230,15 @@ test('local HTML file URLs pass through for browser rendering unless a line or c
     'file:///Users/dev/Documents/page.HTM',
     'file:///Users/dev/Documents/doc.xhtml#section',
     'file:///Users/dev/Documents/snapshot.mhtml?raw=1',
+    'file:///Users/dev/Documents/snapshot.mht',
   ]) {
     assert.equal(parseFileViewerPageUrl(url), null, url)
     assert.equal(resolveInternalPageAlias(url), url, url)
   }
+
+  const explicitViewer = buildRadiusCoreFileViewerPageUrl({ filePath: '/Users/dev/Documents/report.html' })
+  assert.equal(resolveInternalPageAlias(explicitViewer), explicitViewer)
+  assert.equal(parseFileViewerPageUrl(explicitViewer)?.filePath, '/Users/dev/Documents/report.html')
 
   const withLineSuffix = resolveInternalPageAlias('file:///Users/dev/Documents/report.html:42:7')
   assert.deepEqual(parseFileViewerPageUrl(withLineSuffix), {
