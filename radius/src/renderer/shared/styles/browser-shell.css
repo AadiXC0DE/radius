@@ -3762,6 +3762,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__projects-chevron {
+  --projects-chevron-rotation: 90deg;
   display: inline-flex;
   width: 14px;
   height: 14px;
@@ -3769,21 +3770,20 @@ html, body, #app {
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transform: translate3d(-4px, 0, 0) rotate(90deg);
+  transform: translate3d(-4px, 0, 0) rotate(var(--projects-chevron-rotation));
   transition:
     opacity var(--sidebar-motion-fast-duration) ease,
     transform var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease);
 }
 
 .tabs-sidebar__projects-header:hover .tabs-sidebar__projects-chevron,
-.tabs-sidebar__projects-toggle:focus-visible .tabs-sidebar__projects-chevron,
-.tabs-sidebar__projects-header[data-collapsed='true'] .tabs-sidebar__projects-chevron {
+.tabs-sidebar__projects-toggle:focus-visible .tabs-sidebar__projects-chevron {
   opacity: 1;
-  transform: translate3d(0, 0, 0) rotate(90deg);
+  transform: translate3d(0, 0, 0) rotate(var(--projects-chevron-rotation));
 }
 
 .tabs-sidebar__projects-header[data-collapsed='true'] .tabs-sidebar__projects-chevron {
-  transform: translate3d(0, 0, 0) rotate(0deg);
+  --projects-chevron-rotation: 0deg;
 }
 
 .tabs-sidebar__projects-add {
@@ -5715,7 +5715,8 @@ html, body, #app {
 }
 
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__group-header:hover .tabs-sidebar__group-disclosure,
-.tabs-sidebar__group-header:focus-within .tabs-sidebar__group-disclosure {
+.tabs-sidebar__group-header:not([data-project-group='true']):focus-within .tabs-sidebar__group-disclosure,
+.tabs-sidebar__group-header[data-project-group='true']:is(:focus-visible, :has(:focus-visible)) .tabs-sidebar__group-disclosure {
   opacity: 0.75;
   pointer-events: auto;
 }
