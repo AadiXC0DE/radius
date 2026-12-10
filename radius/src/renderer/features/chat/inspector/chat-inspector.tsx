@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { GitBranch, Layers, ChevronDown, ChevronRight, ExternalLink, X, Plus, RefreshCw, Paperclip, MoreHorizontal, FileDiff, ListChecks, Users, Terminal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Workflow } from 'lucide-react'
+import { GitBranch, Layers, List, ChevronRight, ExternalLink, X, Plus, RefreshCw, Paperclip, MoreHorizontal, FileDiff, ListChecks, Users, Terminal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Workflow } from 'lucide-react'
 import type { SubagentSummary } from '@inspector/chat-core'
 import type { ActivePlanProgress } from '../plan-progress/plan-progress-model'
 import type { CitationSourceSnapshot } from '../components/citation-hydration-helpers'
@@ -42,6 +42,7 @@ export function ChatInspector(props: ChatInspectorProps) {
   const [options, setOptions] = React.useState(false)
   const openSubagent = props.onOpenSubagent
   const button = React.useRef<HTMLButtonElement>(null)
+  const panelId = React.useId()
   const input = React.useRef<HTMLInputElement>(null)
   const restoreFocus = React.useRef(false)
   const close = () => { restoreFocus.current = true; setExpanded(false) }
@@ -61,24 +62,33 @@ export function ChatInspector(props: ChatInspectorProps) {
   }
   const openTarget = (target: string, kind: 'url' | 'file') => { void perform(() => Promise.resolve(props.onOpenTarget(target, kind))) }
   const active = agents.filter(agent => agent.status === 'running').length
-  const primary = snapshot?.pullRequests.find(pr => pr.key === snapshot.primaryPullRequestKey)
   const attachments = snapshot?.attachments.filter(attachment => attachment.kind !== 'pull_request') ?? []
   const workspace = snapshot?.workspace
-  const status = primary ? pullRequestStatusLabel(primary) : active ? `${active} subagents working` : snapshot?.workspace?.isWorktree ? 'Worktree' : 'Chat details'
   return <aside className="chat-inspector" data-expanded={expanded} aria-label="Chat details" onKeyDown={event => {
-    if (event.key === 'Escape' && expanded) { event.stopPropagation(); close() }
+    if (event.key === 'Escape' && expanded && button.current?.getClientRects().length) {
+      event.stopPropagation()
+      close()
+    }
   }}>
-    <button ref={button} type="button" className="chat-inspector-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {primary ? <InspectorPrIcon pr={primary} /> : snapshot?.workspace?.isWorktree ? <Workflow size={16} aria-hidden="true" /> : <Layers size={15} />}<span>{status}</span><ChevronDown size={13} />
+    <button
+      ref={button}
+      type="button"
+      className="chat-inspector-toggle"
+      aria-label="Chat details"
+      aria-expanded={expanded}
+      aria-controls={panelId}
+      title="Chat details"
+      onClick={() => expanded ? close() : setExpanded(true)}
+    >
+      <List size={16} aria-hidden="true" />
     </button>
-    <div className="chat-inspector-body">
+    <div id={panelId} className="chat-inspector-body">
       <div className="chat-inspector-heading">
         <span className="chat-inspector-workspace" title={workspace ? `${workspace.isWorktree ? 'Worktree' : 'Local'} · ${workspace.path}` : 'Chat details'}>
           {workspace?.isWorktree ? <Workflow size={16} aria-hidden="true" /> : workspace ? <GitBranch size={14} /> : <Layers size={14} />}
           <span>{workspace ? workspace.branch ?? 'Detached HEAD' : 'Chat details'}</span>
         </span>
         <button type="button" aria-label="Chat detail options" aria-expanded={options} onClick={() => setOptions(!options)}><MoreHorizontal size={15} /></button>
-        <button type="button" className="chat-inspector-close" aria-label="Close chat details" onClick={close}><X size={14} /></button>
       </div>
       {options ? <div className="chat-inspector-options">
         {workspace ? <div className="chat-inspector-path">{workspace.path}</div> : null}

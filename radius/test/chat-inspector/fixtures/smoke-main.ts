@@ -55,9 +55,9 @@ async function toggleSection(label: string) {
 }
 try {
   await waitFor('document.body.innerText.includes("Ready to merge")')
-  assert.ok(await win.webContents.executeJavaScript('document.querySelector(".chat-inspector").getBoundingClientRect().height < 220'), 'Default card should be a short summary')
+  assert.ok(await win.webContents.executeJavaScript('document.querySelector(".chat-inspector-body").getBoundingClientRect().height < 220'), 'Default card should be a short summary')
   assert.equal(await win.webContents.executeJavaScript('document.querySelectorAll(".chat-inspector details[open]").length'), 0)
-  assert.equal(await win.webContents.executeJavaScript('getComputedStyle(document.querySelector(".chat-inspector-close")).display'), 'none')
+  assert.equal(await win.webContents.executeJavaScript('getComputedStyle(document.querySelector(".chat-inspector-toggle")).display'), 'none')
   assert.equal(await win.webContents.executeJavaScript('document.querySelector(".chat-inspector").innerText.includes("Updated")'), false)
   for (const width of [1080, 1280, 1600]) {
     win.setContentSize(width, 820)
@@ -65,12 +65,14 @@ try {
     const layout = await win.webContents.executeJavaScript(`(() => {
       const parent = document.querySelector('.codex-subagent-parent').getBoundingClientRect();
       const content = document.querySelector('.codex-subagent-parent-content').getBoundingClientRect();
-      const card = document.querySelector('.chat-inspector').getBoundingClientRect();
+      const panel = document.querySelector('.chat-inspector-body');
+      const card = panel.getBoundingClientRect();
+      const composer = document.querySelector('.composer').getBoundingClientRect();
       return { width: parent.width, contentWidth: content.width, top: card.top-parent.top, right: parent.right-card.right,
-        shadow: getComputedStyle(document.querySelector('.chat-inspector')).boxShadow };
+        composerRight: composer.right, panelLeft: card.left, shadow: getComputedStyle(panel).boxShadow };
     })()`)
-    const expected = Math.min(width, Math.max(width - 280, 2 * width - 768 - 560))
-    assert.ok(Math.abs(layout.contentWidth - expected) < 1, 'Chat uses the closest non-overlapping center')
+    assert.equal(layout.contentWidth, width - 280, 'The panel gets a dedicated column')
+    assert.ok(layout.composerRight < layout.panelLeft, 'The panel stays clear of the composer')
     assert.equal(layout.top, 6)
     assert.equal(layout.right, 16)
     assert.notEqual(layout.shadow, 'none')
@@ -79,7 +81,7 @@ try {
   await waitFor('window.innerWidth === 1280')
   await mkdir(output, { recursive: true })
   await writeFile(path.join(output, 'wide.png'), (await win.webContents.capturePage()).toPNG())
-  const cardBounds = await win.webContents.executeJavaScript('(() => { const r = document.querySelector(".chat-inspector").getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()')
+  const cardBounds = await win.webContents.executeJavaScript('(() => { const r = document.querySelector(".chat-inspector-body").getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) } })()')
   await writeFile(path.join(output, 'compact-card.png'), (await win.webContents.capturePage(cardBounds)).toPNG())
   await win.webContents.executeJavaScript(`document.body.style.cssText = '--theme-fg-primary:#ecebe8;--theme-fg-secondary:#bab7b0;--theme-fg-muted:#95918a;--theme-border-default:#3d3a36;--chat-surface-elevated:#242321;--theme-surface-hover:#33312e;background:#191817;color:#ecebe8'`)
   await writeFile(path.join(output, 'compact-card-dark.png'), (await win.webContents.capturePage(cardBounds)).toPNG())
@@ -107,7 +109,12 @@ try {
   assert.equal(await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify('input[aria-label="Draft message"]')}).value`), 'Keep my draft')
   win.setSize(640, 780)
   await waitFor('getComputedStyle(document.querySelector(".chat-inspector-body")).display === "none"')
-  await win.webContents.executeJavaScript('document.querySelector(".chat-inspector-toggle").click()')
+  assert.equal(await win.webContents.executeJavaScript(`(() => {
+    const toggle = document.querySelector('.chat-inspector-toggle');
+    return toggle.textContent.trim() === '' && !!toggle.querySelector('svg')
+      && document.getElementById(toggle.getAttribute('aria-controls')).classList.contains('chat-inspector-body');
+  })()`), true, 'Compact chats use one icon-only panel toggle')
+  await click('Chat details')
   await waitFor('getComputedStyle(document.querySelector(".chat-inspector-body")).display !== "none"')
   await writeFile(path.join(output, 'narrow.png'), (await win.webContents.capturePage()).toPNG())
   await toggleSection('Plan')
@@ -116,9 +123,15 @@ try {
   await waitFor('!document.querySelector("button[aria-label=\\"Refresh status\\"]").disabled')
   assert.equal(await win.webContents.executeJavaScript('document.querySelector(".chat-inspector").innerText.includes("Verify inspector behavior")'), true, 'Refresh preserves disclosure state')
   await click('Chat detail options')
-  await click('Close chat details')
+  await win.webContents.executeJavaScript(`document.querySelector('[aria-label="Chat detail options"]').dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await waitFor('getComputedStyle(document.querySelector(".chat-inspector-body")).display === "none"')
   await waitFor('document.activeElement.className === "chat-inspector-toggle"')
   assert.equal(await win.webContents.executeJavaScript('document.activeElement.className'), 'chat-inspector-toggle')
+  await click('Chat details')
+  await waitFor('document.querySelector(".chat-inspector-toggle").getAttribute("aria-expanded") === "true"')
+  await click('Chat details')
+  await waitFor('getComputedStyle(document.querySelector(".chat-inspector-body")).display === "none"')
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ ok: true, checks: ['trusted IPC', 'compact card under 220px', 'details collapsed by default', 'no duplicate PR attachment', 'live PR change', 'subagent drilldown', 'PR open', 'durable detach', 'draft preservation', 'narrow card', 'disclosure persistence', 'focus restoration'], cardBounds, actions, display }, null, 2))
   console.log('Inspector Electron smoke passed')
   clearTimeout(deadline); win.destroy(); service.close(); app.exit(0)

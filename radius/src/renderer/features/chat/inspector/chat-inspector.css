@@ -1,16 +1,72 @@
-.codex-subagent-parent[data-custom-summary=true]{container:chat-summary / inline-size;--chat-inspector-clearance:280px}
-.codex-subagent-parent[data-custom-summary=true]>.codex-subagent-parent-content{padding-top:40px}
-.chat-inspector{position:absolute;top:8px;right:16px;z-index:12;max-width:calc(100% - 32px);max-height:calc(100% - 24px);display:flex;flex-direction:column;font-size:12px;line-height:1.5;color:var(--theme-fg-primary);border:1px solid color-mix(in srgb,var(--theme-border-default) 75%,transparent);border-radius:12px;background:var(--chat-surface-elevated,var(--pane-bg-solid,Canvas));box-shadow:0 2px 4px #00000006,0 6px 18px #0000000a;overflow:hidden}
+.codex-subagent-parent[data-custom-summary=true] {
+  container: chat-summary / inline-size;
+  display: flex;
+}
+
+.codex-subagent-parent[data-custom-summary=true] > .codex-subagent-parent-content {
+  flex: 1;
+  box-sizing: border-box;
+  padding-top: 48px;
+}
+
+.chat-inspector {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 16px);
+  color: var(--theme-fg-primary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .chat-inspector svg{flex:none}
 .chat-inspector button,.chat-inspector summary{border-radius:5px;cursor:pointer;transition:background-color var(--interaction-duration);text-align:left}
 .chat-inspector button:hover,.chat-inspector summary:hover{background:var(--theme-surface-hover)}
 .chat-inspector button:disabled{opacity:.5;cursor:default}
 .chat-inspector button:focus-visible,.chat-inspector summary:focus-visible,.chat-inspector input:focus-visible,.chat-inspector select:focus-visible{outline:2px solid var(--theme-fg-primary);outline-offset:-2px}
-.chat-inspector-toggle{display:flex;align-items:center;gap:8px;padding:6px 10px;max-width:100%}
-.chat-inspector-toggle>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.chat-inspector-body{display:none;box-sizing:border-box;width:240px;padding:6px;max-width:100%;max-height:min(70vh,650px);overflow-y:auto;overscroll-behavior:contain}
-.chat-inspector[data-expanded=true] .chat-inspector-body{display:block}
-.chat-inspector[data-expanded=true] .chat-inspector-toggle{display:none}
+.chat-inspector .chat-inspector-toggle,
+.chat-inspector-body {
+  border: 1px solid color-mix(in srgb, var(--theme-border-default) 75%, transparent);
+  background: var(--chat-surface-elevated, var(--pane-bg-solid, Canvas));
+  box-shadow: 0 2px 4px #00000006, 0 6px 18px #0000000a;
+}
+
+.chat-inspector .chat-inspector-toggle {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.chat-inspector .chat-inspector-toggle[aria-expanded=true] {
+  background: var(--theme-surface-hover);
+}
+
+.chat-inspector-body {
+  display: none;
+  box-sizing: border-box;
+  width: 242px;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 70vh;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+}
+
+.chat-inspector[data-expanded=true] .chat-inspector-body {
+  display: block;
+}
+
 .chat-inspector-heading{display:flex;align-items:center;gap:2px;min-height:30px;padding:0 2px 0 6px;color:var(--theme-fg-secondary)}
 .chat-inspector-workspace{display:flex;align-items:center;gap:7px;flex:1;min-width:0}
 .chat-inspector-workspace>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -55,17 +111,32 @@
 .chat-inspector-plan{margin:0;padding:0 6px 4px 20px;list-style:decimal;font-size:11px;color:var(--theme-fg-secondary)}
 .chat-inspector-plan li{padding:3px 0}
 .chat-inspector-plan li[data-status=completed]{text-decoration:line-through;color:var(--theme-fg-muted)}
-@container chat-summary (min-width:1080px){
-  /* Keep the shared max-w-3xl transcript/composer centered on the whole page
-     whenever possible. Only shift left enough to clear the 242px card, its
-     16px right inset and a 22px gap; do not permanently reserve a full rail. */
-  .codex-subagent-parent[data-custom-summary=true]>.codex-subagent-parent-content{
-    width:clamp(calc(100% - var(--chat-inspector-clearance)),calc(200% - var(--container-3xl,48rem) - var(--chat-inspector-clearance) - var(--chat-inspector-clearance)),100%);
-    padding-top:0;
+@container chat-summary (min-width: 1080px) {
+  .codex-subagent-parent[data-custom-summary=true] > .codex-subagent-parent-content {
+    padding-top: 0;
   }
-  /* Match the first inline user-message row's pt-1.5 inset. */
-  .chat-inspector{top:calc(var(--spacing,.25rem) * 1.5);right:16px}
-  .chat-inspector .chat-inspector-toggle,.chat-inspector .chat-inspector-close{display:none}
-  .chat-inspector-body{display:block;min-height:0;max-height:none}
+
+  .chat-inspector {
+    position: relative;
+    inset: auto;
+    flex: 0 0 242px;
+    margin: 6px 16px 0 22px;
+    max-height: calc(100% - 22px);
+  }
+
+  .chat-inspector .chat-inspector-toggle {
+    display: none;
+  }
+
+  .chat-inspector-body {
+    display: block;
+    max-height: none;
+  }
 }
-@media(prefers-reduced-motion:reduce){.chat-inspector button,.chat-inspector summary{transition:none}}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-inspector button,
+  .chat-inspector summary {
+    transition: none;
+  }
+}

@@ -591,7 +591,7 @@ export function ChatSurfaceCore({
         <SubagentWorkspace
           conversationId={controller.toolHost.conversationId ?? null} runs={controller.subagents.runs}
           read={controller.subagents.read} isStreaming={controller.toolHost.isStreaming}
-          renderSummary={controller.inspector ? (agents, onOpenSubagent) => {
+          renderSummary={controller.inspector && controller.toolHost.conversationId ? (agents, onOpenSubagent) => {
             const { conversationId, workspacePath, onOpenLink } = controller.toolHost
             if (!conversationId || !controller.inspector) return null
             return <ChatInspector key={conversationId} {...controller.inspector} conversationId={conversationId}
