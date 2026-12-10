@@ -98,6 +98,8 @@ The messages you send before tool calls should describe what is immediately abou
 - If an error says a method is not part of the browser_run/Playwright/locator subset, classify it as an unsupported API, do not retry that same call, and switch immediately to a documented method in this skill or `tab.capabilities`.
 
 ### Tabs And Targets
+- When the user is working in a tab, such as editing a Google Doc, prefer a separate background tab for navigation, clicks, or typing. Select it before using browser_navigate or running an action in browser_run, even when side chat already names the user’s tab. An idle tab, such as a dashboard, can be reused when it fits the task.
+- For read-only work on the attached page, use the supplied page context or browser_observe without explicitly claiming the tab. If the task requires acting on the user’s current selection or unsaved state, ask before taking control of that exact tab.
 - Create new Radius tabs with the `radius` CLI, not `browser.tabs.open(...)` and not `browser_navigate` from a chat-page target.
 - Radius supplies `RADIUS_TAB_ID` to the agent shell. In side chat it identifies the attached/focused page; in full-screen chat it identifies the chat tab whose group should contain newly created tabs.
 - Before opening a tab, run `radius tab get "$RADIUS_TAB_ID" --json` and inspect `groupId`.
