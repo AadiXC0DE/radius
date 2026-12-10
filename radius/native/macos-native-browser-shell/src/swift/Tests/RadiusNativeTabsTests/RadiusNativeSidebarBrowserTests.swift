@@ -188,7 +188,7 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
                 XCTAssertEqual(toggle.frame, toggleFrame)
                 XCTAssertEqual(add.frame, addFrame)
                 XCTAssertEqual(cell.titleRect(forBounds: toggle.bounds).minX, titleX)
-                XCTAssertEqual(toggle.image != nil, hovered || collapsed)
+                XCTAssertEqual(toggle.image != nil, hovered)
                 XCTAssertEqual(toggle.accessibilityLabel(), collapsed ? "Expand projects" : "Collapse projects")
                 if toggle.image != nil {
                   let original = cell.imageRect(forBounds: toggle.bounds)
@@ -238,9 +238,14 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
       XCTAssertNotNil(toggle.image, "Moving between header controls must retain disclosure")
       try move(to: canvas)
       XCTAssertNil(toggle.image, "Moving outside must clear hover even if mouseExited was missed")
-      toggle.performClick(nil)
-      try move(to: canvas)
-      XCTAssertNotNil(toggle.image, "Collapsed projects retain their expand affordance")
+      for label in ["Expand projects", "Collapse projects"] {
+        try move(to: toggle)
+        toggle.performClick(nil)
+        XCTAssertEqual(toggle.accessibilityLabel(), label)
+        XCTAssertNotNil(toggle.image)
+        try move(to: canvas)
+        XCTAssertNil(toggle.image, "Clicking Projects must not keep the disclosure visible after pointer exit")
+      }
     }
   }
 

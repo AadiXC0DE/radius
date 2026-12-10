@@ -343,7 +343,7 @@ private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarP
     if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
     let area = NSTrackingArea(
       rect: RadiusNativeSidebarPointer.hoverRect(for: self),
-      options: [.mouseEnteredAndExited, .activeAlways],
+      options: [.mouseEnteredAndExited, .activeAlways, .enabledDuringMouseDrag],
       owner: self,
       userInfo: nil
     )
@@ -379,7 +379,7 @@ private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarP
     toggleButton.font = .systemFont(ofSize: CGFloat(visualStyle.headerFontSize), weight: .regular)
     toggleButton.contentTintColor = visualStyle.secondaryText(dark: dark).nsColor
     toggleButton.image =
-      collapsed || hovered || alwaysShowsDisclosure
+      hovered || alwaysShowsDisclosure
       ? NSImage(
         systemSymbolName: collapsed ? "chevron.right" : "chevron.down",
         accessibilityDescription: collapsed ? "Expand projects" : "Collapse projects"
