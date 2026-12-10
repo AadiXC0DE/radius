@@ -107,7 +107,8 @@ try {
   const loaded = await service.request({ action: 'get', conversationId: 'inspector-smoke' })
   assert.equal(loaded.attachments.some(a => a.kind === 'file'), false)
   assert.equal(await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify('input[aria-label="Draft message"]')}).value`), 'Keep my draft')
-  win.setSize(640, 780)
+  win.setContentSize(900, 780)
+  await waitFor("window.innerWidth === 900")
   await waitFor('getComputedStyle(document.querySelector(".chat-inspector-body")).display === "none"')
   assert.equal(await win.webContents.executeJavaScript(`(() => {
     const toggle = document.querySelector('.chat-inspector-toggle');
@@ -116,6 +117,20 @@ try {
   })()`), true, 'Compact chats use one icon-only panel toggle')
   await click('Chat details')
   await waitFor('getComputedStyle(document.querySelector(".chat-inspector-body")).display !== "none"')
+  for (const width of [900, 640, 480]) {
+    win.setContentSize(width, 780)
+    await waitFor(`window.innerWidth === ${width}`)
+    assert.equal(await win.webContents.executeJavaScript(`(() => {
+      const bounds = selector => document.querySelector(selector).getBoundingClientRect();
+      const parent = bounds('.codex-subagent-parent');
+      const chat = bounds('.codex-subagent-parent-content');
+      const panel = bounds('.chat-inspector-body');
+      const composer = bounds('.composer');
+      return chat.width < parent.width && chat.right < panel.left && composer.right < panel.left;
+    })()`), true, `The open inspector reserves space beside the chat and composer at ${width}px`)
+  }
+  win.setContentSize(900, 780)
+  await waitFor("window.innerWidth === 900")
   await writeFile(path.join(output, 'narrow.png'), (await win.webContents.capturePage()).toPNG())
   await toggleSection('Plan')
   await waitFor('document.querySelector(".chat-inspector").innerText.includes("Verify inspector behavior")')
@@ -126,13 +141,15 @@ try {
   await win.webContents.executeJavaScript(`document.querySelector('[aria-label="Chat detail options"]').dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
   await waitFor('getComputedStyle(document.querySelector(".chat-inspector-body")).display === "none"')
+  assert.equal(await win.webContents.executeJavaScript('document.querySelector(".codex-subagent-parent-content").getBoundingClientRect().width'), 900,
+    'Closing the inspector restores the full chat width')
   await waitFor('document.activeElement.className === "chat-inspector-toggle"')
   assert.equal(await win.webContents.executeJavaScript('document.activeElement.className'), 'chat-inspector-toggle')
   await click('Chat details')
   await waitFor('document.querySelector(".chat-inspector-toggle").getAttribute("aria-expanded") === "true"')
   await click('Chat details')
   await waitFor('getComputedStyle(document.querySelector(".chat-inspector-body")).display === "none"')
-  await writeFile(path.join(output, 'result.json'), JSON.stringify({ ok: true, checks: ['trusted IPC', 'compact card under 220px', 'details collapsed by default', 'no duplicate PR attachment', 'live PR change', 'subagent drilldown', 'PR open', 'durable detach', 'draft preservation', 'narrow card', 'disclosure persistence', 'focus restoration'], cardBounds, actions, display }, null, 2))
+  await writeFile(path.join(output, 'result.json'), JSON.stringify({ ok: true, checks: ['trusted IPC', 'compact card under 220px', 'details collapsed by default', 'no duplicate PR attachment', 'live PR change', 'subagent drilldown', 'PR open', 'durable detach', 'draft preservation', 'compact inspector reflows the chat and composer', 'disclosure persistence', 'focus restoration'], cardBounds, actions, display }, null, 2))
   console.log('Inspector Electron smoke passed')
   clearTimeout(deadline); win.destroy(); service.close(); app.exit(0)
 } catch (error) { console.error(error); clearTimeout(deadline); app.exit(1) }

@@ -111,6 +111,17 @@
 .chat-inspector-plan{margin:0;padding:0 6px 4px 20px;list-style:decimal;font-size:11px;color:var(--theme-fg-secondary)}
 .chat-inspector-plan li{padding:3px 0}
 .chat-inspector-plan li[data-status=completed]{text-decoration:line-through;color:var(--theme-fg-muted)}
+@container chat-summary (width < 1080px) {
+  .chat-inspector[data-expanded=true] {
+    position: relative;
+    inset: auto;
+    flex: 0 0 auto;
+    width: min(242px, 38cqi);
+    margin: 8px 16px 0 12px;
+    max-height: calc(100% - 16px);
+  }
+}
+
 @container chat-summary (min-width: 1080px) {
   .codex-subagent-parent[data-custom-summary=true] > .codex-subagent-parent-content {
     padding-top: 0;
