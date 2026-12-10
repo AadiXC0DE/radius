@@ -1,9 +1,8 @@
 import path from 'node:path'
 import { realpath } from 'node:fs/promises'
 import { chatTabIndicators, parsePullRequestUrl, selectPrimaryPullRequest, type ChatInspectorRequest, type ChatInspectorSnapshot, type InspectorAttachment, type InspectorPullRequest, type InspectorWorkspace, type PullRequestIdentity } from '@shared/chat/inspector'
-import { InspectorAttachmentStore } from './inspector-attachments'
+import type { InspectorAttachmentState, InspectorOwedChange } from './inspector-attachments'
 import { chatStorage } from './chat-storage-runtime'
-import { openAgentChatDatabase } from './chat-sqlite'
 import { getCodexBridgeThreadStore } from '../codex/thread-map'
 import { CodexInspectorAttachments } from '../codex/inspector-attachments'
 import { discoverBranchPullRequests, readInspectorPullRequest, readInspectorWorkspace } from './inspector-git'
@@ -50,8 +49,15 @@ export function unavailablePullRequest(identity: PullRequestIdentity, error: unk
     headSha: '', baseSha: '', headBranch: '', baseBranch: '', headRepository: null, additions: 0, deletions: 0, changedFiles: 0, fetchedAt: 0, stale: true, error: errorMessage(error) }
 }
 
+interface InspectorPersistence {
+  readState(conversationId: string): InspectorAttachmentState | Promise<InspectorAttachmentState>
+  saveSnapshot(conversationId: string, attachments: InspectorAttachment[], threadId: string | null, owed?: InspectorOwedChange): void | Promise<void>
+  setPreferences(conversationId: string, primary: string | null, dismissed: string[]): void | Promise<void>
+  deleteConversation(conversationId: string): void | Promise<void>
+}
+
 export interface ChatInspectorDependencies {
-  store: InspectorAttachmentStore
+  store: InspectorPersistence
   codex: Pick<CodexInspectorAttachments, 'add' | 'remove' | 'list' | 'close'>
   threadId: (conversationId: string) => string | null
   /** Whether the conversation's Codex thread runs on another Mac right now. */
@@ -62,11 +68,16 @@ export interface ChatInspectorDependencies {
   readPullRequest: typeof readInspectorPullRequest
 }
 export class ChatInspectorService {
-  private readonly store: InspectorAttachmentStore
+  private readonly store: InspectorPersistence
   private readonly codex: ChatInspectorDependencies['codex']
   private readonly dependencies: ChatInspectorDependencies
   constructor(overrides: Partial<ChatInspectorDependencies> = {}) {
-    this.store = overrides.store ?? new InspectorAttachmentStore(openAgentChatDatabase())
+    this.store = overrides.store ?? {
+      readState: chatStorage.readInspectorState,
+      saveSnapshot: chatStorage.saveInspectorSnapshot,
+      setPreferences: chatStorage.setInspectorPreferences,
+      deleteConversation: chatStorage.deleteInspectorAttachments,
+    }
     this.codex = overrides.codex ?? new CodexInspectorAttachments()
     this.dependencies = { store: this.store, codex: this.codex,
       threadId: id => getCodexBridgeThreadStore().getCodexThreadId(id),
@@ -77,7 +88,7 @@ export class ChatInspectorService {
   private readonly workspace = new InspectorReadCache<InspectorWorkspace | null>(10_000)
   private readonly discovery = new InspectorReadCache<PullRequestIdentity[]>(60_000)
   private readonly snapshots = new Map<string, { value: ChatInspectorSnapshot; expires: number; threadId: string | null }>()
-  private readonly requests = new Map<string, Promise<ChatInspectorSnapshot>>()
+  private readonly requests = new Map<string, Promise<unknown>>()
   private readonly prCache = new Map<string, InspectorReadCache<InspectorPullRequest>>()
   private reads = 0
   private readonly waiting: (() => void)[] = []
@@ -90,10 +101,13 @@ export class ChatInspectorService {
   async request(request: ChatInspectorRequest): Promise<ChatInspectorSnapshot> {
     if (!request || typeof request.conversationId !== 'string' || !request.conversationId.trim() || request.conversationId.length > 512) throw new Error('Invalid chat identity.')
     if (!['get', 'attach', 'detach', 'primary'].includes(request.action)) throw new Error('Invalid inspector action.')
-    const id = request.conversationId
-    // Serialize mutations with reads: a late fetch cannot undo a detach.
+    return this.serialize(request.conversationId, () => this.perform(request))
+  }
+
+  private async serialize<T>(id: string, operation: () => Promise<T>): Promise<T> {
+    // A late fetch must not undo a detach or repopulate a deleted snapshot.
     const previous = this.requests.get(id)
-    const task = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(() => this.perform(request))
+    const task = Promise.resolve(previous).catch(() => undefined).then(operation)
     this.requests.set(id, task)
     try { return await task } finally { if (this.requests.get(id) === task) this.requests.delete(id) }
   }
@@ -111,9 +125,10 @@ export class ChatInspectorService {
     const away = conversationThreadId !== null && this.dependencies.runsElsewhere(id)
     const threadId = away ? null : conversationThreadId
     if (request.action === 'get' && !request.refresh && prior && prior.threadId === threadId && prior.expires > Date.now()) return prior.value
-    const prefs = this.store.preferences(id)
-    let attachments = this.store.list(id)
-    const synced = this.store.syncedThread(id)
+    const state = await this.store.readState(id)
+    const prefs = state.preferences
+    const synced = state.syncedThread
+    let attachments = state.attachments
     // Changes made while the thread is away are owed to that same native thread:
     // the copy is replayed into it, and each removal made here is made there.
     // Nothing else is removed, so what the native client added meanwhile stays.
@@ -132,7 +147,7 @@ export class ChatInspectorService {
         }
         let native = [...await this.codex.list(threadId)]
         if (synced === owed) {
-          const removals = this.store.owedRemovals(id)
+          const removals = state.owedRemovals
           const gone = native.filter(a => removals.some(removal => removal.kind === a.kind && removal.key === a.key))
           for (const attachment of gone) await this.codex.remove(threadId, attachment)
           if (gone.length) native = [...await this.codex.list(threadId)]
@@ -144,11 +159,11 @@ export class ChatInspectorService {
           if (removed.length) {
             prefs.dismissed = [...new Set([...prefs.dismissed, ...removed])]
             if (prefs.primary !== null && removed.includes(prefs.primary)) prefs.primary = null
-            this.store.setPreferences(id, prefs.primary, prefs.dismissed)
+            await this.store.setPreferences(id, prefs.primary, prefs.dismissed)
           }
         }
         attachments = native
-        this.store.saveSnapshot(id, attachments, threadId)
+        await this.store.saveSnapshot(id, attachments, threadId)
       } catch (error) {
         metadataError = errorMessage(error)
       }
@@ -158,18 +173,16 @@ export class ChatInspectorService {
       const attachment = await makeInspectorAttachment(request)
       if (!attachments.some(a => a.kind === attachment.kind && (a.key === attachment.key || a.target === attachment.target))) {
         if (threadId) await this.codex.add(threadId, attachment)
-        else this.store.add(id, attachment)
         attachments.push(attachment)
-        this.store.saveSnapshot(id, attachments, marker, owing ? { cancel: attachment } : undefined)
+        await this.store.saveSnapshot(id, attachments, marker, owing ? { cancel: attachment } : undefined)
       }
       prefs.dismissed = prefs.dismissed.filter(key => key !== attachment.key)
     } else if (request.action === 'detach') {
       const attachment = attachments.find(a => a.kind === request.kind && a.key === request.key)
       if (!attachment) throw new Error('Attachment no longer exists.')
       if (threadId) await this.codex.remove(threadId, attachment)
-      else this.store.remove(id, attachment.kind, attachment.key)
       attachments = attachments.filter(a => a !== attachment)
-      this.store.saveSnapshot(id, attachments, marker, owing ? { owe: attachment } : undefined)
+      await this.store.saveSnapshot(id, attachments, marker, owing ? { owe: attachment } : undefined)
       const prKey = parsePullRequestUrl(attachment.target)?.key
       if (prKey) prefs.dismissed = [...new Set([...prefs.dismissed, prKey])]
       if (prefs.primary === prKey) prefs.primary = null
@@ -178,7 +191,7 @@ export class ChatInspectorService {
       prefs.primary = request.key
     }
     if (request.action !== 'get') {
-      this.store.setPreferences(id, prefs.primary, prefs.dismissed)
+      await this.store.setPreferences(id, prefs.primary, prefs.dismissed)
       // Another surface may read this chat without the panel's workspace path.
       for (const other of this.snapshots.keys()) if (other !== key && other.startsWith(`${id}\0`)) this.snapshots.delete(other)
     }
@@ -194,9 +207,8 @@ export class ChatInspectorService {
           if (prefs.dismissed.includes(pr.key) || attachments.some(a => a.kind === 'pull_request' && parsePullRequestUrl(a.target)?.key === pr.key)) continue
           const attachment: InspectorAttachment = { kind: 'pull_request', key: pr.key, target: pr.url, label: `PR #${pr.number}`, createdAt: Date.now() }
           if (threadId) await this.codex.add(threadId, attachment)
-          else this.store.add(id, attachment)
           attachments.push(attachment)
-          this.store.saveSnapshot(id, attachments, marker, owing ? {} : undefined)
+          await this.store.saveSnapshot(id, attachments, marker, owing ? {} : undefined)
         }
       } catch (error) { errors.push(errorMessage(error)) }
     }
@@ -222,10 +234,11 @@ export class ChatInspectorService {
     return value
   }
   close(): void { this.codex.close() }
-  async deleteConversation(id: string): Promise<void> {
-    await this.requests.get(id)?.catch(() => undefined)
-    this.store.deleteConversation(id)
-    for (const key of this.snapshots.keys()) if (key.startsWith(`${id}\0`)) this.snapshots.delete(key)
+  deleteConversation(id: string): Promise<void> {
+    return this.serialize(id, async () => {
+      await this.store.deleteConversation(id)
+      for (const key of this.snapshots.keys()) if (key.startsWith(`${id}\0`)) this.snapshots.delete(key)
+    })
   }
 }
 
