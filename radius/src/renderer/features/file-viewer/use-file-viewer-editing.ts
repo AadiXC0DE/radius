@@ -9,6 +9,7 @@ import {
 
 type TextFile = Extract<BrowserShellReadTextFileResponse, { previewKind: 'text' }>
 type EditSession = { original: TextFile; content: string; saving: boolean }
+const AUTO_SAVE_DELAY_MS = 650
 
 async function writeTextFile(request: BrowserShellWriteTextFileRequest): Promise<BrowserShellWriteTextFileResponse> {
   const corona = (window as Window & {
@@ -21,11 +22,13 @@ async function writeTextFile(request: BrowserShellWriteTextFileRequest): Promise
 
 export function useFileViewerEditing({
   file,
+  autoSave = false,
   onSaved,
   onDiscard,
   onDiscardCancelled,
 }: {
   file: TextFile | null
+  autoSave?: boolean
   onSaved: (response: TextFile) => void
   onDiscard: () => void
   onDiscardCancelled: () => void
@@ -34,6 +37,7 @@ export function useFileViewerEditing({
   const [editing, setEditing] = React.useState(false)
   const [dirty, setDirty] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
+  const [editGeneration, setEditGeneration] = React.useState(0)
   const [saveError, setSaveError] = React.useState<string | null>(null)
   const [recoveryPath, setRecoveryPath] = React.useState<string | null>(null)
   const canEdit = Boolean(file && !file.truncated && file.revision)
@@ -48,18 +52,23 @@ export function useFileViewerEditing({
   }, [])
 
   React.useEffect(() => {
+    if (sessionRef.current?.original === file) return
     finish()
     if (!file || !canEdit) return
     sessionRef.current = { original: file, content: file.content, saving: false }
     setEditing(true)
   }, [canEdit, file, finish])
 
-  const onEditChange = React.useCallback<FileEditChangeHandler<undefined, undefined>>((event) => {
+  const updateDraft = React.useCallback((content: string) => {
     const session = sessionRef.current
-    if (!session) return
-    session.content = event.file.contents
+    if (!session || session.content === content) return
+    session.content = content
     setDirty(session.content !== session.original.content)
-  }, [])
+    if (autoSave) setEditGeneration((generation) => generation + 1)
+  }, [autoSave])
+  const onEditChange = React.useCallback<FileEditChangeHandler<undefined, undefined>>((event) => {
+    updateDraft(event.file.contents)
+  }, [updateDraft])
 
   const allowNavigation = React.useCallback(() => {
     const session = sessionRef.current
@@ -85,6 +94,7 @@ export function useFileViewerEditing({
     const content = session.content
     try {
       const result = await writeTextFile({ path: session.original.path, content, expectedRevision: session.original.revision })
+      if (sessionRef.current !== session) return
       if (!result.success) {
         setSaveError(result.error)
         if (result.recoveryPath) setRecoveryPath(result.recoveryPath)
@@ -99,21 +109,23 @@ export function useFileViewerEditing({
         readBytes: result.sizeBytes,
         mtimeMs: result.mtimeMs,
       }
-      if (session.content !== content) {
-        session.original = saved
-        setDirty(true)
-        return
-      }
       session.original = saved
-      setDirty(false)
-      onSaved(saved)
+      const hasNewEdits = session.content !== content
+      setDirty(hasNewEdits)
+      if (autoSave || !hasNewEdits) onSaved(saved)
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : String(error))
+      if (sessionRef.current === session) setSaveError(error instanceof Error ? error.message : String(error))
     } finally {
       session.saving = false
-      setSaving(false)
+      if (sessionRef.current === session) setSaving(false)
     }
-  }, [onSaved])
+  }, [autoSave, onSaved])
+
+  React.useEffect(() => {
+    if (!autoSave || !dirty || saving || saveError) return
+    const timeout = window.setTimeout(() => { void save() }, AUTO_SAVE_DELAY_MS)
+    return () => window.clearTimeout(timeout)
+  }, [autoSave, dirty, editGeneration, save, saveError, saving])
 
   React.useEffect(() => {
     if (!editing || (!dirty && !saving)) return
@@ -150,5 +162,5 @@ export function useFileViewerEditing({
     return true
   }, [])
 
-  return { canEdit, editing, dirty, saving, saveError, recoveryPath, onEditChange, allowNavigation, discard, save, copyDraft }
+  return { canEdit, editing, dirty, saving, saveError, recoveryPath, onEditChange, updateDraft, allowNavigation, discard, save, copyDraft }
 }
