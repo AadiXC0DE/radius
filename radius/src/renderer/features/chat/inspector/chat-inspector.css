@@ -17,6 +17,13 @@
   box-sizing: border-box;
 }
 
+/* The PiP measures this layer to size and snap the stack below the open card. */
+.codex-subagent-parent[data-custom-summary=true]:has(> .chat-inspector[data-expanded=true])
+  > .codex-subagent-parent-content [data-agent-browser-pip-layer] {
+  inset-block-start: min(100%, calc(var(--chat-inspector-header-height) + var(--chat-inspector-open-height, 0px)));
+  overflow-block: clip;
+}
+
 /* Pad the first message inside the scroller so later messages pass under the header. */
 .codex-subagent-parent[data-custom-summary=true] > .codex-subagent-parent-content [data-streaming-style-part="chat-scroll-container"] {
   padding-block-start: var(--chat-inspector-header-height);
