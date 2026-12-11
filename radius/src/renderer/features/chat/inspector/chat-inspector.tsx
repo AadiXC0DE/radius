@@ -4,7 +4,7 @@ import { GitBranch, Layers, ChevronRight, ExternalLink, X, Paperclip, ListChecks
 import type { SubagentSummary } from '@inspector/chat-core'
 import type { ActivePlanProgress } from '../plan-progress/plan-progress-model'
 import type { CitationSourceSnapshot } from '../components/citation-hydration-helpers'
-import { pullRequestIndicator, pullRequestStatusLabel, type ChatInspectorApi, type InspectorPullRequest, type InspectorReviewSelection } from '@shared/chat/inspector'
+import { pullRequestIndicator, pullRequestStatusLabel, type ChatInspectorApi, type InspectorAttachment, type InspectorPullRequest, type InspectorReviewSelection } from '@shared/chat/inspector'
 import { parseProjectGitDiffPageUrl, type ProjectGitDiffPageUrlPayload } from '@shared/internal-pages/urls'
 import { getSubagentFaviconDataUri } from '@shared/tabs/page-favicon'
 import { projectLabelForRootPath } from '@shared/workspaces/project-record'
@@ -109,6 +109,13 @@ export function ChatInspector(props: ChatInspectorProps) {
     try { await action() } catch (error) { setActionError(error instanceof Error ? error.message : 'Action failed.') } finally { setBusy(false) }
   }
   const openTarget = (target: string, kind: 'url' | 'file') => { void perform(() => Promise.resolve(props.onOpenTarget(target, kind))) }
+  const openAttachment = (attachment: InspectorAttachment) => {
+    if (attachment.kind === 'worktree') {
+      void perform(() => client.openWorktree(attachment.key))
+      return
+    }
+    openTarget(attachment.target, attachment.kind === 'file' ? 'file' : 'url')
+  }
   const attachments = snapshot?.attachments.filter(attachment => attachment.kind !== 'pull_request') ?? []
   const workspace = snapshot?.workspace
   const branchLabel = workspace ? workspace.branch ?? 'Detached HEAD' : 'Summary'
@@ -228,7 +235,7 @@ export function ChatInspector(props: ChatInspectorProps) {
       <Collection title="Attachments" size={attachments.length}>
         {attachments.map(attachment => <div className="chat-inspector-row chat-inspector-row-with-actions" key={`${attachment.kind}:${attachment.key}`}>
           <Paperclip size={14} aria-hidden="true" />
-          <button type="button" className="chat-inspector-attachment-link" title={attachment.target} onClick={() => openTarget(attachment.target, attachment.kind === 'file' || attachment.kind === 'worktree' ? 'file' : 'url')}>{attachment.label}</button>
+          <button type="button" className="chat-inspector-attachment-link" title={attachment.target} onClick={() => openAttachment(attachment)}>{attachment.label}</button>
           <button type="button" aria-label={`Detach ${attachment.label}`} title="Detach reference only" disabled={busy} onClick={() => void perform(() => client.mutate({ action: 'detach', kind: attachment.kind, key: attachment.key }))}><X size={12} /></button>
         </div>)}
       </Collection>

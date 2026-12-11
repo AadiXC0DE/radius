@@ -118,17 +118,43 @@ test('native attachments retain server identity for detach, ignore unsupported c
   assert.equal(decodeCodexAttachment({ attachmentType: 'secret', identityKey: 'x', payload: {} }), null)
 })
 
-function serviceFixture(threadId: string | null = null) {
+function serviceFixture(threadId: string | null = null, revealFolder?: (target: string) => Promise<void>) {
   const db = openAgentChatDatabase({ dbPath: ':memory:' })
   const store = new InspectorAttachmentStore(db)
   let requests = 0; let native = store.list('native'); let fail = false
-  const service = new ChatInspectorService({ store, threadId: () => threadId, projectPath: () => '/workspace', readWorkspace: async () => workspace,
+  const service = new ChatInspectorService({ store, ...(revealFolder ? { revealFolder } : {}), threadId: () => threadId, projectPath: () => '/workspace', readWorkspace: async () => workspace,
     discover: async () => [identity], readPullRequest: async () => { requests++; if (fail) throw new Error('offline'); return pr() },
     codex: { list: async () => native, add: async (_id, value) => { if (!native.some(a => a.key === value.key)) native.push(value) },
       remove: async (_id, value) => { native = native.filter(a => a.key !== value.key) }, close() {} },
   })
   return { db, store, service, requests: () => requests, fail: () => { fail = true } }
 }
+
+test('revealing a worktree requires a trusted request and a directory attached to that chat', async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'radius-inspector-open-worktree-'))
+  const file = path.join(folder, 'notes.txt')
+  await writeFile(file, '')
+  const opened: string[] = []
+  const f = serviceFixture(null, async target => { opened.push(target) })
+  try {
+    f.store.add('chat', { kind: 'worktree', key: folder, target: folder, label: 'Worktree', createdAt: 1 })
+    f.store.add('chat', { kind: 'file', key: file, target: file, label: 'Notes', createdAt: 2 })
+    f.store.add('chat', { kind: 'worktree', key: 'stale-folder', target: file, label: 'Stale', createdAt: 3 })
+    const request = { action: 'open-worktree', conversationId: 'chat', key: folder } as const
+    const trusted = { allowOpenWorktree: true }
+    await assert.rejects(f.service.request(request), /Invalid inspector action/)
+    await assert.rejects(f.service.request({ ...request, conversationId: 'second' }, trusted), /attachment no longer exists/)
+    await assert.rejects(f.service.request({ ...request, key: file }, trusted), /attachment no longer exists/)
+    await assert.rejects(f.service.request({ ...request, key: 'stale-folder' }, trusted), /folder is unavailable/)
+    assert.deepEqual(opened, [])
+    await f.service.request(request, trusted)
+    assert.deepEqual(opened, [folder])
+    assert.equal(f.store.list('chat').length, 3)
+  } finally {
+    f.service.close()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
 
 test('end-to-end: discovery, primary badge, persistent detach, stale state and separate conversations', async () => {
   const f = serviceFixture()

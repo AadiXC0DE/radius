@@ -26,7 +26,7 @@ const db = openAgentChatDatabase({ dbPath: ':memory:' })
 const store = new InspectorAttachmentStore(db)
 store.add('inspector-smoke', { kind: 'file', key: '/fixture/report.md', target: '/fixture/report.md', label: 'Implementation notes.md', createdAt: Date.now() })
 store.add('inspector-smoke', { kind: 'link', key: 'https://example.com/notes', target: 'https://example.com/notes', label: 'Example notes', createdAt: Date.now() })
-const service = new ChatInspectorService({ store, threadId: () => null, projectPath: () => '/fixture/worktree',
+const service = new ChatInspectorService({ store, revealFolder: async folder => { actions.push({ folder }) }, threadId: () => null, projectPath: () => '/fixture/worktree',
   readWorkspace: async () => ({ path: '/fixture/worktree', branch: 'codex/chat-inspector', repository: 'github.com/example/project', isWorktree: true, headSha: 'head', changedFiles: 8, additions: 214, deletions: 37 }),
   readReviewStats: async (_path, _chat, review) => review.mode === 'staged' ? { changedFiles: 2, additions: 214, deletions: 37 } : null,
   discover: async () => [identity], readPullRequest: async pr => normalizeGitHubPullRequest(pr, {
@@ -397,6 +397,14 @@ try {
   await click('Stop Local preview')
   await waitFor('document.querySelector("[data-background-tasks-inline] [role=status]")?.textContent === "stopped"')
   assert.deepEqual(actions.at(-1), { stop: 'fixture-task' })
+  store.add('inspector-smoke', { kind: 'worktree', key: output, target: output, label: 'Test worktree', createdAt: Date.now() })
+  await win.webContents.executeJavaScript('window.dispatchEvent(new Event("fixture-refresh-inspector"))')
+  await waitFor('document.body.innerText.includes("Attachments")')
+  await toggleSection('Attachments')
+  await waitFor('document.body.innerText.includes("Test worktree")')
+  await win.webContents.executeJavaScript(`[...document.querySelectorAll('.chat-inspector-attachment-link')].find(button => button.textContent === 'Test worktree').click()`)
+  await waitFor(`document.querySelector('button[aria-label="Detach Test worktree"]:not(:disabled)') !== null`)
+  assert.deepEqual(actions.at(-1), { folder: output })
   assert.equal(await win.webContents.executeJavaScript('document.querySelector(".chat-inspector").innerText.includes("/fixture/worktree")'), false)
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ ok: true, checks: ['trusted IPC', 'compact collapsed card', 'details collapsed by default', 'no duplicate PR attachment', 'live PR change', 'subagent drilldown', 'PR open', 'durable detach', 'draft preservation', 'compact inspector slides in and overlays the chat at narrow widths', 'disclosure persistence', 'focus restoration'], cardBounds, actions, display }, null, 2))
   console.log('Inspector Electron smoke passed')

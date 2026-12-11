@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { chatTabIndicators, parsePullRequestUrl, selectPrimaryPullRequest, type ChatInspectorRequest, type ChatInspectorSnapshot, type InspectorAttachment, type InspectorPullRequest, type InspectorReviewSelection, type InspectorWorkspace, type PullRequestIdentity } from '@shared/chat/inspector'
 import type { InspectorAttachmentState, InspectorOwedChange } from './inspector-attachments'
 import { chatStorage } from './chat-storage-runtime'
@@ -64,6 +64,7 @@ export interface ChatInspectorDependencies {
   runsElsewhere: (conversationId: string) => boolean
   projectPath: (conversationId: string) => string | null | Promise<string | null>
   readWorkspace: typeof readInspectorWorkspace
+  revealFolder: (target: string) => Promise<void>
   readReviewStats: typeof readInspectorReviewStats
   discover: typeof discoverBranchPullRequests
   readPullRequest: typeof readInspectorPullRequest
@@ -84,6 +85,10 @@ export class ChatInspectorService {
       threadId: id => getCodexBridgeThreadStore().getCodexThreadId(id),
       runsElsewhere: id => getCodexBridgeThreadStore().getLocation(id) !== null,
       projectPath: async id => (await chatStorage.lookupConversation(id))?.projectPath ?? null,
+      revealFolder: async target => {
+        const { shell } = await import('electron')
+        shell.showItemInFolder(target)
+      },
       readWorkspace: readInspectorWorkspace, readReviewStats: readInspectorReviewStats, discover: discoverBranchPullRequests, readPullRequest: readInspectorPullRequest, ...overrides }
   }
   private readonly workspace = new InspectorReadCache<InspectorWorkspace | null>(10_000)
@@ -99,9 +104,10 @@ export class ChatInspectorService {
     try { return await load() } finally { const next = this.waiting.shift(); if (next) next(); else this.reads-- }
   }
 
-  async request(request: ChatInspectorRequest): Promise<ChatInspectorSnapshot> {
+  async request(request: ChatInspectorRequest, { allowOpenWorktree = false } = {}): Promise<ChatInspectorSnapshot> {
     if (!request || typeof request.conversationId !== 'string' || !request.conversationId.trim() || request.conversationId.length > 512) throw new Error('Invalid chat identity.')
-    if (!['get', 'attach', 'detach', 'primary'].includes(request.action)) throw new Error('Invalid inspector action.')
+    if (!['get', 'attach', 'detach', 'primary'].includes(request.action)
+      && !(request.action === 'open-worktree' && allowOpenWorktree)) throw new Error('Invalid inspector action.')
     return this.serialize(request.conversationId, () => this.perform(request))
   }
 
@@ -192,7 +198,14 @@ export class ChatInspectorService {
       if (request.key !== null && !attachments.some(a => a.kind === 'pull_request' && parsePullRequestUrl(a.target)?.key === request.key)) throw new Error('Attach this PR before making it primary.')
       prefs.primary = request.key
     }
-    if (request.action !== 'get') {
+    if (request.action === 'open-worktree') {
+      const attachment = attachments.find(item => item.kind === 'worktree' && item.key === request.key)
+      if (!attachment || !path.isAbsolute(attachment.target)) throw new Error('Worktree attachment no longer exists.')
+      const folder = await stat(attachment.target).catch(() => null)
+      if (!folder?.isDirectory()) throw new Error('Worktree folder is unavailable.')
+      await this.dependencies.revealFolder(attachment.target)
+    }
+    if (request.action !== 'get' && request.action !== 'open-worktree') {
       await this.store.setPreferences(id, prefs.primary, prefs.dismissed)
       // Another surface may read this chat without the panel's workspace path.
       for (const other of this.snapshots.keys()) if (other !== snapshotKey && other.startsWith(`${id}\0`)) this.snapshots.delete(other)

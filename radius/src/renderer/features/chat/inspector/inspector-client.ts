@@ -81,6 +81,9 @@ export function inspectorClient(api: ChatInspectorApi, conversationId: string, w
         if (!current.listeners.size) { clearTimeout(current.timer); current.releaseFocus?.() }
       }
     },
+    openWorktree(key: string) {
+      return api({ action: 'open-worktree', conversationId, workspacePath, key })
+    },
     async mutate(action: Omit<Extract<ChatInspectorRequest, { action: 'attach' }>, 'conversationId'> | Omit<Extract<ChatInspectorRequest, { action: 'detach' }>, 'conversationId'> | Omit<Extract<ChatInspectorRequest, { action: 'primary' }>, 'conversationId'>) {
       // Drain reads first so a stale response cannot resurrect a removed attachment.
       await current.pending

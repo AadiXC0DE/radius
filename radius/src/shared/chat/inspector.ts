@@ -76,6 +76,7 @@ export type ChatInspectorRequest = {
   | { action: 'attach'; kind: InspectorAttachmentKind; target: string; label?: string }
   | { action: 'detach'; kind: InspectorAttachmentKind; key: string }
   | { action: 'primary'; key: string | null }
+  | { action: 'open-worktree'; key: string }
 )
 export type ChatInspectorApi = (request: ChatInspectorRequest) => Promise<ChatInspectorSnapshot>
 export interface ChatTabIndicators {

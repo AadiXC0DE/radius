@@ -8,7 +8,7 @@ export function registerChatInspectorHandlers(service?: ChatInspectorService): v
     if (!owner || owner.webContents !== event.sender || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
       throw new Error('Chat inspector is only available to the trusted chat host.')
     }
-    return (service ??= getChatInspectorService()).request(request)
+    return (service ??= getChatInspectorService()).request(request, { allowOpenWorktree: true })
   })
   app.once('will-quit', () => service?.close())
 }
