@@ -70,6 +70,20 @@ for (const [selector, dx] of blocks) {
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 555, y: 1595 })
   await sleep(400)
 }
+// Keyboard focus, also with animations running: Tab from the top of the page
+// and log the same opacities for each stop inside the cards.
+await evaluate(`(() => { const start = document.createElement('div'); start.tabIndex = -1; document.body.prepend(start); start.focus(); return true })()`)
+for (let i = 1; i <= 6; i += 1) {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+  await sleep(400)
+  const id = await evaluate(`document.activeElement?.closest('[id]')?.id ?? 'body'`)
+  if (!['task-done', 'task-cancelled', 'task-active', 'todos'].includes(id)) continue
+  out.push(`#${id} focus: ${await opacities('#' + id)} | focus-visible=${await evaluate('document.activeElement.matches(":focus-visible")')}`)
+  const r = await rect('#' + id)
+  const { data } = await send('Page.captureScreenshot', { format: 'png', clip: { ...r, scale: 1 } })
+  writeFileSync(join(outDir, `live-focus-${id}.png`), Buffer.from(data, 'base64'))
+}
 writeFileSync(join(outDir, 'hover-diag.txt'), out.join('\n') + '\n')
 console.log(out.join('\n'))
 ws.close()
