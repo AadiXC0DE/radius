@@ -59,7 +59,7 @@ jobs:
 
       - name: Shoot the fixed components
         run: |
-          LOAD_WAIT=8000 FREEZE=1 node .github/proof/a11y/shoot.mjs fix
+          LOAD_WAIT=8000 HOVER_WAIT=600 HOVER_DEBUG=1 FREEZE=1 node .github/proof/a11y/shoot.mjs fix
           node .github/proof/a11y/kbd-terminal.mjs fix-terminal | tee "$PROOF_OUT/fix-terminal.txt"
 
       - name: Shoot main's components
@@ -72,7 +72,7 @@ jobs:
             packages/chat-ui/src/UserMessage/UserMessage.tsx
           git diff --stat HEAD
           sleep 5
-          LOAD_WAIT=8000 FREEZE=1 node .github/proof/a11y/shoot.mjs main
+          LOAD_WAIT=8000 HOVER_WAIT=600 HOVER_DEBUG=1 FREEZE=1 node .github/proof/a11y/shoot.mjs main
           node .github/proof/a11y/kbd-terminal.mjs main-terminal | tee "$PROOF_OUT/main-terminal.txt" || true
 
       - name: Compare

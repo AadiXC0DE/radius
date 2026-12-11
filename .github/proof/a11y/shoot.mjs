@@ -57,7 +57,19 @@ async function mouseTo(x, y) {
 async function hover(selector, dx = 0.85, dy = 0.5) {
   const r = await rect(selector)
   await mouseTo(r.x + r.width * dx, r.y + r.height * dy)
+  await sleep(Number(process.env.HOVER_WAIT ?? 0))
+  if (process.env.HOVER_DEBUG) {
+    const info = await evaluate(`(() => {
+      const card = document.querySelector(${JSON.stringify(selector)})
+      const hovered = [...card.querySelectorAll('*')].filter((el) => el.matches(':hover')).length
+      const slot = card.querySelector('.grid')
+      const parts = slot ? [...slot.children].map((el) => el.tagName + ' opacity=' + getComputedStyle(el).opacity).join(', ') : 'no grid slot'
+      return 'hover(hover)=' + matchMedia('(hover: hover)').matches + ' any-hover=' + matchMedia('(any-hover: hover)').matches + ' pointer:fine=' + matchMedia('(pointer: fine)').matches + ' | :hover elements in card=' + hovered + ' | slot: ' + parts
+    })()`)
+    hoverLog.push(`${selector}: ${info}`)
+  }
 }
+const hoverLog = []
 async function click(selector) {
   const r = await rect(selector)
   const x = r.x + r.width / 2
@@ -134,6 +146,7 @@ for (const c of ['#task-done', '#terminal', '#todos']) {
   await shot(`open-hover-${c.slice(1)}`, c)
 }
 
+if (hoverLog.length) log.push('--- hover diagnostics ---', ...hoverLog)
 writeFileSync(join(outDir, 'log.txt'), log.join('\n') + '\n')
 console.log(log.join('\n'))
 ws.close()
