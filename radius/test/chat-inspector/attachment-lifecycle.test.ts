@@ -87,8 +87,13 @@ test('a missing Codex home quietly shows the workspace and saved attachments', a
     assert.equal(snapshot.error, undefined)
     assert.deepEqual(snapshot.workspace, workspace)
     assert.deepEqual(snapshot.attachments, [link])
-    await assert.rejects(service.request({ action: 'detach', conversationId: 'chat', kind: 'link', key: link.key }), /attachment storage is unavailable/)
-    assert.deepEqual(store.list('chat'), [link])
+    const detached = await service.request({ action: 'detach', conversationId: 'chat', kind: 'link', key: link.key })
+    assert.equal(detached.error, undefined)
+    assert.deepEqual(store.list('chat'), [])
+    assert.deepEqual(store.owedRemovals('chat'), [{ kind: 'link', key: link.key }])
+    const attached = await service.request({ action: 'attach', conversationId: 'chat', kind: 'link', target: 'https://example.test/new' })
+    assert.equal(attached.error, undefined)
+    assert.deepEqual(store.list('chat').map(a => a.target), ['https://example.test/new'])
   } finally { service.close() }
 })
 
