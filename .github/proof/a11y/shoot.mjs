@@ -70,6 +70,10 @@ async function hover(selector, dx = 0.85, dy = 0.5) {
   }
 }
 const hoverLog = []
+// Hover and focus visuals are checked live in hover-diag.mjs. Freezing the
+// animation clock leaves :hover / :focus-visible styles stale in Electron on
+// macOS, so skip those screenshots in the frozen pass.
+const liveShot = (...args) => (process.env.FREEZE ? Promise.resolve() : shot(...args))
 async function click(selector) {
   const r = await rect(selector)
   const x = r.x + r.width / 2
@@ -107,7 +111,7 @@ writeFileSync(join(outDir, 'ax-buttons.txt'), ax.join('\n') + '\n')
 log.push('--- accessibility tree buttons ---', ...ax, '---')
 for (const c of cards) {
   await hover(c)
-  await shot(`hover-${c.slice(1)}`, c)
+  await liveShot(`hover-${c.slice(1)}`, c)
 }
 await mouseTo(555, 1395)
 
@@ -119,7 +123,7 @@ for (let i = 1; i <= 12; i += 1) {
   log.push(`tab ${i}: ${info}`)
   if (info === 'body') break
   const id = info.split(' | ')[0]
-  await shot(`tab${i}-${id}`, `#${id}`)
+  await liveShot(`tab${i}-${id}`, `#${id}`)
 }
 
 // Keyboard expand: focus each card's first toggle and press Enter, then Space.
@@ -129,7 +133,7 @@ for (const c of cards) {
   if (!focused) { log.push(`${c}: no button`); continue }
   await key('Enter', 'Enter', 13, '\r')
   log.push(`${c} after Enter: ${await activeInfo()}`)
-  await shot(`kbd-enter-${c.slice(1)}`, c)
+  await liveShot(`kbd-enter-${c.slice(1)}`, c)
   await key(' ', 'Space', 32, ' ')
   log.push(`${c} after Space: ${await activeInfo()}`)
 }
@@ -143,7 +147,7 @@ await mouseTo(555, 1395)
 for (const c of ['#task-done', '#terminal', '#todos']) await shot(`open-rest-${c.slice(1)}`, c)
 for (const c of ['#task-done', '#terminal', '#todos']) {
   await hover(c)
-  await shot(`open-hover-${c.slice(1)}`, c)
+  await liveShot(`open-hover-${c.slice(1)}`, c)
 }
 
 if (hoverLog.length) log.push('--- hover diagnostics ---', ...hoverLog)
