@@ -3236,7 +3236,8 @@ const nativeNuxSkip = createNuxSkipController({
     await nativeNuxImportDrain.skip()
   },
   complete: async () => {
-    await handleNativeNuxAction({ type: 'close' })
+    nativeNuxAnalytics.markSkipped()
+    await handleNativeNuxAction({ type: 'close' }, { skipped: true })
   },
   showError: () => {
     createMacNativeSettingsBridge().showNuxConfirmation({
@@ -3285,6 +3286,19 @@ async function handleNativeNuxPasswordSetupAction(action: Extract<NativeNuxActio
   }
   const transition = setup.handle(action)
   if (transition.kind === 'ignored') return
+  if (action.operation !== 'show') {
+    const actions = {
+      'choose-file': 'password_setup_import_requested',
+      'confirm-import': 'password_setup_import_confirm_selected',
+      'cancel-import': 'password_setup_import_cancelled',
+      'show-choices': 'password_setup_choices_selected',
+      continue: 'password_setup_continue_selected',
+      back: 'password_setup_back_selected',
+      later: 'password_setup_skipped',
+      skip: 'password_setup_skipped',
+    } as const satisfies Record<typeof action.operation, ProductAnalyticsNuxAction>
+    nativeNuxAnalytics.interaction(actions[action.operation])
+  }
   const bridge = createMacNativeSettingsBridge()
   if (action.operation === 'back') {
     bridge.updateNuxWindow({ phase: 'appearance', nuxColor: nativeNuxInitialColor(), nuxLook: nativeNuxInitialLook(), nuxWorkspace: nativeNuxWorkspace() })
@@ -3306,6 +3320,7 @@ async function handleNativeNuxPasswordSetupAction(action: Extract<NativeNuxActio
     })
   } catch {
     if (nativeNuxPasswordSetup === setup && transition.fail()) {
+      nativeNuxAnalytics.stepFailed('password_setup_skipped', 'password_setup_handoff_failed')
       bridge.updateNuxWindow({ phase: 'password-setup', passwordSetup: setup.snapshot() })
     }
   }
@@ -3849,9 +3864,10 @@ function trackNativeNuxInteraction(action: Exclude<
   nativeNuxAnalytics.interaction(actionNames[action.type])
 }
 
-async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
+async function handleNativeNuxAction(action: NativeNuxAction, options: { skipped?: boolean } = {}): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
   if (action.type === 'skip-onboarding') {
+    nativeNuxAnalytics.interaction('skip_onboarding_selected')
     // Break only the owned optional native wait before async auth can yield.
     // Neither this cancellation nor the import signal grants browser access.
     nativeNuxImportDrain.cancel()
@@ -3867,7 +3883,9 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
     return
   }
   if (action.type === 'import-result') {
-    nativeNuxImportResultPage.choose(action.resultId, action.decision)
+    if (nativeNuxImportResultPage.choose(action.resultId, action.decision)) {
+      nativeNuxAnalytics.interaction(action.decision === 'continue' ? 'import_result_continued' : 'import_result_choose_source')
+    }
     return
   }
   if (action.type === 'set-nux-color') {
@@ -3901,8 +3919,10 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       refreshNativeProfileSpaces()
       refreshSettingsWindow({ profileId })
       prewarmStartupNativeNuxBrowser()
+      nativeNuxAnalytics.interaction('appearance_applied')
       await handleNativeNuxPasswordSetupAction({ type: 'password-setup', operation: 'show', sessionId: setup.sessionId })
     } catch (error) {
+      nativeNuxAnalytics.stepFailed('appearance_applied', 'appearance_save_failed')
       console.warn('[browser-shell:nux] could not save Space color', error)
       if (nativeNuxPasswordSetup === setup) bridge.updateNuxWindow({
         phase: 'appearance', nuxColor: action.color, ...(action.look ? { nuxLook: action.look } : {}), nuxColorError: 'Couldn’t save this color. Try again.',
@@ -3931,7 +3951,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
     return
   }
   if (action.type === 'analytics-ignored') return
-  trackNativeNuxInteraction(action)
+  if (!options.skipped) trackNativeNuxInteraction(action)
   if (action.type === 'startup-animation-complete') {
     if (startupNativeNuxInProgress) {
       scheduleStartupAgentRuntimeProvisioning('nux-initial-animation-complete')
@@ -4520,7 +4540,7 @@ async function playStartupNativeNux(
   startupNativeNuxCompletionPending = false
   startupNativeNuxGettingStartedSeeded = false
   startupNativeNuxPreparation = null
-  nativeNuxAnalytics.start()
+  nativeNuxAnalytics.start(authOnly ? 'reauth' : 'startup')
   // Only an actual onboarding session speculates on source-browser discovery.
   // Returning browser startup must not create this optional utility process.
   if (!authOnly) nativeNuxBrowserImportDiscovery.prewarm()
@@ -9506,6 +9526,9 @@ async function prepareAppQuit(): Promise<void> {
 }
 
 async function runAppQuitCleanup(): Promise<void> {
+  // All windows have agreed to quit. Record the end even if the native close
+  // callback was bypassed; finish is a no-op once a run is settled.
+  nativeNuxAnalytics.finish(false)
   quitDiagnostics.setPhase('cleaning')
   stopPiPrewarming()
   recentChatMenu.stop()
