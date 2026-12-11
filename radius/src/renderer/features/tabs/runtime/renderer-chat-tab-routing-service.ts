@@ -542,7 +542,7 @@ export class RendererChatTabRoutingService {
     const identity = this.conversations.openConversationForSurface({
       ...request,
       conversationId: normalizedChatId,
-    })
+    }, historyItem)
     const existingTab = snapshot.tabs.find(
       (tab) => !parseSubagentPageUrl(tab.url) && parseChatPageUrl(tab.url) === identity.conversation.id,
     )

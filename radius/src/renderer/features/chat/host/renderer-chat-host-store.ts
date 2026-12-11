@@ -27,6 +27,7 @@ export interface RendererChatHostPersistenceHost {
   persist: (state: BrowserShellChatHostState) => void
   publishConversationIndex: (
     entries: ReturnType<typeof buildChatConversationIndexEntries>,
+    backfillRuntime: boolean,
   ) => Promise<void>
 }
 
@@ -43,8 +44,9 @@ interface RendererChatHostTabExtrasSource {
 function createWindowRendererChatHostPersistenceHost(): RendererChatHostPersistenceHost {
   return {
     persist: persistChatConversationsState,
-    publishConversationIndex: async (conversations) => {
-      await window.browserShell.upsertChatConversations({ conversations })
+    publishConversationIndex: async (conversations, backfillRuntime) => {
+      const result = await window.browserShell.upsertChatConversations({ conversations, backfillRuntime })
+      if (!result.ok) throw new Error('Chat conversation index update failed')
     },
   }
 }
@@ -61,6 +63,7 @@ export class RendererChatHostStore {
   private unsubscribeProjectBindings: (() => void) | null = null
   private unsubscribeTabExtras: (() => void) | null = null
   private publishedConversationIndexSignature = ''
+  private publishedRuntimeSignatures = new Map<string, string>()
   private readonly listeners = new Set<() => void>()
 
   constructor(
@@ -109,7 +112,7 @@ export class RendererChatHostStore {
       ))
     })
     this.unsubscribeTabExtras = this.tabExtras.subscribe(this.publishSideEffects)
-    this.publishSideEffects()
+    this.publishSideEffects(true)
     void this.reconcilePersistedTabState(++this.lifecycle)
     return true
   }
@@ -176,7 +179,7 @@ export class RendererChatHostStore {
     }
   }
 
-  private readonly publishSideEffects = (): void => {
+  private readonly publishSideEffects = (backfillRuntime = false): void => {
     const tabExtrasById = this.tabExtras.getSnapshot()
     this.persistence.persist({
       ...this.snapshot,
@@ -186,9 +189,23 @@ export class RendererChatHostStore {
     if (entries.length === 0) return
     const signature = JSON.stringify(entries)
     if (signature === this.publishedConversationIndexSignature) return
+    const previousRuntimes = this.publishedRuntimeSignatures
+    const publishedRuntimes = new Map<string, string>()
+    // A window can publish metadata for the same chat while another window
+    // changes its model. Only publish runtime data when it changes here.
+    const updates = entries.map(entry => {
+      const { runtime, ...metadata } = entry
+      if (!runtime) return metadata
+      const runtimeSignature = JSON.stringify(runtime)
+      publishedRuntimes.set(entry.conversationId, runtimeSignature)
+      return previousRuntimes.get(entry.conversationId) === runtimeSignature ? metadata : entry
+    })
     this.publishedConversationIndexSignature = signature
-    void this.persistence.publishConversationIndex(entries).catch(() => {
-      // Durable chat history is best-effort; local renderer state still opens chats.
+    this.publishedRuntimeSignatures = publishedRuntimes
+    void this.persistence.publishConversationIndex(updates, backfillRuntime).catch(() => {
+      if (this.publishedRuntimeSignatures !== publishedRuntimes) return
+      this.publishedConversationIndexSignature = ''
+      this.publishedRuntimeSignatures = previousRuntimes
     })
   }
 }

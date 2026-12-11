@@ -5,6 +5,7 @@ import { getBrowserShellConversationScopeId } from '../../src/shared/chat/conver
 import { createEmptyChatConversationsState } from '../../src/renderer/features/chat/context/chat-conversations-state.ts'
 import {
   RendererChatHostStore,
+  type RendererChatHostPersistenceHost,
 } from '../../src/renderer/features/chat/host/renderer-chat-host-store.ts'
 import type { ProjectTabBindingEvent } from '../../src/renderer/features/tabs/runtime/project-tab-binding-service.ts'
 import type { BrowserShellTabExtrasState } from '../../src/renderer/features/tabs/state/tab-extras-store.ts'
@@ -79,6 +80,32 @@ test('chat host store starts once and publishes synchronous state updates outsid
   assert.equal(store.dispose(), true)
   assert.equal(projectListeners.size, 0)
   assert.equal(store.dispose(), false)
+})
+
+test('changing the composer publishes the model without a turn or a metadata change', () => {
+  const state = initialState()
+  const conversation = { id: 'chat:model', label: 'Chat', createdAt: 1, lastUsedAt: 1 }
+  state.conversationsByScopeId.scope = [conversation]
+  const published: Array<Parameters<RendererChatHostPersistenceHost['publishConversationIndex']>> = []
+  const store = new RendererChatHostStore(
+    state,
+    undefined,
+    { subscribe: () => () => {} },
+    { getSnapshot: () => ({}), subscribe: () => () => {}, removeExtras: () => {} },
+    { persist: () => {}, publishConversationIndex: async (...args) => { published.push(args) } },
+    emptyTabIds,
+  )
+  store.start()
+  const provider = 'codex-bridge'
+  const model = 'codex-bridge/gpt-5.4'
+  store.dispatch({ kind: 'setRuntimeSelection', conversationId: conversation.id, patch: { provider, model } })
+  assert.equal(published[1]?.[0][0]?.runtime?.selection.model, model)
+  assert.equal(published[1]?.[1], false)
+  store.setState(previous => ({
+    ...previous, conversationsByScopeId: { scope: [{ ...conversation, label: 'Renamed' }] },
+  }))
+  assert.equal(published[2]?.[0][0]?.runtime, undefined)
+  store.dispose()
 })
 
 test('chat host store applies committed project binding events without changing unrelated chat tabs', () => {
