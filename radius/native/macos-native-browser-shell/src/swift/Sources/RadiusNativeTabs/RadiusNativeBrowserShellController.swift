@@ -6428,7 +6428,13 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private func paneHeaderAppearance(tabID: Int) -> RadiusNativePaneHeaderAppearance? {
-    paneColorValues[tabID]?.argb.map { RadiusNativePaneHeaderAppearance(argb: $0) }
+    guard supportsPaneColor(tabID: tabID) else { return nil }
+    return paneColorValues[tabID]?.argb.map { RadiusNativePaneHeaderAppearance(argb: $0) }
+  }
+
+  private func supportsPaneColor(tabID: Int) -> Bool {
+    guard let tab = state.tabs.first(where: { $0.tabId == tabID }) else { return false }
+    return RadiusNativePaneHeaderAppearance.supportsPageColor(url: tab.url)
   }
 
   var debugPaneColorStats: [String: UInt64] {
@@ -6460,10 +6466,15 @@ final class RadiusNativeBrowserShellController: NSObject {
       window.occlusionState.contains(.visible),
       let modelSourceView, !state.singlePaneLayout.enabled,
       state.splitPaneToolbars.count >= 2 else { stopPaneColorObservation(); return }
-    let ids = state.splitPaneToolbars.compactMap { Int32(exactly: $0.tabId) }.sorted()
-    guard ids.count == state.splitPaneToolbars.count, ids.count <= 16 else {
+    let paneIDs = state.splitPaneToolbars.compactMap { Int32(exactly: $0.tabId) }
+    guard paneIDs.count == state.splitPaneToolbars.count, paneIDs.count <= 16 else {
       stopPaneColorObservation(); return
     }
+    // Filter per pane: a website beside a chat still gets its sampled header.
+    let ids = paneIDs.filter { supportsPaneColor(tabID: Int($0)) }.sorted()
+    let retained = Set(ids.map(Int.init))
+    paneColorValues = paneColorValues.filter { retained.contains($0.key) }
+    guard !ids.isEmpty else { stopPaneColorObservation(); return }
     do {
       if paneColorClient == nil {
         let client = try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(modelSourceView).toOpaque())
@@ -6473,8 +6484,6 @@ final class RadiusNativeBrowserShellController: NSObject {
       // Also lets a just-presented guest bind after its native viewport receipt.
       try paneColorClient?.observePaneColors(tabIDs: ids)
       paneColorTargets = ids
-      let retained = Set(ids.map(Int.init))
-      paneColorValues = paneColorValues.filter { retained.contains($0.key) }
     } catch {
       stopPaneColorObservation()
       if !paneColorFailureReported {
@@ -6487,6 +6496,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private func receivePaneColor(_ value: NativeBrowserPaneColor) {
     guard isAttached, isSpacePresented, paneColorCaptureAllowed,
       paneColorTargets.contains(value.tabID),
+      supportsPaneColor(tabID: Int(value.tabID)),
       value.sequence > (paneColorValues[Int(value.tabID)]?.sequence ?? 0) else { return }
     paneColorValues[Int(value.tabID)] = value
     let appearance = paneHeaderAppearance(tabID: Int(value.tabID))
