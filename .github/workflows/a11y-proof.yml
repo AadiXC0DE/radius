@@ -1,0 +1,102 @@
+name: Tool card / edit toolbar a11y proof (macOS)
+
+on:
+  push:
+    branches: [proof/macos-a11y]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      RADIUS_TELEMETRY_DISABLED: '1'
+      PROOF_OUT: ${{ github.workspace }}/proof-out
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10.24.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Start the card harness
+        working-directory: radius
+        run: |
+          nohup ./node_modules/.bin/vite --config .card-harness/vite.config.ts > "$RUNNER_TEMP/vite.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:5199/ > /dev/null && break; sleep 1; done
+          curl -sf http://localhost:5199/ > /dev/null
+
+      - name: Open Radius's Electron with CDP
+        working-directory: radius
+        run: |
+          mkdir -p "$PROOF_OUT"
+          nohup ./node_modules/.bin/electron .card-harness/electron-main.cjs > "$RUNNER_TEMP/electron.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:9333/json/version > /dev/null && break; sleep 1; done
+          if curl -sf http://127.0.0.1:9333/json/version > "$PROOF_OUT/engine.json"; then
+            echo "engine=electron" >> "$GITHUB_ENV"
+          else
+            echo "Electron did not expose CDP, falling back to Chrome"; cat "$RUNNER_TEMP/electron.log" || true
+            pkill -f electron-main.cjs || true
+            nohup "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --remote-debugging-port=9333 \
+              --user-data-dir="$RUNNER_TEMP/chrome" --no-first-run --hide-scrollbars --force-color-profile=srgb about:blank > "$RUNNER_TEMP/chrome.log" 2>&1 &
+            for i in $(seq 1 30); do curl -sf http://127.0.0.1:9333/json/version > /dev/null && break; sleep 1; done
+            curl -sf http://127.0.0.1:9333/json/version > "$PROOF_OUT/engine.json"
+            echo "engine=chrome" >> "$GITHUB_ENV"
+          fi
+          cat "$PROOF_OUT/engine.json"
+          cat "$RUNNER_TEMP/electron.log" || true
+
+      - name: Shoot the fixed components
+        run: |
+          LOAD_WAIT=8000 FREEZE=1 node .github/proof/a11y/shoot.mjs fix
+          node .github/proof/a11y/kbd-terminal.mjs fix-terminal | tee "$PROOF_OUT/fix-terminal.txt"
+
+      - name: Shoot main's components
+        run: |
+          git fetch --no-tags https://github.com/sandbox-technologies/radius.git main
+          git checkout FETCH_HEAD -- \
+            packages/chat-ui/src/tools/Task/Presentation.tsx \
+            packages/chat-ui/src/tools/Terminal/Presentation.tsx \
+            packages/chat-ui/src/tools/Todos/Presentation.tsx \
+            packages/chat-ui/src/UserMessage/UserMessage.tsx
+          git diff --stat HEAD
+          sleep 5
+          LOAD_WAIT=8000 FREEZE=1 node .github/proof/a11y/shoot.mjs main
+          node .github/proof/a11y/kbd-terminal.mjs main-terminal | tee "$PROOF_OUT/main-terminal.txt" || true
+
+      - name: Compare
+        run: |
+          {
+            echo "## Engine: $engine"
+            echo '```'; cat "$PROOF_OUT/engine.json"; echo '```'
+            echo "## Pixel diff, main vs fix (rest, hover, expanded)"
+            echo '```'
+            for f in "$PROOF_OUT"/main/rest-*.png "$PROOF_OUT"/main/hover-*.png "$PROOF_OUT"/main/open-*.png; do
+              node .github/proof/a11y/diff.mjs "$f" "$PROOF_OUT/fix/$(basename "$f")"
+            done
+            echo '```'
+            for v in main fix; do
+              echo "## $v: accessibility tree, Tab order, Enter/Space"
+              echo '```'; cat "$PROOF_OUT/$v/log.txt"; echo '```'
+              echo "## $v: Terminal keyboard walk"
+              echo '```'; cat "$PROOF_OUT/$v-terminal.txt" 2>/dev/null || true; echo '```'
+            done
+          } | tee "$PROOF_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a11y-proof
+          path: proof-out
