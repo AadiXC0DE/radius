@@ -1036,6 +1036,7 @@ import { NativeAgentTabsService } from '@main/features/browser-harness/agent-tab
 import { agentTabsController } from '@main/features/browser-harness/agent-tabs/agent-tabs-controller'
 import { nativeAgentTabOwnership, registerNativeAgentTabsWindow } from '@main/features/browser-harness/agent-tabs/native-agent-tabs-registry'
 import { registerNativePopupWindowRouting } from '@main/browser-runtime/native-popup-routing'
+import { registerNativePictureInPictureRouting } from '@main/browser-runtime/native-picture-in-picture-routing'
 import { onWindowClosed } from '@main/browser-runtime/window-lifetime'
 import { resolvePinnedTabCloseShortcutTarget } from '@shared/tabs/pinned-tab-close-shortcut'
 import { MAIN_WINDOW_ACTION_IDS, windowSelectionForShortcut } from '@shared/actions/window-command-ids'
@@ -5478,6 +5479,28 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
   registerNativePopupWindowRouting(nativeWindow, request => runtime.isAuthorized()
     ? openPagePopupWindow(createdWindow, request, true)
     : { opened: false, error: 'window-session-not-authorized' })
+  registerNativePictureInPictureRouting(nativeWindow, tabId => {
+    const space = spaceForWindow(createdWindow), authorized = runtime.captureAuthorization()
+    if (!space || !authorized() || nativeAgentTabOwnership.get(tabId)) return null
+    const isCurrent = () => authorized() && !createdWindow.isDestroyed()
+      && !appQuitRequested && !profileSpaceIsClosing(createdWindow)
+      && spaceForWindow(createdWindow)?.id === space.id
+      && !deletingSpaceIds.has(space.id) && !nativeAgentTabOwnership.get(tabId)
+    return {
+      isCurrent,
+      observeInvalidation: changed => runtime.session.subscribe(changed),
+      reveal: async (signal, current) => {
+        if (!current()) return
+        await selectBrowserSpace(activeProfileSpaceWindow(createdWindow), space.id, signal)
+        if (!current() || activeProfileSpaceWindow(createdWindow) !== createdWindow) return
+        await runtime.session.execute({ type: 'select', target: { kind: 'tab', tabId } })
+        if (current() && activeProfileSpaceWindow(createdWindow) === createdWindow
+          && nativeWindow.getBrowserTabModelSnapshot().activeTabId === tabId) {
+          showWindowRespectingActivationMode(profileSpaceHost(createdWindow))
+        }
+      },
+    }
+  })
   const releaseAgents = agentTabsController.registerWindow(createdWindow.webContents, agents,
     () => !createdWindow.isDestroyed() && isBrowserWindowHostDocument(createdWindow.webContents.getURL()))
   onWindowClosed(createdWindow, releaseAgents)
