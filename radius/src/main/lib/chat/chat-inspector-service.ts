@@ -4,7 +4,7 @@ import { chatTabIndicators, parsePullRequestUrl, selectPrimaryPullRequest, type 
 import type { InspectorAttachmentState, InspectorOwedChange } from './inspector-attachments'
 import { chatStorage } from './chat-storage-runtime'
 import { getCodexBridgeThreadStore } from '../codex/thread-map'
-import { CodexInspectorAttachments } from '../codex/inspector-attachments'
+import { CodexAttachmentHomeUnavailableError, CodexInspectorAttachments } from '../codex/inspector-attachments'
 import { discoverBranchPullRequests, readInspectorPullRequest, readInspectorReviewStats, readInspectorWorkspace } from './inspector-git'
 
 type CacheEntry<T> = { value?: T; expires: number; pending?: Promise<T>; failures: number; error?: unknown }
@@ -173,10 +173,10 @@ export class ChatInspectorService {
         attachments = native
         await this.store.saveSnapshot(id, attachments, threadId)
       } catch (error) {
-        metadataError = errorMessage(error)
+        if (request.action !== 'get') throw error
+        if (!(error instanceof CodexAttachmentHomeUnavailableError)) metadataError = errorMessage(error)
       }
     }
-    if (request.action !== 'get' && metadataError) throw new Error(metadataError)
     if (request.action === 'attach') {
       const attachment = await makeInspectorAttachment(request)
       if (!attachments.some(a => a.kind === attachment.kind && (a.key === attachment.key || a.target === attachment.target))) {
