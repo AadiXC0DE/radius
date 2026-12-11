@@ -233,20 +233,6 @@ app.on('browser-window-created', (_event, window) => {
       window: startupWindowLifecycleSummary(window),
     })
   })
-  window.on('focus', () => {
-    startupDebug('global-window:focus', {
-      windowId,
-      webContentsId,
-      window: startupWindowLifecycleSummary(window),
-    })
-  })
-  window.on('blur', () => {
-    startupDebug('global-window:blur', {
-      windowId,
-      webContentsId,
-      window: startupWindowLifecycleSummary(window),
-    })
-  })
   window.webContents.once('destroyed', () => {
     startupDebug('global-window:webcontents-destroyed', {
       windowId,
@@ -7870,8 +7856,11 @@ function extractWorkOSAuthCallbackUrlsFromArgv(argv: readonly string[]): string[
 }
 
 function registerBrowserShellDebugLogHandlers(): void {
+  // The buffer is only readable through the dev-only debug-log server, so skip
+  // it otherwise instead of retaining up to 1000 payloads nobody reads.
+  const bufferDebugLogs = !app.isPackaged && BROWSER_SHELL_DEBUG_LOG_PORT > 0
   ipcMain.handle(DEBUG_LOG_RECORD_CHANNEL, (_event, payload: BrowserShellDebugLogPayload): boolean => {
-    recordBrowserShellDebugLog(payload)
+    if (bufferDebugLogs) recordBrowserShellDebugLog(payload)
     return true
   })
 }

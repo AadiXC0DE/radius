@@ -27,10 +27,13 @@ interface ActivePermissionPopover {
   dismiss: () => void
 }
 
+const PERMISSION_SITE_TRACE_ENABLED = process.env.RADIUS_PERMISSION_SITE_TRACE === '1'
+
 function tracePermissionSiteMain(
   message: string,
   data: Record<string, unknown> = {},
 ): void {
+  if (!PERMISSION_SITE_TRACE_ENABLED) return
   console.info('[permission-site-trace][radius.main.permissions]', message, data)
 }
 

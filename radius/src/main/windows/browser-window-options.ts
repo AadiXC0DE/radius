@@ -57,10 +57,13 @@ type WithWindowButtonControls = BrowserWindow & {
 
 const requestedTrafficLightVisibility = new WeakMap<BrowserWindow, boolean>()
 
+const PERMISSION_SITE_TRACE_ENABLED = process.env.RADIUS_PERMISSION_SITE_TRACE === '1'
+
 function traceContentViewHtmlFullscreen(
   message: string,
   data: Record<string, unknown> = {},
 ): void {
+  if (!PERMISSION_SITE_TRACE_ENABLED) return
   console.info('[permission-site-trace][radius.main.window-controls]', message, data)
 }
 

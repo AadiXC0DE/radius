@@ -1,6 +1,10 @@
 const TRACE_PREFIX = '[permission-site-trace]'
 const TRACE_RUN_ID = 'permission-site'
 const TRACE_HYPOTHESIS_ID = 'prompt-stack'
+// Opt-in only: these traces fire on every prompt subscribe/unsubscribe and each
+// one is a console write plus an IPC round-trip to main.
+const PERMISSION_SITE_TRACE_ENABLED =
+  import.meta.env?.VITE_RADIUS_PERMISSION_SITE_TRACE === '1'
 
 const REDACTED_KEY_PATTERNS = [
   /password/i,
@@ -101,6 +105,7 @@ export function permissionSiteTrace(
   message: string,
   data: Record<string, unknown> = {},
 ): void {
+  if (!PERMISSION_SITE_TRACE_ENABLED) return
   const safeData = sanitizeTraceValue(data) as Record<string, unknown>
   console.info(`${TRACE_PREFIX}[${location}] ${message}`, safeData)
   const browserShell = typeof window !== 'undefined' ? window.browserShell : undefined
