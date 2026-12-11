@@ -60,6 +60,7 @@ export function ChatInspector(props: ChatInspectorProps) {
   const { snapshot, loading, error, client } = useChatInspector(api, conversationId, workspacePath, review)
   const [expanded, setExpanded] = React.useState(false)
   const panel = React.useRef<HTMLElement>(null)
+  const panelBody = React.useRef<HTMLDivElement>(null)
   const [actionError, setActionError] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState(false)
   const openSubagent = props.onOpenSubagent
@@ -70,6 +71,20 @@ export function ChatInspector(props: ChatInspectorProps) {
     restoreFocus.current = focusToggle
     setExpanded(false)
   }, [])
+  React.useLayoutEffect(() => {
+    const body = panelBody.current
+    const parent = panel.current?.parentElement
+    if (!expanded || !body || !parent) return
+
+    const updateHeight = () => parent.style.setProperty('--chat-inspector-open-height', `${body.offsetHeight}px`)
+    updateHeight()
+    const observer = new ResizeObserver(updateHeight)
+    observer.observe(body, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      parent.style.removeProperty('--chat-inspector-open-height')
+    }
+  }, [expanded])
   React.useEffect(() => {
     const inspector = panel.current
     const root = inspector?.closest('.codex-subagent-parent')
@@ -192,7 +207,7 @@ export function ChatInspector(props: ChatInspectorProps) {
       </div>
     </header> : null}
     <aside ref={panel} className="chat-inspector" data-pane={props.inSplitPane === true} data-expanded={expanded} aria-label="Chat details">
-    <div id={panelId} className="chat-inspector-body">
+    <div ref={panelBody} id={panelId} className="chat-inspector-body">
       {workspace && props.onOpenChanges ? (
         <button
           type="button"
