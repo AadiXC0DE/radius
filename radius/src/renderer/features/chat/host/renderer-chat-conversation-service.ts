@@ -1,4 +1,4 @@
-import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
+import type { BrowserShellBrowserViewContext, BrowserShellRuntimeSelection } from '@shared/chat/contracts'
 import { isMainOwnedWindow } from '@renderer/browser-runtime/window-session'
 import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
 import { getBrowserShellConversationScopeId } from '@shared/chat/conversation-scope'
@@ -36,9 +36,10 @@ import {
 } from '../lib/conversation-persistence-root'
 import { findConversationById } from './browser-shell-chat-host-selectors'
 import { findConversationForTab as findConversationForTabSelector } from './browser-shell-chat-host-selectors'
-import type {
-  BrowserShellChatHostState,
-  BrowserShellHostBrowserTab,
+import {
+  conversationRuntimePersistence,
+  type BrowserShellChatHostState,
+  type BrowserShellHostBrowserTab,
 } from './browser-shell-chat-host-state'
 import {
   rendererChatHostStore,
@@ -264,6 +265,11 @@ export class RendererChatConversationService {
       report: error => console.error('[workspace-detachment] Native detachment rejected', error),
     },
   ) {}
+
+  readonly shouldRestoreRuntime = (conversationId: string): boolean => {
+    const current = this.state.getSnapshot().runtimeByConversationId[conversationId]
+    return !current?.model || conversationRuntimePersistence.has(current)
+  }
 
   readonly createConversationWithId = (
     request: EnsureConversationRequest & { conversationId: string },
@@ -573,14 +579,10 @@ export class RendererChatConversationService {
 
   readonly openConversationForSurface = (
     request: EnsureConversationRequest & { conversationId?: string },
-    historyEntry?: BrowserShellChatConversationIndexEntry,
   ): ActiveConversationIdentity => {
     if (request.conversationId) {
       const selectionRequest = { ...request, conversationId: request.conversationId }
-      const selected = historyEntry
-        ? this.restoreConversationFromIndex(selectionRequest, historyEntry)
-        : this.selectConversationForTab(selectionRequest)
-      return selected ?? this.createConversationWithId(selectionRequest)
+      return this.selectConversationForTab(selectionRequest) ?? this.createConversationWithId(selectionRequest)
     }
     return this.getSelectedConversationForTab(request) ?? this.createConversation(request)
   }
@@ -671,13 +673,18 @@ export class RendererChatConversationService {
     lookup: (conversationId: string) => Promise<BrowserShellChatConversationIndexEntry | null> =
       conversationId => window.browserShell.lookupChatConversation({ conversationId }),
   ): Promise<ActiveConversationIdentity | null> => {
+    const mayRestoreRuntime = this.shouldRestoreRuntime(request.conversationId)
+    const runtimeBeforeLookup = this.state.getSnapshot().runtimeByConversationId[request.conversationId]
     const entry = await lookup(request.conversationId)
-    return isCurrent() ? this.restoreConversationFromIndex(request, entry) : null
+    if (!isCurrent()) return null
+    const runtimeUnchanged = runtimeBeforeLookup === this.state.getSnapshot().runtimeByConversationId[request.conversationId]
+    return this.restoreConversationFromIndex(request, entry, mayRestoreRuntime && runtimeUnchanged)
   }
 
   private restoreConversationFromIndex(
     request: EnsureConversationRequest & { conversationId: string },
     entry: BrowserShellChatConversationIndexEntry | null,
+    restoreRuntime: boolean,
   ): ActiveConversationIdentity | null {
     const existing = this.findConversationForTab(request)
     const selectExisting = () => existing ? this.selectConversationForTab(request) : null
@@ -697,14 +704,23 @@ export class RendererChatConversationService {
       : withScratchWorkspace(base, { persistenceRootPath: entry.persistenceRootPath })
     this.state.setState(previous => {
       const currentRuntime = previous.runtimeByConversationId[conversation.id]
-      const runtime = entry.runtime && !currentRuntime?.model ? entry.runtime : undefined
+      const runtime = restoreRuntime
+        ? entry.runtime ?? (!currentRuntime?.model ? entry.lastTurnRuntime : undefined)
+        : undefined
       if (existing && !runtime) return previous
+      let selection: Partial<BrowserShellRuntimeSelection> | undefined
+      if (runtime) {
+        const { provider: _provider, model: _model, credentialSource: _credentialSource,
+          intelligenceLevel: _level, speed: _speed, ...local } = currentRuntime ?? {}
+        selection = { ...local, ...runtime.selection }
+        conversationRuntimePersistence.set(selection, 'cached')
+      }
       return {
         ...previous,
-        ...(runtime ? {
+        ...(runtime && selection ? {
           runtimeByConversationId: {
             ...previous.runtimeByConversationId,
-            [conversation.id]: { ...runtime.selection, ...currentRuntime },
+            [conversation.id]: selection,
           },
           runtimeStatusByConversationId: {
             ...previous.runtimeStatusByConversationId, [conversation.id]: runtime.status,

@@ -46,11 +46,11 @@ function fixture() {
     postAppearanceStateToInternalPage: noop, logChatSendDebug: noop,
     warnChatSendDebug: (...args: unknown[]) => warnings.push(args),
     selectConversationForSurface: () => selected,
-    rendererChatHostStore: { getSnapshot: () => ({ runtimeByConversationId: {} }) },
     resolveSelectedChatContext: () => ({}), getPendingSeedForBrowserTab: noop,
     bindLiveSession: () => { bindings++ },
     sendChatSnapshot: (_id: string, exists: boolean) => snapshots.push(exists),
     rendererChatConversationService: {
+      shouldRestoreRuntime: () => true,
       recoverConversationForTab: (_request: unknown, isCurrent: () => boolean) => {
         lookups++
         return new Promise(resolve => {

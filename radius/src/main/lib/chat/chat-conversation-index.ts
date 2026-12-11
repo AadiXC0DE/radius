@@ -119,7 +119,8 @@ function toIndexEntry(row: Record<string, unknown>): BrowserShellChatConversatio
   const projectPath = rowString(row, 'project_path')
   const projectLabel = rowString(row, 'project_label')
   const profileId = rowString(row, 'profile_id')
-  const runtime = readRuntime(row.runtime_json) ?? readLastTurnRuntime(row.last_turn_runtime)
+  const runtime = readRuntime(row.runtime_json)
+  const lastTurnRuntime = readLastTurnRuntime(row.last_turn_runtime)
   return {
     conversationId: rowString(row, 'conversation_id') ?? '',
     sessionId: rowString(row, 'session_id') ?? rowString(row, 'conversation_id') ?? '',
@@ -138,6 +139,7 @@ function toIndexEntry(row: Record<string, unknown>): BrowserShellChatConversatio
     ...(profileId ? { profileId } : {}),
     archived: rowBoolean(row, 'archived'),
     ...(runtime ? { runtime } : {}),
+    ...(lastTurnRuntime ? { lastTurnRuntime } : {}),
   }
 }
 

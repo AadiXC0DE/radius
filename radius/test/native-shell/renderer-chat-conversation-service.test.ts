@@ -12,8 +12,9 @@ import {
 } from '../../src/renderer/features/chat/host/renderer-chat-conversation-service.ts'
 import type { BrowserShellChatHostState } from '../../src/renderer/features/chat/host/browser-shell-chat-host-state.ts'
 import type { BrowserShellChatConversationIndexEntry } from '../../src/shared/chat/history-contracts.ts'
-import type {
-  RendererChatHostStateUpdate,
+import {
+  RendererChatHostStore,
+  type RendererChatHostStateUpdate,
 } from '../../src/renderer/features/chat/host/renderer-chat-host-store.ts'
 import type {
   BrowserShellTabExtras,
@@ -198,17 +199,21 @@ test('a changed model survives a fresh renderer and reopening from History', asy
   assert.deepEqual(entry.runtime, selectedRuntime)
   assert.deepEqual(reopened.listRecent()[0]?.runtime, selectedRuntime)
 
-  for (const viaHistory of [false, true]) {
-    const state = new MutableChatState(chatState())
-    const service = new RendererChatConversationService(state, new MutableTabExtras({}))
-    const request = { browserTabId: 7, profileId: 'profile-1', conversationId: entry.conversationId }
-    const restored = viaHistory
-      ? service.openConversationForSurface(request, entry)
-      : await service.recoverConversationForTab(request, () => true, async () => entry)
-    assert.equal(restored?.scopeId, entry.scopeId)
-    assert.deepEqual(state.getSnapshot().runtimeByConversationId[entry.conversationId], selectedRuntime.selection)
-    assert.equal(state.getSnapshot().runtimeStatusByConversationId[entry.conversationId], selectedRuntime.status)
-  }
+  // A second window saved this older model and conversation to localStorage.
+  const state = new RendererChatHostStore(chatState({
+    runtimeByConversationId: { [entry.conversationId]: { ...initialRuntime.selection, permissionMode: 'ask' } },
+    conversationsByScopeId: { [entry.scopeId]: [{
+      id: entry.conversationId, label: entry.label, createdAt: 1, lastUsedAt: 20,
+    }] },
+  }))
+  const service = new RendererChatConversationService(state, new MutableTabExtras({}))
+  const request = { browserTabId: 7, profileId: 'profile-1', conversationId: entry.conversationId }
+  const restored = await service.recoverConversationForTab(request, () => true, async () => entry)
+  assert.equal(restored?.scopeId, entry.scopeId)
+  assert.deepEqual(state.getSnapshot().runtimeByConversationId[entry.conversationId], {
+    ...selectedRuntime.selection, permissionMode: 'ask',
+  })
+  assert.equal(state.getSnapshot().runtimeStatusByConversationId[entry.conversationId], selectedRuntime.status)
 })
 
 test('a legacy chat recovers the model from its last recorded turn if its pick is missing', async t => {
@@ -290,6 +295,27 @@ test('late restore lookup cannot rebind a navigated, reloaded or disposed surfac
   resolve(durableEntry)
   assert.equal(await result, null)
   assert.equal(state.getSnapshot(), before)
+})
+
+test('a model picked while a durable lookup is pending wins over its response', async () => {
+  const id = durableEntry.conversationId
+  const state = new RendererChatHostStore(chatState({
+    runtimeByConversationId: { [id]: { model: 'cursor/stale', provider: 'cursor' } },
+  }))
+  const service = new RendererChatConversationService(state, new MutableTabExtras({}))
+  const request = { browserTabId: 7, profileId: 'profile-1', conversationId: id }
+  const entry = { ...durableEntry, runtime: {
+    status: 'conversation-scoped' as const, selection: { model: 'cursor/saved', provider: 'cursor' },
+  } }
+  let finish!: (entry: BrowserShellChatConversationIndexEntry) => void
+  assert.equal(service.shouldRestoreRuntime(id), true)
+  const restore = service.recoverConversationForTab(request, () => true, () => new Promise(done => { finish = done }))
+  state.dispatch({ kind: 'setRuntimeSelection', conversationId: id, patch: { provider: 'cursor', model: 'cursor/live' } })
+  finish(entry)
+  await restore
+  await service.recoverConversationForTab(request, () => true, async () => entry)
+  assert.equal(service.shouldRestoreRuntime(id), false)
+  assert.equal(state.getSnapshot().runtimeByConversationId[id].model, 'cursor/live')
 })
 
 test('restore lookup preserves a live conversation created while the index read was pending', async () => {

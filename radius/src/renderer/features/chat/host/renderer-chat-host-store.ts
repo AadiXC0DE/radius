@@ -18,6 +18,7 @@ import {
   buildChatConversationIndexEntries,
 } from './chat-conversation-index-sync'
 import {
+  conversationRuntimePersistence,
   CHAT_HOST_REDUCER_DEPS,
   createInitialBrowserShellChatHostState,
   type BrowserShellChatHostState,
@@ -63,7 +64,9 @@ export class RendererChatHostStore {
   private unsubscribeProjectBindings: (() => void) | null = null
   private unsubscribeTabExtras: (() => void) | null = null
   private publishedConversationIndexSignature = ''
-  private publishedRuntimeSignatures = new Map<string, string>()
+  private readonly publishedRuntimeSignatures = new Map<string, string>()
+  private publishingIndex = false
+  private indexPublishQueued = false
   private readonly listeners = new Set<() => void>()
 
   constructor(
@@ -79,6 +82,7 @@ export class RendererChatHostStore {
     ),
   ) {
     this.snapshot = initialState
+    for (const runtime of Object.values(initialState.runtimeByConversationId)) conversationRuntimePersistence.set(runtime, 'cached')
   }
 
   readonly getSnapshot = (): BrowserShellChatHostState => this.snapshot
@@ -112,7 +116,7 @@ export class RendererChatHostStore {
       ))
     })
     this.unsubscribeTabExtras = this.tabExtras.subscribe(this.publishSideEffects)
-    this.publishSideEffects(true)
+    this.publishSideEffects()
     void this.reconcilePersistedTabState(++this.lifecycle)
     return true
   }
@@ -179,34 +183,67 @@ export class RendererChatHostStore {
     }
   }
 
-  private readonly publishSideEffects = (backfillRuntime = false): void => {
+  private readonly publishSideEffects = (): void => {
     const tabExtrasById = this.tabExtras.getSnapshot()
     this.persistence.persist({
       ...this.snapshot,
       tabExtrasById,
     })
-    const entries = buildChatConversationIndexEntries(this.snapshot, tabExtrasById)
-    if (entries.length === 0) return
-    const signature = JSON.stringify(entries)
-    if (signature === this.publishedConversationIndexSignature) return
-    const previousRuntimes = this.publishedRuntimeSignatures
-    const publishedRuntimes = new Map<string, string>()
-    // A window can publish metadata for the same chat while another window
-    // changes its model. Only publish runtime data when it changes here.
-    const updates = entries.map(entry => {
+    if (this.publishingIndex) {
+      this.indexPublishQueued = true
+      return
+    }
+    void this.publishIndex()
+  }
+
+  private async publishIndex(): Promise<void> {
+    const snapshot = this.snapshot
+    const entries = buildChatConversationIndexEntries(snapshot, this.tabExtras.getSnapshot())
+    const isBackfill = (id: string) => conversationRuntimePersistence.get(snapshot.runtimeByConversationId[id]) === 'cached'
+    // Choosing the same model shown by a stale startup snapshot is still a
+    // user write. Only the cached version is restricted to filling empty rows.
+    const signature = JSON.stringify(entries.map(entry => [entry, isBackfill(entry.conversationId)]))
+    if (!entries.length || signature === this.publishedConversationIndexSignature) return
+
+    const backfills: typeof entries = []
+    const updates: typeof entries = []
+    for (const entry of entries) {
       const { runtime, ...metadata } = entry
-      if (!runtime) return metadata
-      const runtimeSignature = JSON.stringify(runtime)
-      publishedRuntimes.set(entry.conversationId, runtimeSignature)
-      return previousRuntimes.get(entry.conversationId) === runtimeSignature ? metadata : entry
-    })
-    this.publishedConversationIndexSignature = signature
-    this.publishedRuntimeSignatures = publishedRuntimes
-    void this.persistence.publishConversationIndex(updates, backfillRuntime).catch(() => {
-      if (this.publishedRuntimeSignatures !== publishedRuntimes) return
+      const id = entry.conversationId
+      const backfill = isBackfill(id)
+      const runtimeSignature = runtime && JSON.stringify([runtime, backfill])
+      if (!runtimeSignature || this.publishedRuntimeSignatures.get(id) === runtimeSignature) {
+        updates.push(metadata)
+      } else if (backfill) {
+        backfills.push(entry)
+      } else {
+        updates.push(entry)
+      }
+    }
+
+    this.publishingIndex = true
+    try {
+      for (const batch of [backfills, updates]) {
+        if (!batch.length) continue
+        await this.persistence.publishConversationIndex(batch, batch === backfills)
+        for (const entry of batch) {
+          if (entry.runtime) {
+            if (batch === updates) conversationRuntimePersistence.set(snapshot.runtimeByConversationId[entry.conversationId], 'saved')
+            this.publishedRuntimeSignatures.set(entry.conversationId, JSON.stringify([entry.runtime, batch === backfills]))
+          }
+        }
+      }
+      this.publishedConversationIndexSignature = signature
+    } catch {
+      // The next publish retries unacknowledged choices against the latest metadata.
       this.publishedConversationIndexSignature = ''
-      this.publishedRuntimeSignatures = previousRuntimes
-    })
+    } finally {
+      this.publishingIndex = false
+      if (this.indexPublishQueued) {
+        this.indexPublishQueued = false
+        if (this.started) void this.publishIndex()
+      }
+    }
   }
 }
 

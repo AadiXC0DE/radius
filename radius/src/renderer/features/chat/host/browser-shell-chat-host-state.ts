@@ -34,6 +34,11 @@ export interface BrowserShellHostBrowserTab {
   active: boolean
 }
 
+// Runtime objects are immutable in host state. A local composer change creates
+// a new object, while one loaded from storage can be refreshed on the next open
+// and may only backfill an absent database value.
+export const conversationRuntimePersistence = new WeakMap<Partial<BrowserShellRuntimeSelection>, 'cached' | 'saved'>()
+
 export type RuntimeSelectionByConversationId = Record<
   string,
   Partial<BrowserShellRuntimeSelection>

@@ -238,7 +238,16 @@ test('built Radius restores an orphaned chat, reloads it, reopens History and su
       window.webContents.send('browser-shell:chat-conversation:open-from-history', ${JSON.stringify(original)}); return true;
     })()`)
     await verify('history-reopen')
-    await host.evaluate("localStorage.removeItem('browser-shell.chat.host.v2')")
+    // Simulate a second window writing an older renderer snapshot after this
+    // window saved the newer composer selection to SQLite.
+    assert.equal(await host.evaluate(`(() => {
+      const key = 'browser-shell.chat.host.v2'
+      const cache = JSON.parse(localStorage.getItem(key))
+      const runtime = cache.runtimeByConversationId[${JSON.stringify(chatId)}]
+      runtime.model = 'codex-bridge/gpt-5.5'
+      localStorage.setItem(key, JSON.stringify(cache))
+      return runtime.model
+    })()`), 'codex-bridge/gpt-5.5')
     await quit()
     await launch()
     await verify('process-restart')

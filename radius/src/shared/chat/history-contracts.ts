@@ -59,6 +59,7 @@ export type BrowserShellChatConversationIndexEntry = {
   profileId?: string
   archived?: boolean
   runtime?: BrowserShellChatConversationRuntime
+  lastTurnRuntime?: BrowserShellChatConversationRuntime
 }
 
 export type ChatConversationsUpsertRequest = {

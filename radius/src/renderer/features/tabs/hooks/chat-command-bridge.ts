@@ -55,7 +55,6 @@ import type { ActiveConversationIdentity } from '@renderer/features/chat/context
 import { resolvePendingReplacementIndex } from '@renderer/features/chat/components/chat-surface.helpers'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
 import { rendererChatConversationService } from '@renderer/features/chat/host/renderer-chat-conversation-service'
-import { rendererChatHostStore } from '@renderer/features/chat/host/renderer-chat-host-store'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import {
   browserShellQueuedMessagesStore,
@@ -1581,10 +1580,7 @@ export function installChatCommandBridge(
     const lookupGeneration = historyBindingGeneration
     const request = { ...getRequest(activeTab), conversationId: effectiveChatId }
     const lookupKey = JSON.stringify([lookupGeneration, request.profileId, activeTab.tabId, effectiveChatId])
-    const needsRecovery = !selected || (
-      selected.conversation.lastMessageAt !== undefined
-      && !rendererChatHostStore.getSnapshot().runtimeByConversationId[effectiveChatId]?.model
-    )
+    const needsRecovery = !selected || rendererChatConversationService.shouldRestoreRuntime(effectiveChatId)
     if (needsRecovery && !completedConversationLookups.has(lookupKey)) {
       if (!pendingConversationLookups.has(lookupKey)) {
         const isCurrent = () => {
