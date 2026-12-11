@@ -205,4 +205,135 @@ describe('scroll follow rejoin threshold', () => {
     })
     expect(scroll.scrollTop).toBeCloseTo(nextScrollHeight - CLIENT_HEIGHT, 0)
   })
+
+  describe('visual-bottom zone (composer floats over the transcript)', () => {
+    // Mirrors the measured fullscreen layout: 148px of bottom padding, of which
+    // the floating composer covers 107px, so the last line still sits fully
+    // above the composer anywhere within 41px of the scroll end.
+    const ZONE_PX = 41
+
+    function applyFloatingComposerLayout(scroll: HTMLElement) {
+      scroll.style.paddingBottom = '148px'
+      scroll.style.setProperty('--chat-transcript-bottom-occlusion', '107px')
+    }
+
+    async function detachBy(scroll: HTMLElement, px: number) {
+      await act(async () => {
+        scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -px }))
+        scroll.scrollTop = scroll.scrollTop - px
+        scroll.dispatchEvent(new Event('scroll'))
+        flushFrames(2)
+      })
+    }
+
+    async function scrollDownTo(scroll: HTMLElement, top: number, steps = 1) {
+      const start = scroll.scrollTop
+      for (let step = 1; step <= steps; step++) {
+        await act(async () => {
+          scroll.scrollTop = start + ((top - start) * step) / steps
+          scroll.dispatchEvent(new Event('scroll'))
+        })
+      }
+    }
+
+    it('keeps a 1px jitter inside the zone from re-arming follow mode', async () => {
+      const scroll = await mountAtBottom(true)
+      applyFloatingComposerLayout(scroll)
+      await detachBy(scroll, 30)
+
+      await scrollDownTo(scroll, MAX_SCROLL_TOP - 29)
+      scrollHeight = INITIAL_SCROLL_HEIGHT + 120
+      await act(async () => {
+        render({ isStreaming: true, tailText: 'Answer 29 with more streamed text' })
+        flushFrames(12)
+      })
+      expect(scroll.scrollTop).toBe(MAX_SCROLL_TOP - 29)
+    })
+
+    it('rejoins when a deliberate scroll down stops 20px short of the end during streaming', async () => {
+      const scroll = await mountAtBottom(true)
+      applyFloatingComposerLayout(scroll)
+      await detachBy(scroll, 300)
+
+      // Scroll back down in a few steps and stop 20px short: the last line is
+      // already above the composer, so this reads as "at the bottom".
+      await scrollDownTo(scroll, MAX_SCROLL_TOP - 20, 4)
+      // Re-arming never writes scrollTop under the user's gesture.
+      expect(scroll.scrollTop).toBe(MAX_SCROLL_TOP - 20)
+
+      // The follow loop glides the remaining 20px, then tracks new output.
+      await act(async () => {
+        flushFrames(40)
+      })
+      expect(scroll.scrollTop).toBeCloseTo(MAX_SCROLL_TOP, 0)
+
+      const nextScrollHeight = INITIAL_SCROLL_HEIGHT + 200
+      scrollHeight = nextScrollHeight
+      await act(async () => {
+        render({ isStreaming: true, tailText: 'Answer 29 continued' })
+        flushFrames(40)
+      })
+      expect(scroll.scrollTop).toBeCloseTo(nextScrollHeight - CLIENT_HEIGHT, 0)
+    })
+
+    it('never snaps an idle transcript when a slow scroll drifts into the zone', async () => {
+      const scroll = await mountAtBottom(false)
+      applyFloatingComposerLayout(scroll)
+      await detachBy(scroll, 60)
+
+      // A slow trackpad drift: 1px per event, ending 10px short of the end.
+      const start = scroll.scrollTop
+      for (let top = start + 1; top <= MAX_SCROLL_TOP - 10; top++) {
+        await act(async () => {
+          scroll.scrollTop = top
+          scroll.dispatchEvent(new Event('scroll'))
+        })
+        expect(scroll.scrollTop).toBe(top)
+      }
+
+      // A later layout pass (new turn chrome, a re-render) must not pull the
+      // parked reader down either.
+      await act(async () => {
+        render({ isStreaming: false, tailText: 'Answer 29 settled' })
+        flushFrames(12)
+      })
+      expect(scroll.scrollTop).toBe(MAX_SCROLL_TOP - 10)
+    })
+
+    it('does not rejoin outside the zone, even after scrolling down', async () => {
+      const scroll = await mountAtBottom(true)
+      applyFloatingComposerLayout(scroll)
+      await detachBy(scroll, 300)
+
+      await scrollDownTo(scroll, MAX_SCROLL_TOP - (ZONE_PX + 10), 4)
+      scrollHeight = INITIAL_SCROLL_HEIGHT + 120
+      await act(async () => {
+        render({ isStreaming: true, tailText: 'Answer 29 with more streamed text' })
+        flushFrames(12)
+      })
+      expect(scroll.scrollTop).toBe(MAX_SCROLL_TOP - (ZONE_PX + 10))
+    })
+
+    it('never lets the followed tail trail the scroll end by more than the zone', async () => {
+      const scroll = await mountAtBottom(true)
+      applyFloatingComposerLayout(scroll)
+
+      // A large chunk lays out between two frames of the streaming follow
+      // loop (no re-render of the transcript tail in between).
+      await act(async () => {
+        flushFrames(2)
+      })
+      scrollHeight = INITIAL_SCROLL_HEIGHT + 600
+      await act(async () => {
+        flushFrames(1)
+      })
+      const target = scrollHeight - CLIENT_HEIGHT
+      expect(target - scroll.scrollTop).toBeLessThanOrEqual(ZONE_PX)
+
+      await act(async () => {
+        flushFrames(40)
+      })
+      expect(scroll.scrollTop).toBeCloseTo(target, 0)
+    })
+  })
 })

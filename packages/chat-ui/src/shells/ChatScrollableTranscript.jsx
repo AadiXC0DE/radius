@@ -93,12 +93,17 @@ const CHAT_VIRTUAL_TRAILING_RUNWAY_VIEWPORTS = 1;
 const CHAT_VIRTUAL_IDLE_RUNWAY_VIEWPORTS = 2;
 const CHAT_VIRTUAL_DISCLOSURE_LAYOUT_SETTLE_MS = 650;
 const WORKED_DISCLOSURE_ANCHOR_MS = 250;
-function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderHeight, projectionPlaceholderContentHeight, measurementIdentity, allowOverflow = false, anchorToBottom = false, onDisclosureToggle, onMeasure, children, }) {
+// Matches the largest visible gap between the last line and the composer
+// (MAX_VISUAL_BOTTOM_ZONE_PX is the cap; the fullscreen layout measures ~32).
+const TAIL_URGENT_GROWTH_PX = 32;
+function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderHeight, projectionPlaceholderContentHeight, measurementIdentity, allowOverflow = false, anchorToBottom = false, isTail = false, onDisclosureToggle, onMeasure, children, }) {
     const rowRef = React.useRef(null);
     const measurementRef = React.useRef(null);
     const disclosureLayoutUrgentUntilRef = React.useRef(0);
     const disclosureSettleTimerRef = React.useRef(null);
     const [cullingSuspended, setCullingSuspended] = React.useState(false);
+    const isTailRef = React.useRef(isTail);
+    isTailRef.current = isTail;
     const beginDisclosureTransition = React.useCallback(() => {
         disclosureLayoutUrgentUntilRef.current = Date.now() + CHAT_VIRTUAL_DISCLOSURE_LAYOUT_SETTLE_MS;
         setCullingSuspended(true);
@@ -138,6 +143,17 @@ function ChatVirtualMeasuredRow({ rowKey, reservedHeight, projectionPlaceholderH
                 ?? Math.max(element.offsetHeight, element.getBoundingClientRect().height);
             if (height <= 0)
                 return;
+            // The tail growing past its reservation (a turn ending flushes every
+            // buffered line at once) must be reserved before paint, like a
+            // disclosure: a deferred React commit paints one frame with the new
+            // lines overflowing behind the composer before the follow snap lands.
+            // Ordinary streamed lines fit in the visible gap above the composer and
+            // keep easing; only a jump larger than that gap takes this path.
+            if (!urgent
+                && isTailRef.current
+                && height - row.getBoundingClientRect().height > TAIL_URGENT_GROWTH_PX) {
+                urgent = true;
+            }
             if (urgent) {
                 // Reserve the animated height before paint. The scroll owner applies
                 // the matching correction synchronously, without forcing a React
@@ -2018,13 +2034,41 @@ const MemoizedTurnGroupContent = React.memo(TurnGroupContent, areTurnGroupConten
 // ----------------------------------------------------------------------------
 // Scroll helpers
 // ----------------------------------------------------------------------------
-const REJOIN_FOLLOW_THRESHOLD_PX = 2;
+/** At (or within sub-pixel rounding of) the true scroll end: always rejoin. */
+const HARD_BOTTOM_PX = 2;
+/** Upper bound for the visual-bottom zone, whatever the layout reports. */
+const MAX_VISUAL_BOTTOM_ZONE_PX = 64;
+/**
+ * Downward travel since follow mode broke that counts as a deliberate return
+ * to the bottom. Keeps trackpad jitter (a 1px settle after scrolling up) from
+ * re-arming follow mode while the user is still reading the tail.
+ */
+const REJOIN_MIN_DOWNWARD_TRAVEL_PX = 16;
 function isAtBottom(container) {
     const threshold = 50;
     return container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
 }
-function isAtBottomForRejoin(container) {
-    return container.scrollHeight - container.scrollTop - container.clientHeight <= REJOIN_FOLLOW_THRESHOLD_PX;
+function getDistanceFromBottom(container) {
+    return container.scrollHeight - container.scrollTop - container.clientHeight;
+}
+/**
+ * How far above the true scroll end the transcript still *looks* scrolled to
+ * the bottom. The host reserves `--chat-transcript-bottom-inset` of bottom
+ * padding and, when the composer floats over the transcript, publishes how much
+ * of that padding it covers as `--chat-transcript-bottom-occlusion`. Whatever
+ * padding remains visible is breathing room: anywhere inside it the last line
+ * still sits fully above the composer, so the user reads it as "the bottom".
+ */
+function getVisualBottomZonePx(container) {
+    if (typeof window === 'undefined')
+        return HARD_BOTTOM_PX;
+    const style = window.getComputedStyle(container);
+    const paddingBottom = Number.parseFloat(style.paddingBottom);
+    if (!Number.isFinite(paddingBottom))
+        return HARD_BOTTOM_PX;
+    const occlusion = Number.parseFloat(style.getPropertyValue('--chat-transcript-bottom-occlusion'));
+    const visiblePadding = paddingBottom - (Number.isFinite(occlusion) ? occlusion : 0);
+    return Math.min(MAX_VISUAL_BOTTOM_ZONE_PX, Math.max(HARD_BOTTOM_PX, visiblePadding));
 }
 /**
  * Pin the transcript to its maximum scroll offset without first reading
@@ -2141,6 +2185,8 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const disclosureAnchorTimerRef = React.useRef(null);
     const historyLoadSentinelRef = React.useRef(null);
     const shouldAutoScrollRef = React.useRef(true);
+    /** User-driven downward scroll distance since follow mode last broke. */
+    const downwardTravelSinceDetachRef = React.useRef(0);
     const disclosureAnimationsRef = React.useRef(new Set());
     const isStreamingRef = React.useRef(isStreaming);
     React.useLayoutEffect(() => {
@@ -3111,12 +3157,43 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             if (!isProgrammaticScroll) {
                 pinnedScrollTopRef.current = null;
                 shouldAutoScrollRef.current = false;
+                downwardTravelSinceDetachRef.current = 0;
             }
         }
         else {
             if (isProgrammaticScroll)
                 return;
-            shouldAutoScrollRef.current = isAtBottomForRejoin(container);
+            if (shouldAutoScrollRef.current) {
+                // A user scroll that lands well away from the bottom (scrollbar drag,
+                // keyboard paging, a jump-to-turn) leaves follow mode even though it
+                // moved down.
+                if (getDistanceFromBottom(container) > getVisualBottomZonePx(container)) {
+                    shouldAutoScrollRef.current = false;
+                    downwardTravelSinceDetachRef.current = 0;
+                }
+            }
+            else {
+                // Re-arming is intent-based, measured against what the user sees,
+                // and it never moves the viewport: a scroll write in the middle of a
+                // trackpad gesture reads as the transcript snapping under the finger.
+                // - The true scroll end always re-arms.
+                // - While streaming, the visual-bottom zone (the last line already sits
+                //   fully above the composer) re-arms after a deliberate scroll down,
+                //   not a 1px jitter. The follow loop then glides the rest of the way.
+                // - When idle there is nothing to follow yet, so only the true end
+                //   re-arms; otherwise a later layout pass would snap a reader who
+                //   parked a few pixels short.
+                downwardTravelSinceDetachRef.current += currentScrollTop - prevScrollTop;
+                const distance = getDistanceFromBottom(container);
+                const shouldRejoin = distance <= HARD_BOTTOM_PX
+                    || (isStreamingRef.current
+                        && distance <= getVisualBottomZonePx(container)
+                        && downwardTravelSinceDetachRef.current >= REJOIN_MIN_DOWNWARD_TRAVEL_PX);
+                if (shouldRejoin) {
+                    shouldAutoScrollRef.current = true;
+                    downwardTravelSinceDetachRef.current = 0;
+                }
+            }
         }
         // Keep the anchor fresh while foreground history paging can prepend turns,
         // or while deferred bodies can still change layout. Other steady-state long
@@ -3167,6 +3244,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         }
         pinnedScrollTopRef.current = null;
         shouldAutoScrollRef.current = false;
+        downwardTravelSinceDetachRef.current = 0;
     }, [cancelTranscriptScrollRestore, markVirtualScrollActive]);
     const handlePointerDown = React.useCallback(() => {
         disclosureAnchorRef.current = null;
@@ -3474,7 +3552,10 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 const distance = target - current;
                 if (distance > 0.5) {
                     isAutoScrollingRef.current = true;
-                    container.scrollTop = current + distance * 0.25;
+                    // Ease toward the bottom, but never trail it by more than the
+                    // visual-bottom zone: past that, freshly streamed lines would be
+                    // drawn behind the composer while the easing catches up.
+                    container.scrollTop = Math.max(current + distance * 0.25, target - getVisualBottomZonePx(container));
                     lastProgrammaticScrollTopRef.current = container.scrollTop;
                     requestAnimationFrame(() => {
                         isAutoScrollingRef.current = false;
@@ -3669,7 +3750,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     isLastGroup && (isStreaming || group.userEntry.key === firstUserMessageEntranceKey)} anchorToBottom={shouldRenderVirtualTail
                         && virtualTotalHeight > virtualViewport.height
                         && virtualRowMeasuredHeightByUserKeyRef.current.get(group.userEntry.key)
-                            ?.measurementIdentity === virtualRows[renderedIndex]?.measurementIdentity} onMeasure={handleVirtualRowMeasured} onDisclosureToggle={handleDisclosureToggle}>
+                            ?.measurementIdentity === virtualRows[renderedIndex]?.measurementIdentity} isTail={isLastGroup && shouldRenderVirtualTail} onMeasure={handleVirtualRowMeasured} onDisclosureToggle={handleDisclosureToggle}>
                             {content}
                           </ChatVirtualMeasuredRow>) : (<React.Fragment key={`turn-${group.userEntry.key}`}>
                             {content}
