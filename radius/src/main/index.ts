@@ -5488,7 +5488,11 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
       && !deletingSpaceIds.has(space.id) && !nativeAgentTabOwnership.get(tabId)
     return {
       isCurrent,
-      observeInvalidation: changed => runtime.session.subscribe(changed),
+      observeInvalidation: changed => {
+        const offSession = runtime.session.subscribe(changed)
+        const offAuthorization = runtime.subscribeAuthorization(changed)
+        return () => { offSession(); offAuthorization() }
+      },
       reveal: async (signal, current) => {
         if (!current()) return
         await selectBrowserSpace(activeProfileSpaceWindow(createdWindow), space.id, signal)
