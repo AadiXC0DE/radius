@@ -2,7 +2,37 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { resolveGitHubCliRuntime } from '@main/features/worktrees/github-cli-auth'
-import { parsePullRequestUrl, type InspectorPullRequest, type InspectorWorkspace, type PullRequestIdentity } from '@shared/chat/inspector'
+import { parsePullRequestUrl, type InspectorDiffStats, type InspectorPullRequest, type InspectorReviewSelection, type InspectorWorkspace, type PullRequestIdentity } from '@shared/chat/inspector'
+
+export async function readInspectorReviewStats(
+  projectPath: string, conversationId: string, selection: InspectorReviewSelection,
+): Promise<InspectorDiffStats | null> {
+  const result = selection.mode === 'last-turn'
+    ? await readTurnReview(selection.turnId)
+    : await (await import('../project-git/project-git-background')).enumerateBranchDiffInBackground({
+        projectPath, mode: selection.mode, baseBranch: selection.baseBranch, includeHunkStats: false,
+      })
+  if (!result?.success) return null
+  return result.files.reduce<InspectorDiffStats>((total, file) => ({
+    changedFiles: total.changedFiles + 1,
+    additions: total.additions + file.additions,
+    deletions: total.deletions + file.deletions,
+  }), { changedFiles: 0, additions: 0, deletions: 0 })
+
+  async function readTurnReview(turnId: string | null) {
+    if (!turnId) return null
+    const [{ getChatTurnService }, { enumerateTurnDiff }] = await Promise.all([
+      import('./chat-turn-runtime'),
+      import('../project-git/turn-diff'),
+    ])
+    const turns = await getChatTurnService()
+    return enumerateTurnDiff(projectPath, conversationId, turnId, {
+      getConversationIdForTurn: turnId => turns.getConversationIdForTurn(turnId),
+      getFileChangesForTurn: (turnId, cwd) => turns.getFileChangesForTurn(turnId, cwd),
+      getFileChangeSummariesForTurn: (turnId, cwd) => turns.getFileChangeSummariesForTurn(turnId, cwd),
+    })
+  }
+}
 
 const exec = promisify(execFile)
 const options = { timeout: 15_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true }

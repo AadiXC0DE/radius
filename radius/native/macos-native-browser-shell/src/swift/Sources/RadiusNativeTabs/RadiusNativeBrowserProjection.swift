@@ -80,6 +80,7 @@ enum RadiusNativeBrowserProjection {
         favicons: annotations[Int(tab.webContentsID)]?.favicons ?? [],
         faviconStatus: annotations[Int(tab.webContentsID)]?.faviconStatus,
         agentControlId: annotations[Int(tab.webContentsID)]?.agentControlId,
+        chatInspectorAvailable: annotations[Int(tab.webContentsID)]?.chatInspectorAvailable,
         chatIndicators: annotations[Int(tab.webContentsID)]?.chatIndicators)
     }
     let tabByID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.tabId, $0) })

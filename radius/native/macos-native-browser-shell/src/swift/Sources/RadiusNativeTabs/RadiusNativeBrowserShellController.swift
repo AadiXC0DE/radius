@@ -6335,6 +6335,14 @@ final class RadiusNativeBrowserShellController: NSObject {
           !self.isCommandPending(.focusSplitCell, tabId: tabId) else { return }
         self.emit(.focusSplitCell(tabId: tabId, cellId: cellId))
       }
+      let tab = state.tabs.first(where: { $0.tabId == tabId })
+      let showsInspectorToggle = !state.singlePaneLayout.enabled && tab?.chatInspectorAvailable == true
+      header.onInspectorToggle = showsInspectorToggle ? { [weak self, weak header] in
+        guard let self, let header, self.isAttached, !header.isHiddenOrHasHiddenAncestor,
+          self.state.nativeLayoutRevision == envelope.sourceNativeLayoutRevision,
+          self.hasCurrentPaneTitle(cellID: cellId, tabID: tabId) else { return }
+        self.emit(.tabCommand(tabId: tabId, command: .openChatInspector, value: "toggle"))
+      } : nil
       header.onAction = { [weak self, weak header] action in
         guard let self, let header, self.isAttached, !header.isHiddenOrHasHiddenAncestor,
           (action == .close || self.state.nativeRevision == envelope.sourceNativeRevision),
@@ -6383,12 +6391,13 @@ final class RadiusNativeBrowserShellController: NSObject {
       header.setPageAppearance(pageAppearance)
       browserCardChromeView.setHeaderAppearance(pageAppearance,
         key: RadiusNativeURLBarTarget(tabID: tabId, cellID: cellId).identity, animated: false)
-      header.update(tab: state.tabs.first(where: { $0.tabId == tabId }), cellId: cellId,
+      header.update(tab: tab, cellId: cellId,
         dark: state.dark || context.presentation.siteActionPrivateBrowsing,
         splitEnabled: state.nativeSplitControlEnabled && context.presentation.splitActionVisible && context.presentation.splitActionEnabled
           && !isCommandPending(.splitMenuCommand, tabId: tabId),
         closeEnabled: context.presentation.closeSplitVisible && context.presentation.closeSplitEnabled
-          && !isCommandPending(.closeSplitCell, tabId: tabId))
+          && !isCommandPending(.closeSplitCell, tabId: tabId),
+        showsInspectorToggle: showsInspectorToggle)
       let closeLabel = state.singlePaneLayout.enabled ? "Close Tab" : "Close Split"
       header.closeButton.toolTip = closeLabel
       header.closeButton.setAccessibilityLabel(closeLabel)

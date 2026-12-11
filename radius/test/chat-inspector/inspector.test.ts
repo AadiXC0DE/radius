@@ -26,15 +26,18 @@ test('Codex native home follows the thread, not the active account or process en
 })
 
 test('native inspector click survives lazy page activation and stays conversation-scoped', () => {
-  requestChatInspectorOpen('lazy')
-  let opened = 0; let other = 0
+  requestChatInspectorOpen('lazy', 'toggle')
+  const targets: string[] = []
+  let other = 0
   const releaseOther = subscribeChatInspectorOpen('other', () => other++)
-  const release = subscribeChatInspectorOpen('lazy', () => opened++)
-  assert.equal(opened, 1); assert.equal(other, 0)
-  requestChatInspectorOpen('lazy'); assert.equal(opened, 2)
+  const release = subscribeChatInspectorOpen('lazy', target => targets.push(target))
+  assert.deepEqual(targets, ['toggle'])
+  assert.equal(other, 0)
+  requestChatInspectorOpen('lazy')
+  assert.deepEqual(targets, ['toggle', 'panel'])
   release()
-  const releaseAgain = subscribeChatInspectorOpen('lazy', () => opened++)
-  assert.equal(opened, 2, 'consumed clicks do not replay')
+  const releaseAgain = subscribeChatInspectorOpen('lazy', target => targets.push(target))
+  assert.equal(targets.length, 2, 'consumed clicks do not replay')
   releaseAgain(); releaseOther()
 })
 
@@ -87,8 +90,8 @@ test('primary PR matches head repository, not just branch name or reference orde
   assert.equal(selectPrimaryPullRequest([other, pr()], workspace, null), identity.key)
   assert.equal(selectPrimaryPullRequest([other, pr()], workspace, 'other'), 'other')
   assert.equal(selectPrimaryPullRequest([other, pr({ key: 'third', headRepository: 'github.com/third/project' })], workspace, null), null)
-  const badge = chatTabIndicators({ conversationId: 'c', workspace, attachments: [], pullRequests: [pr({ stale: true })], primaryPullRequestKey: identity.key, updatedAt: 1 })
-  assert.equal(badge.worktree, true); assert.equal(badge.pullRequest, 'unknown')
+  const badge = chatTabIndicators({ conversationId: 'c', workspace, attachments: [], pullRequests: [pr({ state: 'draft', stale: true })], primaryPullRequestKey: identity.key, updatedAt: 1 })
+  assert.equal(badge.worktree, true); assert.equal(badge.pullRequest, 'unknown'); assert.equal(badge.pullRequestState, 'draft')
 })
 
 test('cache single-flight, freshness and rate-limit backoff', async () => {
@@ -131,7 +134,11 @@ test('end-to-end: discovery, primary badge, persistent detach, stale state and s
   const f = serviceFixture()
   try {
     const first = await f.service.request({ action: 'get', conversationId: 'chat' })
-    assert.equal(first.attachments.length, 1); assert.equal(chatTabIndicators(first).pullRequest, 'ready')
+    assert.equal(first.attachments.length, 0)
+    assert.equal(first.discoveredPullRequests?.[0]?.key, identity.key)
+    assert.equal(chatTabIndicators(first).pullRequest, 'ready')
+    const attached = await f.service.request({ action: 'attach', conversationId: 'chat', kind: 'pull_request', target: identity.url })
+    assert.deepEqual(attached.pullRequests.map(pr => pr.key), [identity.key])
     await f.service.request({ action: 'get', conversationId: 'second' })
     assert.equal(f.requests(), 1, 'both chats share one PR read')
     f.fail()
@@ -141,7 +148,7 @@ test('end-to-end: discovery, primary badge, persistent detach, stale state and s
     assert.equal(detached.attachments.length, 0)
     const refreshed = await f.service.request({ action: 'get', conversationId: 'chat', refresh: true })
     assert.equal(refreshed.pullRequests.length, 0, 'discovery must not undo an explicit detach')
-    assert.equal(f.store.list('second').length, 1)
+    assert.equal(f.store.list('second').length, 0)
     const reopenedStore = new InspectorAttachmentStore(f.db)
     assert.deepEqual(reopenedStore.preferences('chat').dismissed, [identity.key])
     await f.service.deleteConversation('chat'); assert.deepEqual(reopenedStore.preferences('chat').dismissed, [])

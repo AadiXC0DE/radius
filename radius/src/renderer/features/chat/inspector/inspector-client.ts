@@ -1,5 +1,5 @@
 import * as React from 'react'
-import type { ChatInspectorApi, ChatInspectorRequest, ChatInspectorSnapshot } from '@shared/chat/inspector'
+import type { ChatInspectorApi, ChatInspectorRequest, ChatInspectorSnapshot, InspectorReviewSelection } from '@shared/chat/inspector'
 
 export const readHostChatInspector: ChatInspectorApi = request => window.browserShell.chatInspector(request)
 export interface InspectorClientState { snapshot: ChatInspectorSnapshot | null; error: string | null; loading: boolean }
@@ -21,10 +21,10 @@ export function refreshChatInspector(api: ChatInspectorApi, conversationId: stri
   }
 }
 
-export function inspectorClient(api: ChatInspectorApi, conversationId: string, workspacePath?: string | null) {
+export function inspectorClient(api: ChatInspectorApi, conversationId: string, workspacePath?: string | null, review?: InspectorReviewSelection) {
   let entries = clients.get(api)
   if (!entries) { entries = new Map(); clients.set(api, entries) }
-  const key = JSON.stringify([conversationId, workspacePath ?? null])
+  const key = JSON.stringify([conversationId, workspacePath ?? null, review ?? null])
   let entry = entries.get(key)
   if (!entry) {
     // Keep idle entries briefly in this bounded registry. StrictMode resubscribes
@@ -41,11 +41,20 @@ export function inspectorClient(api: ChatInspectorApi, conversationId: string, w
   const refresh = (force = false): Promise<void> => {
     if (current.pending) return current.pending
     publish({ ...current.state, loading: true })
-    current.pending = api({ action: 'get', conversationId, workspacePath, refresh: force }).then(snapshot => {
+    current.pending = api({ action: 'get', conversationId, workspacePath, review, refresh: force }).then(snapshot => {
       publish({ snapshot, error: null, loading: false })
-    }).catch(error => publish({ ...current.state,
-      snapshot: current.state.snapshot ? { ...current.state.snapshot, pullRequests: current.state.snapshot.pullRequests.map(pr => ({ ...pr, stale: true })) } : null,
-      loading: false, error: error instanceof Error ? error.message : 'Could not load chat details.' }))
+    }).catch(error => {
+      const snapshot = current.state.snapshot
+      publish({
+        snapshot: snapshot ? {
+          ...snapshot,
+          pullRequests: snapshot.pullRequests.map(pr => ({ ...pr, stale: true })),
+          discoveredPullRequests: snapshot.discoveredPullRequests?.map(pr => ({ ...pr, stale: true })),
+        } : null,
+        loading: false,
+        error: error instanceof Error ? error.message : 'Could not load chat details.',
+      })
+    })
       .finally(() => { current.pending = undefined })
     return current.pending
   }
@@ -75,14 +84,14 @@ export function inspectorClient(api: ChatInspectorApi, conversationId: string, w
     async mutate(action: Omit<Extract<ChatInspectorRequest, { action: 'attach' }>, 'conversationId'> | Omit<Extract<ChatInspectorRequest, { action: 'detach' }>, 'conversationId'> | Omit<Extract<ChatInspectorRequest, { action: 'primary' }>, 'conversationId'>) {
       // Drain reads first so a stale response cannot resurrect a removed attachment.
       await current.pending
-      const snapshot = await api({ ...action, conversationId, workspacePath })
+      const snapshot = await api({ ...action, conversationId, workspacePath, review })
       publish({ snapshot, loading: false, error: null })
       refreshChatInspector(api, conversationId, current)
     },
   }
 }
 
-export function useChatInspector(api: ChatInspectorApi, conversationId: string, workspacePath?: string | null) {
-  const client = React.useMemo(() => inspectorClient(api, conversationId, workspacePath), [api, conversationId, workspacePath])
+export function useChatInspector(api: ChatInspectorApi, conversationId: string, workspacePath?: string | null, review?: InspectorReviewSelection) {
+  const client = React.useMemo(() => inspectorClient(api, conversationId, workspacePath, review), [api, conversationId, workspacePath, review])
   return { ...React.useSyncExternalStore(client.subscribe, client.getSnapshot, client.getSnapshot), client }
 }

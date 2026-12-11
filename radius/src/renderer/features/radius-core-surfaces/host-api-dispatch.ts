@@ -1160,7 +1160,7 @@ export function subscribeRadiusCoreBrowserShellPath(
   if (agentSubscriptionPaths.has(path) || chatSubscriptionPaths.has(path)) {
     if (path === 'agent.inspectorOpen') {
       const conversationId = requireChatConversationId(path, scope)
-      return subscribeChatInspectorOpen(conversationId, () => emit({ conversationId }))
+      return subscribeChatInspectorOpen(conversationId, (target) => emit({ conversationId, target }))
     }
     if (path === 'agent.onChanged') return () => {}
     if (path === 'agent.backgroundTasksChanged') {

@@ -710,11 +710,14 @@ function sanitizeChatIndicators(value: unknown): ChatTabIndicators | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const input = value as Record<string, unknown>
   const status = input.pullRequest
+  const state = input.pullRequestState
   return {
     worktree: input.worktree === true,
     pullRequest: status == null ? null
       : typeof status === 'string' && Object.hasOwn(CHAT_PR_INDICATORS, status)
         ? status as PullRequestIndicator : 'unknown',
+    ...(status != null && (state === 'open' || state === 'draft' || state === 'merged' || state === 'closed')
+      ? { pullRequestState: state } : {}),
     pullRequestCount: typeof input.pullRequestCount === 'number' && Number.isSafeInteger(input.pullRequestCount)
       ? Math.min(1_000, Math.max(0, input.pullRequestCount)) : 0,
     tooltip: typeof input.tooltip === 'string' ? input.tooltip.slice(0, 2_000) : '',
@@ -743,6 +746,7 @@ export function sanitizeNativeBrowserShellState(value: unknown): NativeBrowserSh
             canGoForward: Boolean(tab?.canGoForward),
             audible: Boolean(tab?.audible),
             muted: Boolean(tab?.muted),
+            ...(tab?.chatInspectorAvailable === true ? { chatInspectorAvailable: true } : {}),
             ...(chatIndicators ? { chatIndicators } : {}),
             ...(typeof tab?.agentControlId === 'string' && tab.agentControlId.length <= 1_000
               ? { agentControlId: tab.agentControlId } : {}),

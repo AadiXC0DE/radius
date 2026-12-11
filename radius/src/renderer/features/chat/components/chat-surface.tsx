@@ -595,13 +595,13 @@ export function ChatSurfaceCore({
             const { conversationId, workspacePath, onOpenLink } = controller.toolHost
             if (!conversationId || !controller.inspector) return null
             return <ChatInspector key={conversationId} {...controller.inspector} conversationId={conversationId}
-              workspacePath={workspacePath} agents={agents} onOpenSubagent={onOpenSubagent} isStreaming={controller.toolHost.isStreaming}
+              workspacePath={workspacePath} reviewTabs={controller.toolHost.browserTabs} agents={agents} onOpenSubagent={onOpenSubagent} isStreaming={controller.toolHost.isStreaming}
               onOpenTarget={async target => {
                 const resolved = resolveChatLinkNavigationTarget(target, { workspacePath })
                 if (!resolved || !onOpenLink) throw new Error('This attachment cannot be opened here.')
                 await onOpenLink(resolved)
-              }} onOpenChanges={workspacePath && onOpenLink ? () => {
-                void onOpenLink({ kind: 'internal-split', url: buildRadiusCoreProjectGitDiffPageUrl({ projectPath: workspacePath, conversationId }) })
+              }} onOpenChanges={onOpenLink ? (projectPath, review) => {
+                void onOpenLink({ kind: 'internal-split', url: buildRadiusCoreProjectGitDiffPageUrl({ ...review, projectPath, conversationId, initialFilePath: null }) })
               } : undefined} />
           } : undefined}
           onOpen={(threadId, name) => {
@@ -647,7 +647,7 @@ export interface ChatSurfaceController {
   fadeOutContent: boolean
   inputContent: React.ReactNode
   subagents?: Pick<SubagentWorkspaceProps, 'runs' | 'read'>
-  inspector?: Pick<ChatInspectorProps, 'api' | 'plan' | 'backgroundTasks' | 'sources'>
+  inspector?: Pick<ChatInspectorProps, 'api' | 'chatTitle' | 'inSplitPane' | 'plan' | 'backgroundTasks' | 'sources'>
   toolHost: {
     conversationId?: string
     onVisualizationFollowUp?: (prompt: string) => void | Promise<unknown>
@@ -787,14 +787,9 @@ function ShellChatSurfaceControllerHost({
     })),
     [backgroundTasks],
   )
-  const backgroundTasksContent = backgroundTaskEntries.length > 0 ? (
-    <div className="px-2 pb-1">
-      <BackgroundTasksStrip
-        tasks={backgroundTaskEntries}
-        onStopTask={handleStopBackgroundTask}
-      />
-    </div>
-  ) : null
+  const backgroundTasksContent = backgroundTaskEntries.length > 0
+    ? <BackgroundTasksStrip tasks={backgroundTaskEntries} onStopTask={handleStopBackgroundTask} presentation="inline" />
+    : null
   // How many extra earlier turns the user has chosen to reveal beyond the
   // foreground render window. Reset whenever the active conversation changes.
   const [revealedEarlierTurnsState, setRevealedEarlierTurnsState] = React.useState(() => ({
@@ -1263,12 +1258,8 @@ function ShellChatSurfaceControllerHost({
     [activePlanTurn?.turnId, activePlanTurn?.turnIndex, displayedAgentRuns, session.planProgress],
   )
   const displayedTranscriptAgentRuns = planProgressState.transcriptAgentRuns
-  const composerActivityContent = planProgressState.activePlan || backgroundTasksContent
-    ? (
-        <PlanProgressActivity plan={planProgressState.activePlan}>
-          {backgroundTasksContent}
-        </PlanProgressActivity>
-      )
+  const composerActivityContent = planProgressState.activePlan
+    ? <PlanProgressActivity plan={planProgressState.activePlan} />
     : null
   const latestDisplayedAgentRun = displayedAgentRuns[displayedAgentRuns.length - 1]
   const previousReviewSurfaceDebugKeyRef = React.useRef<string | null>(null)
@@ -1490,7 +1481,7 @@ function ShellChatSurfaceControllerHost({
               />
             ),
         subagents: { runs: transcriptAgentRuns, read: readBrowserShellSubagents },
-        inspector: { api: readHostChatInspector, plan: planProgressState.activePlan, backgroundTasks: backgroundTasksContent, sources: citationSources },
+        inspector: { api: readHostChatInspector, chatTitle: activeConversation.conversation.label, plan: planProgressState.activePlan, backgroundTasks: backgroundTasksContent, sources: citationSources },
         toolHost: {
           conversationId: activeConversation.conversation.id,
           onVisualizationFollowUp: async prompt => {

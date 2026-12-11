@@ -1,3 +1,5 @@
+import type { ProjectGitDiffMode } from '@shared/project-git/contracts'
+
 /** Durable task context, not composer attachments or browser-tab authority. */
 export const CHAT_INSPECTOR_CHANNEL = 'browser-shell:chat.inspector'
 export type PullRequestState = 'open' | 'draft' | 'merged' | 'closed'
@@ -48,11 +50,19 @@ export interface InspectorWorkspace {
   additions: number
   deletions: number
 }
+export type InspectorReviewSelection =
+  | { mode: ProjectGitDiffMode; baseBranch?: string | null }
+  | { mode: 'last-turn'; turnId: string | null }
+
+export type InspectorDiffStats = Pick<InspectorWorkspace, 'changedFiles' | 'additions' | 'deletions'>
+
 export interface ChatInspectorSnapshot {
   conversationId: string
   workspace: InspectorWorkspace | null
   attachments: InspectorAttachment[]
   pullRequests: InspectorPullRequest[]
+  discoveredPullRequests?: InspectorPullRequest[]
+  reviewStats?: InspectorDiffStats | null
   primaryPullRequestKey: string | null
   updatedAt: number
   error?: string
@@ -60,6 +70,7 @@ export interface ChatInspectorSnapshot {
 export type ChatInspectorRequest = {
   conversationId: string
   workspacePath?: string | null
+  review?: InspectorReviewSelection
 } & (
   | { action: 'get'; refresh?: boolean }
   | { action: 'attach'; kind: InspectorAttachmentKind; target: string; label?: string }
@@ -70,6 +81,7 @@ export type ChatInspectorApi = (request: ChatInspectorRequest) => Promise<ChatIn
 export interface ChatTabIndicators {
   worktree: boolean
   pullRequest: PullRequestIndicator | null
+  pullRequestState?: PullRequestState
   pullRequestCount: number
   tooltip: string
 }
@@ -126,13 +138,16 @@ export function selectPrimaryPullRequest(prs: InspectorPullRequest[], workspace:
 }
 
 export function chatTabIndicators(snapshot: ChatInspectorSnapshot): ChatTabIndicators {
-  const pr = snapshot.pullRequests.find(pr => pr.key === snapshot.primaryPullRequestKey)
+  const prs = [...snapshot.pullRequests, ...(snapshot.discoveredPullRequests ?? [])]
+  const primaryKey = selectPrimaryPullRequest(prs, snapshot.workspace, snapshot.primaryPullRequestKey)
+  const pr = prs.find(pr => pr.key === primaryKey)
   return {
     worktree: snapshot.workspace?.isWorktree ?? false,
-    pullRequest: pr ? pullRequestIndicator(pr) : snapshot.pullRequests.length ? 'unknown' : null,
-    pullRequestCount: snapshot.pullRequests.length,
+    pullRequest: pr ? pullRequestIndicator(pr) : prs.length ? 'unknown' : null,
+    ...(pr ? { pullRequestState: pr.state } : {}),
+    pullRequestCount: prs.length,
     tooltip: [snapshot.workspace?.isWorktree ? `Worktree · ${snapshot.workspace.branch ?? 'Detached HEAD'}` : null,
-      pr ? `#${pr.number} ${pr.title}\n${pullRequestStatusLabel(pr)}` : snapshot.pullRequests.length ? `${snapshot.pullRequests.length} attached pull requests` : null,
+      pr ? `#${pr.number} ${pr.title}\n${pullRequestStatusLabel(pr)}` : prs.length ? `${prs.length} pull requests` : null,
       snapshot.error].filter(Boolean).join('\n'),
   }
 }

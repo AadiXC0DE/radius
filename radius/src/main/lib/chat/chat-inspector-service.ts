@@ -1,11 +1,11 @@
 import path from 'node:path'
 import { realpath } from 'node:fs/promises'
-import { chatTabIndicators, parsePullRequestUrl, selectPrimaryPullRequest, type ChatInspectorRequest, type ChatInspectorSnapshot, type InspectorAttachment, type InspectorPullRequest, type InspectorWorkspace, type PullRequestIdentity } from '@shared/chat/inspector'
+import { chatTabIndicators, parsePullRequestUrl, selectPrimaryPullRequest, type ChatInspectorRequest, type ChatInspectorSnapshot, type InspectorAttachment, type InspectorPullRequest, type InspectorReviewSelection, type InspectorWorkspace, type PullRequestIdentity } from '@shared/chat/inspector'
 import type { InspectorAttachmentState, InspectorOwedChange } from './inspector-attachments'
 import { chatStorage } from './chat-storage-runtime'
 import { getCodexBridgeThreadStore } from '../codex/thread-map'
 import { CodexInspectorAttachments } from '../codex/inspector-attachments'
-import { discoverBranchPullRequests, readInspectorPullRequest, readInspectorWorkspace } from './inspector-git'
+import { discoverBranchPullRequests, readInspectorPullRequest, readInspectorReviewStats, readInspectorWorkspace } from './inspector-git'
 
 type CacheEntry<T> = { value?: T; expires: number; pending?: Promise<T>; failures: number; error?: unknown }
 /** Cross-window, cross-card single-flight reads. Failures preserve data but remove readiness. */
@@ -64,6 +64,7 @@ export interface ChatInspectorDependencies {
   runsElsewhere: (conversationId: string) => boolean
   projectPath: (conversationId: string) => string | null | Promise<string | null>
   readWorkspace: typeof readInspectorWorkspace
+  readReviewStats: typeof readInspectorReviewStats
   discover: typeof discoverBranchPullRequests
   readPullRequest: typeof readInspectorPullRequest
 }
@@ -83,7 +84,7 @@ export class ChatInspectorService {
       threadId: id => getCodexBridgeThreadStore().getCodexThreadId(id),
       runsElsewhere: id => getCodexBridgeThreadStore().getLocation(id) !== null,
       projectPath: async id => (await chatStorage.lookupConversation(id))?.projectPath ?? null,
-      readWorkspace: readInspectorWorkspace, discover: discoverBranchPullRequests, readPullRequest: readInspectorPullRequest, ...overrides }
+      readWorkspace: readInspectorWorkspace, readReviewStats: readInspectorReviewStats, discover: discoverBranchPullRequests, readPullRequest: readInspectorPullRequest, ...overrides }
   }
   private readonly workspace = new InspectorReadCache<InspectorWorkspace | null>(10_000)
   private readonly discovery = new InspectorReadCache<PullRequestIdentity[]>(60_000)
@@ -116,8 +117,10 @@ export class ChatInspectorService {
     const id = request.conversationId
     const cwd = (await this.dependencies.projectPath(id)) ?? request.workspacePath ?? null
     if (cwd !== null && (typeof cwd !== 'string' || !path.isAbsolute(cwd))) throw new Error('Invalid workspace path.')
-    const key = `${id}\0${cwd ?? ''}`
-    const prior = this.snapshots.get(key)
+    const review = normalizeReviewSelection(request.review)
+    const key = JSON.stringify([cwd, review])
+    const snapshotKey = `${id}\0${key}`
+    const prior = this.snapshots.get(snapshotKey)
     const conversationThreadId = this.dependencies.threadId(id)
     // A thread on another Mac keeps its native metadata there, out of reach of
     // this Mac's Codex home. Until it is back, the conversation's own copy is
@@ -152,8 +155,7 @@ export class ChatInspectorService {
           for (const attachment of gone) await this.codex.remove(threadId, attachment)
           if (gone.length) native = [...await this.codex.list(threadId)]
         } else if (synced === threadId) {
-          // A PR removed in the native client must stay removed: without this,
-          // discovery below finds it missing and attaches it again.
+          // Retain the native removal in the local preferences and clear its primary badge.
           const kept = new Set(native.flatMap(a => a.kind === 'pull_request' ? [parsePullRequestUrl(a.target)?.key] : []))
           const removed = attachments.flatMap(a => { const key = a.kind === 'pull_request' ? parsePullRequestUrl(a.target)?.key : undefined; return key && !kept.has(key) ? [key] : [] })
           if (removed.length) {
@@ -193,27 +195,29 @@ export class ChatInspectorService {
     if (request.action !== 'get') {
       await this.store.setPreferences(id, prefs.primary, prefs.dismissed)
       // Another surface may read this chat without the panel's workspace path.
-      for (const other of this.snapshots.keys()) if (other !== key && other.startsWith(`${id}\0`)) this.snapshots.delete(other)
+      for (const other of this.snapshots.keys()) if (other !== snapshotKey && other.startsWith(`${id}\0`)) this.snapshots.delete(other)
     }
     const errors = metadataError ? [metadataError] : []
     let workspace: InspectorWorkspace | null = null
     try { workspace = await this.workspace.read(cwd ?? '', () => this.bounded(() => this.dependencies.readWorkspace(cwd)), request.action === 'get' && request.refresh) }
     catch { errors.push('Local Git status unavailable.') }
-    if (workspace && !metadataError) {
+    const attachedIdentities = new Map(attachments.flatMap(attachment => {
+      const pr = attachment.kind === 'pull_request' ? parsePullRequestUrl(attachment.target) : null
+      return pr ? [[pr.key, pr] as const] : []
+    }))
+    let discovered: PullRequestIdentity[] = []
+    if (workspace) {
       const currentWorkspace = workspace
       try {
-        const discovered = await this.discovery.read(`${workspace.path}\0${workspace.branch}\0${workspace.headSha}`, () => this.bounded(() => this.dependencies.discover(currentWorkspace)))
-        for (const pr of discovered) {
-          if (prefs.dismissed.includes(pr.key) || attachments.some(a => a.kind === 'pull_request' && parsePullRequestUrl(a.target)?.key === pr.key)) continue
-          const attachment: InspectorAttachment = { kind: 'pull_request', key: pr.key, target: pr.url, label: `PR #${pr.number}`, createdAt: Date.now() }
-          if (threadId) await this.codex.add(threadId, attachment)
-          attachments.push(attachment)
-          await this.store.saveSnapshot(id, attachments, marker, owing ? {} : undefined)
-        }
+        discovered = await this.discovery.read(`${workspace.path}\0${workspace.branch}\0${workspace.headSha}`,
+          () => this.bounded(() => this.dependencies.discover(currentWorkspace)))
       } catch (error) { errors.push(errorMessage(error)) }
     }
-    const identities = new Map(attachments.filter(a => a.kind === 'pull_request').flatMap(a => { const pr = parsePullRequestUrl(a.target); return pr ? [[pr.key, pr] as const] : [] }))
-    const pullRequests = await Promise.all([...identities.values()].map(identity => {
+    const identities = new Map([...discovered.map(pr => [pr.key, pr] as const), ...attachedIdentities])
+    const reviewStats = review && workspace
+      ? this.bounded(() => this.dependencies.readReviewStats(workspace.path, id, review)).catch(() => null)
+      : null
+    const allPullRequests = await Promise.all([...identities.values()].map(identity => {
       let cache = this.prCache.get(identity.key)
       if (!cache) {
         cache = new InspectorReadCache<InspectorPullRequest>(30_000, (prior, error) => ({ ...(prior ?? unavailablePullRequest(identity, error)), stale: true, error: errorMessage(error) }))
@@ -225,12 +229,15 @@ export class ChatInspectorService {
       return cache.read(identity.key, () => this.bounded(() => this.dependencies.readPullRequest(identity)),
         (request.action === 'get' && request.refresh) || (headChanged && prior !== undefined))
     }))
-    const value: ChatInspectorSnapshot = { conversationId: id, workspace, attachments, pullRequests,
+    const pullRequests = allPullRequests.filter(pr => attachedIdentities.has(pr.key))
+    const discoveredPullRequests = allPullRequests.filter(pr => !attachedIdentities.has(pr.key))
+    const value: ChatInspectorSnapshot = { conversationId: id, workspace, attachments, pullRequests, discoveredPullRequests,
+      ...(review ? { reviewStats: await reviewStats } : {}),
       primaryPullRequestKey: selectPrimaryPullRequest(pullRequests, workspace, prefs.primary), updatedAt: Date.now(),
       ...(errors.length ? { error: [...new Set(errors)].join(' ') } : {}) }
     const oldest = this.snapshots.keys().next().value
     if (this.snapshots.size >= 256 && oldest !== undefined) this.snapshots.delete(oldest)
-    this.snapshots.set(key, { value, expires: Date.now() + 10_000, threadId })
+    this.snapshots.set(snapshotKey, { value, expires: Date.now() + 10_000, threadId })
     return value
   }
   close(): void { this.codex.close() }
@@ -239,6 +246,16 @@ export class ChatInspectorService {
       await this.store.deleteConversation(id)
       for (const key of this.snapshots.keys()) if (key.startsWith(`${id}\0`)) this.snapshots.delete(key)
     })
+  }
+}
+
+function normalizeReviewSelection(review: InspectorReviewSelection | undefined): InspectorReviewSelection | null {
+  switch (review?.mode) {
+    case 'branch': return { mode: 'branch', baseBranch: typeof review.baseBranch === 'string' ? review.baseBranch.trim().slice(0, 512) || null : null }
+    case 'staged': return { mode: 'staged' }
+    case 'unstaged': return { mode: 'unstaged' }
+    case 'last-turn': return { mode: 'last-turn', turnId: typeof review.turnId === 'string' ? review.turnId.trim().slice(0, 512) || null : null }
+    default: return null
   }
 }
 

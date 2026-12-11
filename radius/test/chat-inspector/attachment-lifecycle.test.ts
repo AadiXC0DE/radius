@@ -144,11 +144,15 @@ test('a pull request detached in the native Codex client is not attached again b
       headSha: 'head', baseSha: 'base', headBranch: 'feature', baseBranch: 'main', headRepository: 'github.com/example/project', additions: 1, deletions: 0, changedFiles: 1, fetchedAt: 1, stale: false }) as never })
   try {
     const discovered = await service.request({ action: 'get', conversationId: 'chat' })
-    assert.equal(discovered.pullRequests.length, 1)
+    assert.equal(discovered.pullRequests.length, 0)
+    assert.deepEqual(discovered.discoveredPullRequests?.map(pr => pr.key), [key])
+    assert.equal(f.threads.get('thread')?.length ?? 0, 0)
+    await service.request({ action: 'attach', conversationId: 'chat', kind: 'pull_request', target: url })
     await service.request({ action: 'primary', conversationId: 'chat', key })
     f.threads.set('thread', []) // Detached in the native client, outside Radius.
     const after = await service.request({ action: 'get', conversationId: 'chat', refresh: true })
     assert.equal(after.pullRequests.length, 0)
+    assert.deepEqual(after.discoveredPullRequests?.map(pr => pr.key), [key])
     assert.equal(f.threads.get('thread')?.length, 0, 'discovery leaves the native list as the person left it')
     assert.deepEqual(f.store.preferences('chat'), { primary: null, dismissed: [key] })
     // Attaching it again by hand is still the person's choice.

@@ -8,11 +8,18 @@ public enum RadiusNativeTabFaviconStatus: String, Codable, Sendable {
 public struct RadiusNativeChatIndicators: Codable, Equatable, Sendable {
   public let worktree: Bool
   public let pullRequest: String?
+  public let pullRequestState: String?
   public let pullRequestCount: Int
   public let tooltip: String
-  public init(worktree: Bool, pullRequest: String? = nil, pullRequestCount: Int = 0, tooltip: String = "") {
-    self.worktree = worktree; self.pullRequest = pullRequest
-    self.pullRequestCount = pullRequestCount; self.tooltip = tooltip
+  public init(
+    worktree: Bool, pullRequest: String? = nil, pullRequestState: String? = nil,
+    pullRequestCount: Int = 0, tooltip: String = ""
+  ) {
+    self.worktree = worktree
+    self.pullRequest = pullRequest
+    self.pullRequestState = pullRequestState
+    self.pullRequestCount = pullRequestCount
+    self.tooltip = tooltip
   }
 }
 
@@ -32,6 +39,7 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
   public let favicons: [String]
   public let agentControlId: String?
   public let faviconStatus: RadiusNativeTabFaviconStatus?
+  public let chatInspectorAvailable: Bool?
   public let chatIndicators: RadiusNativeChatIndicators?
 
   public init(
@@ -48,6 +56,7 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     favicons: [String] = [],
     faviconStatus: RadiusNativeTabFaviconStatus? = nil,
     agentControlId: String? = nil,
+    chatInspectorAvailable: Bool? = nil,
     chatIndicators: RadiusNativeChatIndicators? = nil
   ) {
     self.tabId = tabId
@@ -63,6 +72,7 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     self.favicons = favicons
     self.faviconStatus = faviconStatus
     self.agentControlId = agentControlId
+    self.chatInspectorAvailable = chatInspectorAvailable
     self.chatIndicators = chatIndicators
   }
 
@@ -80,6 +90,7 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     case favicons
     case faviconStatus
     case agentControlId
+    case chatInspectorAvailable
     case chatIndicators
   }
 
@@ -98,6 +109,7 @@ public struct RadiusNativeTab: Codable, Equatable, Identifiable, Sendable {
     favicons = try values.decodeIfPresent([String].self, forKey: .favicons) ?? []
     agentControlId = try values.decodeIfPresent(String.self, forKey: .agentControlId)
     faviconStatus = try values.decodeIfPresent(RadiusNativeTabFaviconStatus.self, forKey: .faviconStatus)
+    chatInspectorAvailable = try values.decodeIfPresent(Bool.self, forKey: .chatInspectorAvailable)
     chatIndicators = try values.decodeIfPresent(RadiusNativeChatIndicators.self, forKey: .chatIndicators)
   }
 }

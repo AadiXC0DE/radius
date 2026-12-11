@@ -730,7 +730,7 @@ export async function dispatchNativeBrowserShellIntent({
           const conversationId = parseChatPageUrl(actions.tabs[tabIndex].url)
           if (!conversationId) return rejected('This tab is not a chat.')
           await actions.setActiveTab(intent.tabId, { forceFocus: true })
-          requestChatInspectorOpen(conversationId)
+          requestChatInspectorOpen(conversationId, intent.value === 'toggle' ? 'toggle' : 'panel')
           return accepted()
         }
         case 'pin':

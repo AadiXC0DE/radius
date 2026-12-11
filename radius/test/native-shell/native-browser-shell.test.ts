@@ -21,7 +21,6 @@ import {
   NATIVE_BROWSER_SHELL_PROTOCOL_VERSION,
   type NativeBrowserShellGeometry,
   type NativeBrowserShellIntent,
-  type NativeBrowserShellGeometry,
 } from '../../src/shared/native-shell/contracts.ts'
 
 test('pending group naming reaches the native projection without changing emoji-only names', () => {
@@ -152,6 +151,9 @@ test('chat indicator validation rejects malformed containers and bounds native f
     worktree: false, pullRequest: 'unknown', pullRequestCount: 0, tooltip: '',
   })
   assert.deepEqual(sanitize({ worktree: true }), { worktree: true, pullRequest: null, pullRequestCount: 0, tooltip: '' })
+  assert.equal(sanitize({ pullRequest: 'unknown', pullRequestState: 'draft' })?.pullRequestState, 'draft')
+  assert.equal(sanitize({ pullRequest: 'unknown', pullRequestState: 'ready' })?.pullRequestState, undefined)
+  assert.equal(sanitize({ pullRequestState: 'draft' })?.pullRequestState, undefined)
   for (const count of [NaN, Infinity, 1.5, '2']) assert.equal(sanitize({ pullRequestCount: count })?.pullRequestCount, 0)
   assert.equal(sanitize({ pullRequestCount: Number.MAX_SAFE_INTEGER })?.pullRequestCount, 1_000)
   assert.equal(sanitize({ tooltip: 'a'.repeat(4_000) })?.tooltip.length, 2_000)
@@ -1135,8 +1137,6 @@ test('native main renderer geometry reserves AppKit sidebar space without a DOM 
     toolbarFrame: null,
     addressBarFrame: null,
     omniboxActivationFrame: null,
-    splitControlFrame: null,
-    tearOutTargetLayout: null,
     bookmarksFrame: null,
     splitControlFrame: null,
     tearOutTargetLayout: null,
