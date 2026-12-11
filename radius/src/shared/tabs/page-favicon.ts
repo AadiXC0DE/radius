@@ -44,7 +44,7 @@ export function getSubagentFaviconDataUri(name?: string | null): string {
   const normalized = name?.trim().toLowerCase()
   if (!normalized || normalized === 'subagent') return SUBAGENT_PAGE_FAVICON_DATA_URI
   let hash = 0
-  for (const char of normalized) hash = (Math.imul(hash, 31) + char.codePointAt(0)!) >>> 0
+  for (const char of normalized) hash = (Math.imul(hash, 31) + (char.codePointAt(0) ?? 0)) >>> 0
   return subagentFavicons[hash % subagentFavicons.length]
 }
 
