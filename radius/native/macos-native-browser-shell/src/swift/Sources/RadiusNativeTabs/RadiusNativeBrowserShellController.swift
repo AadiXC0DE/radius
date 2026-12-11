@@ -2355,6 +2355,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var paneDragPresenter: RadiusNativePaneDragPresenter?
   private var paneInsertionPresenter: RadiusNativePaneInsertionPresenter?
   private var paneColorClient: NativeBrowserClient?
+  private let paneColorClientFactory: @MainActor (NSView) throws -> NativeBrowserClient
   private var paneColorTargets: [Int32] = []
   private var paneColorValues: [Int: NativeBrowserPaneColor] = [:]
   private var paneColorFailureReported = false
@@ -3610,12 +3611,16 @@ final class RadiusNativeBrowserShellController: NSObject {
     motionCoordinator: RadiusTabMotionCoordinator? = nil,
     selectionAnimationClock: RadiusRowAnimationClock? = nil,
     revealAnimationClock: RadiusRowAnimationClock? = nil,
+    paneColorClientFactory: @escaping @MainActor (NSView) throws -> NativeBrowserClient = {
+      try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained($0).toOpaque())
+    },
     applicationIsActive: @escaping () -> Bool = { NSApplication.shared.isActive }
   ) {
     let style = RadiusNativeTabStyle.sidebarBrowser
     let metrics = style.metrics(sidebarWidth: state.sidebarWidth)
     self.sourceView = sourceView
     self.modelSourceView = modelSourceView ?? sourceView
+    self.paneColorClientFactory = paneColorClientFactory
     self.motionCoordinator = motionCoordinator ?? RadiusTabMotionCoordinator()
     selectionGlide = RadiusNativeTabSelectionGlide(clock: selectionAnimationClock)
     selectedTabRevealScroll = RadiusNativeTabRevealScroll(clock: revealAnimationClock)
@@ -6477,7 +6482,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard !ids.isEmpty else { stopPaneColorObservation(); return }
     do {
       if paneColorClient == nil {
-        let client = try NativeBrowserClient(nativeContentView: Unmanaged.passUnretained(modelSourceView).toOpaque())
+        let client = try paneColorClientFactory(modelSourceView)
         client.onPaneColor = { [weak self] value in self?.receivePaneColor(value) }
         paneColorClient = client
       }
