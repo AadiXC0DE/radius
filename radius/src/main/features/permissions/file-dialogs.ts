@@ -25,10 +25,13 @@ function fileFilters(accept: readonly string[] | undefined): Electron.FileFilter
   return extensions.length ? [{ name: 'Allowed files', extensions }] : undefined
 }
 
+const PERMISSION_SITE_TRACE_ENABLED = process.env.RADIUS_PERMISSION_SITE_TRACE === '1'
+
 function tracePermissionSiteFileDialog(
   message: string,
   data: Record<string, unknown> = {},
 ): void {
+  if (!PERMISSION_SITE_TRACE_ENABLED) return
   console.info('[permission-site-trace][radius.main.file-dialogs]', message, data)
 }
 

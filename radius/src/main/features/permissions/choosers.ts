@@ -45,10 +45,13 @@ function certificateLabel(certificate: BrowserShellChooserCertificate): string {
   return certificate.subject || certificate.issuer || `Certificate ${certificate.certIndex + 1}`
 }
 
+const PERMISSION_SITE_TRACE_ENABLED = process.env.RADIUS_PERMISSION_SITE_TRACE === '1'
+
 function tracePermissionSiteChooser(
   message: string,
   data: Record<string, unknown> = {},
 ): void {
+  if (!PERMISSION_SITE_TRACE_ENABLED) return
   console.info('[permission-site-trace][radius.main.choosers]', message, data)
 }
 

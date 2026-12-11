@@ -29,10 +29,13 @@ export type NativeChooserDialogBridge = {
   hideChooserDialog: (promptId: string) => boolean
 }
 
+const PERMISSION_SITE_TRACE_ENABLED = process.env.RADIUS_PERMISSION_SITE_TRACE === '1'
+
 function traceNativeChooserBridge(
   message: string,
   data: Record<string, unknown> = {},
 ): void {
+  if (!PERMISSION_SITE_TRACE_ENABLED) return
   console.info('[permission-site-trace][radius.main.native-chooser-bridge]', message, data)
 }
 
