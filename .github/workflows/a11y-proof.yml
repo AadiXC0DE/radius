@@ -61,6 +61,7 @@ jobs:
         run: |
           LOAD_WAIT=8000 HOVER_WAIT=600 HOVER_DEBUG=1 FREEZE=1 node .github/proof/a11y/shoot.mjs fix
           node .github/proof/a11y/kbd-terminal.mjs fix-terminal | tee "$PROOF_OUT/fix-terminal.txt"
+          LOAD_WAIT=6000 node .github/proof/a11y/hover-diag.mjs fix
 
       - name: Shoot main's components
         run: |
@@ -74,6 +75,7 @@ jobs:
           sleep 5
           LOAD_WAIT=8000 HOVER_WAIT=600 HOVER_DEBUG=1 FREEZE=1 node .github/proof/a11y/shoot.mjs main
           node .github/proof/a11y/kbd-terminal.mjs main-terminal | tee "$PROOF_OUT/main-terminal.txt" || true
+          LOAD_WAIT=6000 node .github/proof/a11y/hover-diag.mjs main || true
 
       - name: Compare
         run: |
