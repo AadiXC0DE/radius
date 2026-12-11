@@ -261,7 +261,16 @@ describe('scroll follow rejoin threshold', () => {
       // Re-arming never writes scrollTop under the user's gesture.
       expect(scroll.scrollTop).toBe(MAX_SCROLL_TOP - 20)
 
-      // The follow loop glides the remaining 20px, then tracks new output.
+      // The first frame after rejoining eases (a quarter of the gap) instead of
+      // snapping: the viewport-sync render that follows the rejoin must not
+      // jump the virtual tail to the bottom ahead of the glide.
+      await act(async () => {
+        flushFrames(1)
+      })
+      expect(scroll.scrollTop).toBeGreaterThan(MAX_SCROLL_TOP - 20)
+      expect(scroll.scrollTop).toBeLessThanOrEqual(MAX_SCROLL_TOP - 15)
+
+      // The follow loop glides the rest of the way, then tracks new output.
       await act(async () => {
         flushFrames(40)
       })
@@ -334,6 +343,113 @@ describe('scroll follow rejoin threshold', () => {
         flushFrames(40)
       })
       expect(scroll.scrollTop).toBeCloseTo(target, 0)
+    })
+  })
+
+  describe('tail growth larger than the visible gap (a stopped turn flushing its buffer)', () => {
+    type Observed = { callback: ResizeObserverCallback; targets: Set<Element> }
+    let observers: Observed[]
+
+    beforeEach(() => {
+      observers = []
+      vi.stubGlobal('ResizeObserver', class {
+        private readonly entry: Observed
+        constructor(callback: ResizeObserverCallback) {
+          this.entry = { callback, targets: new Set() }
+          observers.push(this.entry)
+        }
+        observe(target: Element) { this.entry.targets.add(target) }
+        unobserve(target: Element) { this.entry.targets.delete(target) }
+        disconnect() { this.entry.targets.clear() }
+      })
+      // jsdom has no layout: report each virtual row's reserved height.
+      const nativeRect = HTMLElement.prototype.getBoundingClientRect
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.dataset.chatVirtualRow === 'true') {
+          const height = Number.parseFloat(this.style.height) || 0
+          return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: height, width: 0, height, toJSON: () => ({}) } as DOMRect
+        }
+        return nativeRect.call(this)
+      })
+    })
+
+    function tailRow(scroll: HTMLElement): HTMLElement {
+      const rows = scroll.querySelectorAll<HTMLElement>('[data-chat-virtual-row="true"]')
+      return rows[rows.length - 1]!
+    }
+
+    function reportTailHeight(scroll: HTMLElement, height: number) {
+      const measurement = tailRow(scroll).querySelector('[data-chat-virtual-row-measurement="true"]')!
+      const observer = observers.find((entry) => entry.targets.has(measurement))!
+      observer.callback(
+        [{ target: measurement, borderBoxSize: [{ blockSize: height, inlineSize: 0 }] } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      )
+    }
+
+    async function settle(scroll: HTMLElement) {
+      // Let the tail row's reservation commit before growing it.
+      await act(async () => {
+        flushFrames(4)
+      })
+      return Number.parseFloat(tailRow(scroll).style.height) || 0
+    }
+
+    it('reserves the grown tail and pins the bottom before paint when a stopped turn flushes', async () => {
+      const scroll = await mountAtBottom(true)
+      const reserved = await settle(scroll)
+
+      // Stop: the turn ends and every buffered line lands in the tail at once.
+      await act(async () => render({ isStreaming: false, tailText: 'Answer 29 flushed in full' }))
+      const grown = reserved + 500
+      scrollHeight += 500
+      reportTailHeight(scroll, grown)
+
+      // Synchronously, inside the ResizeObserver callback: no frame drained.
+      expect(tailRow(scroll).style.height).toBe(`${Math.ceil(grown)}px`)
+      expect(scroll.scrollTop).toBe(scrollHeight - CLIENT_HEIGHT)
+    })
+
+    it('reserves the grown tail before paint while streaming too', async () => {
+      const scroll = await mountAtBottom(true)
+      const reserved = await settle(scroll)
+
+      scrollHeight += 300
+      reportTailHeight(scroll, reserved + 300)
+
+      expect(tailRow(scroll).style.height).toBe(`${Math.ceil(reserved + 300)}px`)
+      expect(scroll.scrollTop).toBe(scrollHeight - CLIENT_HEIGHT)
+    })
+
+    it('leaves ordinary streamed lines to the eased follow loop', async () => {
+      const scroll = await mountAtBottom(true)
+      const reserved = await settle(scroll)
+      const top = scroll.scrollTop
+
+      scrollHeight += 20
+      reportTailHeight(scroll, reserved + 20)
+
+      // A single line fits in the visible gap: no pre-paint reservation or
+      // snap; the next frames ease it into view.
+      expect(tailRow(scroll).style.height).toBe(`${reserved}px`)
+      expect(scroll.scrollTop).toBe(top)
+    })
+
+    it('does not pin a reader who scrolled away when the tail grows', async () => {
+      const scroll = await mountAtBottom(true)
+      const reserved = await settle(scroll)
+      await act(async () => {
+        scroll.dispatchEvent(new WheelEvent('wheel', { deltaY: -300 }))
+        scroll.scrollTop = scroll.scrollTop - 300
+        scroll.dispatchEvent(new Event('scroll'))
+        flushFrames(2)
+      })
+      const top = scroll.scrollTop
+
+      scrollHeight += 500
+      reportTailHeight(scroll, reserved + 500)
+
+      expect(scroll.scrollTop).toBe(top)
     })
   })
 })

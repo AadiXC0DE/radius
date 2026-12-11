@@ -2187,6 +2187,13 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const shouldAutoScrollRef = React.useRef(true);
     /** User-driven downward scroll distance since follow mode last broke. */
     const downwardTravelSinceDetachRef = React.useRef(0);
+    /**
+     * Set when follow mode re-arms short of the scroll end while streaming. The
+     * streaming loop owns closing that gap with its easing; the bottom snaps
+     * (virtual tail layout, mutation observer) hold off until it lands, so the
+     * transcript never jumps ahead of the user's gesture.
+     */
+    const rejoinGlideRef = React.useRef(false);
     const disclosureAnimationsRef = React.useRef(new Set());
     const isStreamingRef = React.useRef(isStreaming);
     React.useLayoutEffect(() => {
@@ -2886,6 +2893,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             const container = scrollContainerRef.current;
             if (container && !restoreDisclosureAnchor(container)
                 && scrollToBottomOnMount && shouldAutoScrollRef.current && pinnedScrollTopRef.current === null) {
+                rejoinGlideRef.current = false;
                 isAutoScrollingRef.current = true;
                 scrollTranscriptToBottom(container);
                 prevScrollTopRef.current = container.scrollTop;
@@ -2925,15 +2933,17 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             // range/measurement commit that lands between animation frames.
         }
         else if (shouldRenderVirtualTail) {
-            isAutoScrollingRef.current = true;
-            scrollTranscriptToBottom(container);
-            prevScrollTopRef.current = container.scrollTop;
-            lastProgrammaticScrollTopRef.current = container.scrollTop;
+            if (!rejoinGlideRef.current) {
+                isAutoScrollingRef.current = true;
+                scrollTranscriptToBottom(container);
+                prevScrollTopRef.current = container.scrollTop;
+                lastProgrammaticScrollTopRef.current = container.scrollTop;
+                requestAnimationFrame(() => {
+                    isAutoScrollingRef.current = false;
+                });
+            }
             transcriptScrollAnchorRef.current = { kind: 'bottom' };
             syncVirtualViewport(container);
-            requestAnimationFrame(() => {
-                isAutoScrollingRef.current = false;
-            });
         }
         else if (previous && !shouldAutoScrollRef.current && !isAutoScrollingRef.current) {
             // Read the live position at commit time instead of relying only on the
@@ -3158,6 +3168,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 pinnedScrollTopRef.current = null;
                 shouldAutoScrollRef.current = false;
                 downwardTravelSinceDetachRef.current = 0;
+                rejoinGlideRef.current = false;
             }
         }
         else {
@@ -3170,6 +3181,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 if (getDistanceFromBottom(container) > getVisualBottomZonePx(container)) {
                     shouldAutoScrollRef.current = false;
                     downwardTravelSinceDetachRef.current = 0;
+                    rejoinGlideRef.current = false;
                 }
             }
             else {
@@ -3192,6 +3204,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 if (shouldRejoin) {
                     shouldAutoScrollRef.current = true;
                     downwardTravelSinceDetachRef.current = 0;
+                    rejoinGlideRef.current = isStreamingRef.current && distance > 0.5;
                 }
             }
         }
@@ -3245,6 +3258,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         pinnedScrollTopRef.current = null;
         shouldAutoScrollRef.current = false;
         downwardTravelSinceDetachRef.current = 0;
+        rejoinGlideRef.current = false;
     }, [cancelTranscriptScrollRestore, markVirtualScrollActive]);
     const handlePointerDown = React.useCallback(() => {
         disclosureAnchorRef.current = null;
@@ -3309,6 +3323,8 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 return;
             if (pinnedScrollTopRef.current !== null)
                 return;
+            if (rejoinGlideRef.current)
+                return;
             const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
             // While visible, streaming text growth (characterData) is followed by the
             // rAF easing loop; only structural additions need this observer. While
@@ -3321,7 +3337,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 return;
             }
             requestAnimationFrame(() => {
-                if (pinnedScrollTopRef.current !== null)
+                if (pinnedScrollTopRef.current !== null || rejoinGlideRef.current)
                     return;
                 isAutoScrollingRef.current = true;
                 scrollTranscriptToBottom(container);
@@ -3561,11 +3577,20 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                         isAutoScrollingRef.current = false;
                     });
                 }
+                // The glide after a rejoin is over once the bottom is reached; the
+                // regular bottom snaps take over from here.
+                if (target - container.scrollTop <= 0.5)
+                    rejoinGlideRef.current = false;
             }
             rafId = requestAnimationFrame(loop);
         };
         rafId = requestAnimationFrame(loop);
-        return () => cancelAnimationFrame(rafId);
+        return () => {
+            cancelAnimationFrame(rafId);
+            // With no loop left to finish it, an unfinished glide hands back to the
+            // regular bottom snaps.
+            rejoinGlideRef.current = false;
+        };
     }, [isStreaming]);
     // ----- Editing state context -----
     const [editingState, setEditingState] = React.useState({
