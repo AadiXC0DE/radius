@@ -10,6 +10,24 @@ Radius uses your existing ssh setup. It never stores a password, never opens a
 port, and never asks ssh's questions on your behalf: when ssh needs a person,
 Radius tells you the command to run in a terminal.
 
+## See every place a session can go
+
+```bash
+radius machine targets
+radius machine targets --check --json
+```
+
+`machine targets` lists this Mac, your Radius Cloud Macs, the Macs you added,
+the hosts in your ssh config and your Amika rigs in one list. For each it says
+whether an agent session can move there now and, if not, the commands that set
+it up (`setup`), the line a person has to type (`person`), and the commands
+that put the Radius app there for `--on` (`installRadius`, in the JSON). Cloud
+Macs come from the Radius app running on this Mac. `--check` connects to each
+added Mac to see how it is doing, as `machine ls` does.
+
+Agents in a Radius chat run it to see what they can pass to `switch_workspace`
+and to set a Mac up before they move there.
+
 ## Add a Mac
 
 List the hosts in your ssh config, then add one:

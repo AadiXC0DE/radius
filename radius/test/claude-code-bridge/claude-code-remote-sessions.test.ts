@@ -314,6 +314,9 @@ test('Cloud Mac aliases, system instructions, packaged defaults, and tool descri
   assert.match(prompt, /Never refer to Radius Cloud Macs as "xnu" or "xnulinux"/)
   assert.match(prompt, /call that tool directly with "Cloud Mac"/)
   assert.match(prompt, /tell them Radius Cloud Macs are not enabled in this session/)
+  // Setting a Mac up is discoverable from the CLI, while the work itself still moves with the tool.
+  assert.match(prompt, /radius machine targets --json/)
+  assert.doesNotMatch(prompt, /`radius machine`:/)
 
   // No existing Cloud Macs yet: advertises "Cloud Mac" as created on demand.
   const emptyCloud = switchWorkspaceDescription([], null, { cloudMacsEnabled: true })
