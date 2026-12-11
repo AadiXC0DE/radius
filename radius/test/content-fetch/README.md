@@ -11,11 +11,10 @@ pnpm --dir radius test:content-fetch
 
 The script runs the files listed in `radius/package.json` with the same
 `tsx --tsconfig tsconfig.test.json --test` runner the other `test:*` scripts use.
-Two files are not in it yet because they fail today, and the PR that added the
-script left them out rather than fixing them:
+Two files are excluded because they fail today:
 
-- `phase-2/multi-tab-mention.test.ts` — "All open tabs" is not emitted for 2+ tabs.
-- `prompt-builder/tab-context.test.ts` — one assertion in the tab-context prompt.
+- `phase-2/multi-tab-mention.test.ts`: "All open tabs" is not emitted for 2+ tabs.
+- `prompt-builder/tab-context.test.ts`: `preparePiPrompt anchors side mode to attached internal Radius pages` expects a `[Side Mode]` section that `preparePiPrompt` does not emit.
 
 ## Layout
 
