@@ -1401,7 +1401,7 @@ function commandOutputFromTool(item: ToolItem): {
   const stdout = commandOutputToString(success.stdout ?? error.stdout)
   const stderr = commandOutputToString(success.stderr ?? error.stderr)
   const content = commandOutputToString(success.content ?? error.content ?? success.text ?? error.message)
-  const output = stdout || stderr || content || commandOutputToString(streamingOutput)
+  const output = stdout || stderr || content || commandOutputToString(success.output ?? error.output) || commandOutputToString(streamingOutput)
   const successExitCode = typeof success.exitCode === 'number' ? success.exitCode : undefined
   const errorExitCode = typeof error.exitCode === 'number' ? error.exitCode : undefined
   const exitCode = successExitCode ?? errorExitCode

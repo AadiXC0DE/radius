@@ -11,10 +11,10 @@ vi.mock('../brandMarks', () => ({ brandMarkFor: () => () => null }))
 import { CodexReadTool } from '../CodexRead/Container'
 import { CodexSearchTool } from '../CodexSearch/Container'
 import { CodexLsTool } from '../CodexLs/Container'
-import { TerminalTool } from '../Terminal/Container'
 import { BashLsTool } from '../BashLs/Container'
 import { FindTool } from '../Find/Container'
 import { SharedInterleavedExploreView } from '../../agent-items/SharedInterleavedExploreView'
+import { StandaloneCommandRow } from '../../agent-items/StandaloneCommandRow'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -54,16 +54,16 @@ it('shows file artwork on successful find results and distinguishes folders from
   }
 })
 
-it('Claude child shell cards render retained text results and error messages', async () => {
+it('Claude child shell rows render retained text results and error messages', async () => {
   const container = document.createElement('div')
   const root = createRoot(container)
   const child = { ...item, toolName: 'Bash' }
   try {
-    await act(async () => root.render(<TerminalTool item={child} payload={{ args: { command: 'run-child' }, result: { success: { text: 'CHILD_OUTPUT' } } }} />))
+    await act(async () => root.render(<StandaloneCommandRow item={{ ...child, payload: { args: { command: 'run-child' }, result: { success: { text: 'CHILD_OUTPUT' } } } }} isStreaming={false} />))
     await act(async () => (container.querySelector('button') as HTMLButtonElement).click())
     expect(container.textContent).toContain('CHILD_OUTPUT')
     expect(container.textContent).not.toContain('No output')
-    await act(async () => root.render(<TerminalTool item={{ ...child, status: 'failed' }} payload={{ args: { command: 'missing-command' }, result: { error: { message: 'COMMAND_NOT_FOUND' } } }} />))
+    await act(async () => root.render(<StandaloneCommandRow item={{ ...child, status: 'failed', payload: { args: { command: 'missing-command' }, result: { error: { message: 'COMMAND_NOT_FOUND' } } } }} isStreaming={false} />))
     expect(container.textContent).toContain('COMMAND_NOT_FOUND')
     await act(async () => root.render(<BashLsTool item={child} payload={{ args: { command: 'ls .' }, result: { success: { text: 'first.ts\nsecond.ts\n' } } }} />))
     expect(container.textContent).toContain('2 files')
