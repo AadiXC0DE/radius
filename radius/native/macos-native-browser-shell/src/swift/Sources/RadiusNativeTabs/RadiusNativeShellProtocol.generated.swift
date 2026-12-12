@@ -17,7 +17,6 @@ public enum RadiusNativeShellProtocol {
       "profileName",
       "spaces",
       "spaceSwipeHaptics",
-      "animatePaneInsertion",
       "stackSplitTabFavicons",
       "spaceCreation",
       "spaceLook",
@@ -555,6 +554,7 @@ public enum RadiusNativeTabCommand: String, Codable, CaseIterable, Sendable {
   case newTabRight = "new-tab-right"
   case duplicate = "duplicate"
   case renameTab = "rename-tab"
+  case openChatInspector = "open-chat-inspector"
   case pin = "pin"
   case unpin = "unpin"
   case mute = "mute"
