@@ -2285,15 +2285,15 @@ export class ChatTurnService {
     active.steerReadiness?.resolve()
     active.tabContext?.end(payload.ok)
     // Report before asynchronous snapshot/history work, even with no renderer attached.
-    reportHarnessFailureToSentry(payload, {
+    const reportedRunId = reportHarnessFailureToSentry(payload, {
       requestId: active.requestId,
       turnId: active.turnId,
       runId: active.runId,
       conversationId: active.conversationId,
       provider: active.request.context.runtime.provider,
       model: active.request.context.runtime.model,
-    })
-    void this.finalizeTurn(active, payload)
+    }, active.source === 'claude-code' ? { sdk: active.stall.sdk, durationMs: Date.now() - active.startedAt } : undefined)
+    void this.finalizeTurn(active, reportedRunId ? { ...payload, reportedRunId } : payload)
   }
 
   private async appendWorktreeSnapshotChanges(active: ActiveTurn): Promise<void> {
