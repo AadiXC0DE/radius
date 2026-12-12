@@ -82,3 +82,20 @@ test('moving a lazy group member to a warm window resolves its icon in the desti
   assert.equal(lazy.materialized, false)
   source.service.dispose(); destination.service.dispose()
 })
+
+for (const retry of ['materialization', 'image-ready']) {
+  test(`a lazy favicon cache miss recovers on ${retry}`, async () => {
+    const f = fixture()
+    f.change([{ id: 1, url: 'https://one.test/', materialized: false }])
+    f.service.start(); await tick()
+    f.requests[0].resolve({ pageUrl: 'https://one.test/', dataUrl: '' }); await tick()
+    assert.equal(f.service.images.has(1), false)
+    if (retry === 'materialization') f.change([{ id: 1, url: 'https://one.test/', materialized: true }])
+    else f.image(1)
+    await tick()
+    assert.equal(f.requests.length, 2)
+    f.requests[1].resolve({ pageUrl: 'https://one.test/', dataUrl: png }); await tick()
+    assert.equal(f.service.images.get(1), png)
+    f.service.dispose()
+  })
+}
