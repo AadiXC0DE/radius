@@ -312,7 +312,7 @@ export function startAmikaAccess(): void {
   const tick = () => {
     const epoch = accountEpoch
     void access?.refresh().then((outcome) => {
-      if (epoch === accountEpoch) return afterRefresh(outcome)
+      if (epoch === accountEpoch) void afterRefresh(outcome)
     })
   }
   tick()

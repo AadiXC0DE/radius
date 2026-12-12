@@ -156,10 +156,31 @@ describe('making this Mac reachable through Amika', () => {
       assert.equal(await ensureAmikaHost(failing.deps), 'failed')
       assert.equal(failing.requests.length, 0)
       assert.equal(failing.logs.length, 1)
+      assert.match(failing.logs[0], /up failed .*exit 1.*up said/)
       assert.ok(!failing.logs[0].includes(TOKEN))
     } finally {
       rmSync(signedOut.root, { force: true, recursive: true })
       rmSync(failing.root, { force: true, recursive: true })
+    }
+  })
+
+  it('reports a failed status without leaking credentials during tokenless recovery', async () => {
+    const t = rig()
+    try {
+      const config = path.join(t.home, 'config', 'amika-hostd')
+      mkdirSync(config, { recursive: true })
+      setAmikaHostOwner(t.home, 'acct_a')
+      for (const file of ['config.toml', 'tunnel-enrolment.json', 'attachment-credential']) writeFileSync(path.join(config, file), 'test')
+      const result = await ensureAmikaHost({
+        ...t.deps,
+        token: () => null,
+        run: async () => ({ code: 2, output: `bad config in ${t.home}\n${TOKEN}\nattachment-credential: private` }),
+      })
+      assert.equal(result, 'failed')
+      assert.deepEqual(t.logs, ['status failed (exit 2): bad config in [host]\n[redacted]\nattachment-credential: [redacted]'])
+      assert.equal(t.requests.length, 0)
+    } finally {
+      rmSync(t.root, { force: true, recursive: true })
     }
   })
 

@@ -114,7 +114,15 @@ export async function ensureAmikaHost(deps: AmikaHostDeps): Promise<AmikaHostRes
   const log = deps.log ?? (() => {})
   const env = amikaHostEnvironment(deps.home)
   // The token never appears in a command line or in a log: only in the child's environment.
-  const redact = (text: string) => token ? text.replaceAll(token, '[token]').slice(-600).trim() : 'host recovery failed'
+  const redact = (text: string) => (token ? text.replaceAll(token, '[token]') : text)
+    .replaceAll(deps.home, '[host]')
+    .replace(/amk_[\w.-]+|Bearer\s+\S+|[\w+/=-]{32,}/giu, '[redacted]')
+    .replace(/((?:secret[_ -]?key|api[_ -]?key|attachment[_ -]?credential|token)\s*[:=]\s*)[^\r\n]+/giu, '$1[redacted]')
+    .trim().slice(-600)
+  const failure = (command: string, result: AmikaHostCommandResult): AmikaHostResult => {
+    log(`${command} failed (exit ${result.code}): ${redact(result.output)}`)
+    return 'failed'
+  }
   try {
     for (const folder of ['config', 'state', 'data']) mkdirSync(join(deps.home, folder), { mode: 0o700, recursive: true })
     placeAmikad(deps)
@@ -124,7 +132,7 @@ export async function ensureAmikaHost(deps: AmikaHostDeps): Promise<AmikaHostRes
     // A stale key takes precedence over the stored tunnel credential in hostd.
     rmSync(join(config, 'api-key'), { force: true })
     const status = await deps.run(['status'], { env })
-    if (status.code !== 0 && status.code !== 3) return 'failed'
+    if (status.code !== 0 && status.code !== 3) return failure('status', status)
     if (status.code === 3) {
       if (!existsSync(join(config, 'config.toml'))) {
         if (!token) return 'no_token'
@@ -132,20 +140,15 @@ export async function ensureAmikaHost(deps: AmikaHostDeps): Promise<AmikaHostRes
           ['setup', '--non-interactive', '--hostname', deps.hostname, '--enable', 'bare_metal', '--disable', 'smol'],
           { env: { ...env, AMIKA_HOSTD_API_KEY: token } },
         )
-        if (setup.code !== 0) {
-          log(`setup failed: ${redact(setup.output)}`)
-          return 'failed'
-        }
+        if (setup.code !== 0) return failure('setup', setup)
       }
       // Keep live rigs intact through upgrades. The next natural start uses the new daemon.
       let up = enrolled ? await deps.run(['up'], { env }) : null
       if (up?.code !== 0 && token && deps.token() === token) {
         up = await deps.run(['up'], { env: { ...env, AMIKA_HOSTD_API_KEY: token } })
       }
-      if (up?.code !== 0) {
-        log('could not start host')
-        return 'failed'
-      }
+      if (!up) return 'no_token'
+      if (up.code !== 0) return failure('up', up)
     }
     if (!token || deps.token() !== token) return 'ready'
 
