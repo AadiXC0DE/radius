@@ -20,17 +20,16 @@ import { PlanDocumentTool } from '../tools/PlanDocument/Container'
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
 import { ReadToolPresentation } from '../tools/Read'
 import { SystemNoticeView, type SharedSystemItem } from '../components/SystemNoticeView'
-import { TerminalToolPresentation } from '../tools/Terminal'
 import { TodosToolPresentation, type SharedTodoItem } from '../tools/Todos'
 import { WebFetchToolPresentation } from '../tools/WebFetch'
 import { WebSearchToolPresentation, type WebSearchResult } from '../tools/WebSearch'
 import { WriteToolPresentation } from '../tools/Write'
 import { SharedAssistantTextView } from './SharedAssistantTextView'
+import { StandaloneCommandRow } from './StandaloneCommandRow'
 import { BrowserActivityIcon } from './BrowserActivityIcon'
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents'
 import {
   bytesWrittenFromToolContent,
-  commandOutputToString,
   deriveFileResultViewModel,
   deriveIsNewFile,
   extractFileResults,
@@ -339,12 +338,8 @@ function SharedToolItemView({
   }
 
   if (/(?:^|_)(bash|terminal|run|exec|shell)(?:$|_)/.test(toolName)) {
-    const command = String((args as { command?: unknown }).command ?? '')
-    const output =
-      commandOutputToString((success as { stdout?: unknown }).stdout) ||
-      commandOutputToString((success as { content?: unknown }).content) ||
-      commandOutputToString((success as { output?: unknown }).output)
-    return <TerminalToolPresentation active={active} wasCancelled={wasCancelled} hasError={hasError} command={command} output={output} />
+    // This view has no turn-level streaming flag; the item's own status decides.
+    return <StandaloneCommandRow item={item} isStreaming />
   }
 
   if (

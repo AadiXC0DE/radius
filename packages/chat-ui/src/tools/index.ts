@@ -98,14 +98,6 @@ export {
   type TaskToolContentEntry,
 } from './Task'
 export {
-  TerminalTool,
-  TerminalView,
-  TerminalToolPresentation,
-  TerminalToolView,
-  type TerminalToolPresentationProps,
-  type TerminalToolViewProps,
-} from './Terminal'
-export {
   TodosTool,
   TodosView,
   TodosToolPresentation,

@@ -12,6 +12,7 @@ import * as React from 'react'
 
 import { resolveHarnessBrand, type ToolItem } from '@inspector/chat-core'
 
+import { StandaloneCommandRow } from '../agent-items/StandaloneCommandRow'
 import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWait'
 import { BashLsTool } from './BashLs'
 import { CodexLsTool } from './CodexLs'
@@ -33,7 +34,6 @@ import { SemanticSearchTool } from './SemanticSearch'
 import { SkillTool } from './Skill'
 import { SubagentTool, SubagentToolPresentation } from './Subagent'
 import { TaskTool } from './Task'
-import { TerminalTool } from './Terminal'
 import { TodosTool } from './Todos'
 import { WebFetchTool } from './WebFetch'
 import { WebSearchTool } from './WebSearch'
@@ -115,7 +115,8 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
         commandView = <CodexReadTool item={item} payload={payload} />
         break
       default:
-        commandView = <TerminalTool item={item} payload={payload} />
+        // The output panel already links the archived output when it's open.
+        return <StandaloneCommandRow item={item} isStreaming={isGlobalStreaming} />
     }
     return <>{commandView}<CommandOutputArchive payload={payload} /></>
   }
@@ -212,7 +213,7 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
     case 'ls':
       return <LsTool item={item} payload={payload} />
     case 'terminal':
-      return <TerminalTool item={item} payload={payload} />
+      return <StandaloneCommandRow item={item} isStreaming={isGlobalStreaming} />
     case 'browser':
       return <WebFetchTool item={item} payload={payload} />
     case 'search':
