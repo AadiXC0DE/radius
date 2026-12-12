@@ -5,7 +5,7 @@ import type { AgentTabSnapshot } from '@shared/tabs/agent-tabs'
 import { agentTabOwnerId } from '@shared/tabs/agent-tabs'
 
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
-import { nativeAgentTabOwnership } from '../agent-tabs/native-agent-tabs-registry.ts'
+import { browserTabControlId, nativeAgentTabOwnership } from '../agent-tabs/native-agent-tab-ownership.ts'
 import { assertBrowserHarnessControlLeaseActive } from '../rpc/browser-harness-control-lease.ts'
 import { getBrowserPageSession } from '../page-session/browser-page-session.ts'
 import { getBrowserHarnessTurn } from '../rpc/browser-harness-turn-registry.ts'
@@ -20,7 +20,6 @@ import {
   resolveOwnedPageWebContents,
   type OwnedPageResolveProviders,
 } from './page-factory.ts'
-import { getBrowserHarnessRendererTabIdentity } from './renderer-tab-identity.ts'
 import { AgentBrowserSessionRegistry } from './session-registry.ts'
 import { findLiveWebContentsById, getAllTrackedWebContents } from './web-contents-tracker.ts'
 
@@ -170,18 +169,6 @@ function wireVisibilityEmulation(page: AgentPage): void {
       // Destroyed WebContents drop their listeners anyway.
     }
   })
-}
-
-function browserTabControlId(wc: WebContents): number {
-  const known = getBrowserHarnessRendererTabIdentity(wc)
-  return known ? Number(known.browserTabId) : browserTabIdentityOf(wc) ?? wc.id
-}
-
-export function hasOtherBrowserTabController(
-  wc: WebContents,
-  lease: RadiusAgentHostBrowserHarnessControlLease | undefined,
-): boolean {
-  return nativeAgentTabOwnership.hasOtherController(browserTabControlId(wc), agentTabOwnerId(lease))
 }
 
 export function assertBrowserTabControlHeld(

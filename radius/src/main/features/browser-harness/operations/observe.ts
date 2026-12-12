@@ -2,7 +2,7 @@ import type { WebContents } from 'electron'
 
 import type { RadiusAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 
-import { browserSessions, hasOtherBrowserTabController } from '../session/index.ts'
+import { browserSessions } from '../session/index.ts'
 
 import { BROWSER_STATE_TIMEOUT_MS } from './browser-harness-constants.ts'
 import { parseBrowserObserveInput } from './browser-harness-inputs.ts'
@@ -39,7 +39,6 @@ async function observeActivePage(
   input: unknown,
 ): Promise<Record<string, unknown>> {
   const parsed = parseBrowserObserveInput(input)
-  parsed.preserveAxBaseline ||= hasOtherBrowserTabController(wc, context?.controlLease)
   // Evidence frames: the judge's per-step proof used to come from the agent's
   // decisive checkpoint, captured after the page had settled. Without
   // checkpoints the harness captures the frame itself; `quietMs` makes it wait
