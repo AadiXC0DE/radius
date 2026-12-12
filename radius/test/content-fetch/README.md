@@ -19,11 +19,11 @@ Two files are excluded because they fail today:
 ## Layout
 
 - `fixtures/<name>/` — captured site fixtures (`raw.html`, `golden.md`,
-  `metadata.json`, optional `screenshot.png`). Read by `tools/replay-fixture.ts`
-  and by the `extractors/` tests.
+  `metadata.json`, optional `screenshot.png`). Use `tools/replay-fixture.ts`
+  to compare the current extractor output with the saved result.
 - `chat-fixtures/<name>/` — captured chat-input fixtures (`mentions.json`,
   `open-tabs.json`, `user-message.txt`, and a `prompt.txt` once
-  `tools/snapshot-prompt.ts` has run). Read by the `prompt-builder/` tests.
+  `tools/snapshot-prompt.ts` has run).
 - `tools/` — three TypeScript helpers, each documenting its own arguments at the
   top of the file: `bench.ts`, `replay-fixture.ts` and `snapshot-prompt.ts`.
 - `extractors/`, `fetchers/`, `pdf/`, `cache/`, `integrations/`, `phase-1/`,
@@ -50,16 +50,33 @@ the one named with `--extractor`, and diffs the result against `golden.md`;
 
 ## Adding a new fixture
 
-Capture the page into `fixtures/<name>/raw.html`, then create the golden file
-from the current extractor output and read the diff:
+From `radius/`, save the page HTML in `test/content-fetch/fixtures/<name>/raw.html`.
+Create `metadata.json` in the same directory. Set `url` to the captured page's
+URL so the replay tool can select the extractor. For example, a fixture named
+`example-article` could use the following metadata.
+
+```json
+{
+  "fixtureName": "example-article",
+  "url": "https://example.com/article",
+  "status": "captured",
+  "matchedExtractor": null,
+  "capturedAt": null
+}
+```
+
+Run the first command once to save the current output to `golden.md`. Review
+that file and edit it to match the expected output. Use the second command
+to compare the extractor output with the saved file.
 
 ```sh
 pnpm exec tsx --tsconfig tsconfig.test.json test/content-fetch/tools/replay-fixture.ts <name> --write-golden
 pnpm exec tsx --tsconfig tsconfig.test.json test/content-fetch/tools/replay-fixture.ts <name>
 ```
 
-Edit `golden.md` to the output the extractor should produce, then the
-`extractors/` tests hold it there.
+`test:content-fetch` does not automatically replay fixtures or check `golden.md`.
+For CI coverage, add a regression case to an existing extractor test, or add a
+new test file and list it in the `test:content-fetch` script in `radius/package.json`.
 
 ## Adding a new chat fixture
 
