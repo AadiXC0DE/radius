@@ -478,7 +478,7 @@ export function respondToBrowserSurfacePrompt(
   if (handleAuthPrompt(prompt, payload)) return true
   if (handleSecurityPrompt(prompt, payload)) return true
   if (handleNavigationPrompt(prompt, payload)) return true
-  if (handleSelectionTranslationOffer(prompt, payload)) return true
+  if (handleSelectionTranslationOffer(prompt, payload, context.ownerTabId)) return true
   if (isHandledElsewhere(kind)) return false
   void respond(prompt, defaultPromptResponse(kind, prompt.defaultAction))
   return true

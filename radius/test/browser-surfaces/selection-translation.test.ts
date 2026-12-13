@@ -5,7 +5,8 @@ import {
   respondToBrowserSurfacePrompt,
   type BrowserSurfacePromptRequest,
 } from '../../src/renderer/features/browser-surfaces/browser-surface-prompt-router.ts'
-import { showSelectionTranslationResult } from '../../src/renderer/features/translation/selection-translation.ts'
+import { forgetSelectionTranslation, showSelectionTranslationResult } from '../../src/renderer/features/translation/selection-translation.ts'
+import { selectionAnchor, captureSelectionScript, clearSelectionScript } from '../../src/main/features/translation/selection-translation-anchor.ts'
 import {
   createSelectionTranslationResultHandler,
   selectionTranslationOfferOptions,
@@ -294,17 +295,63 @@ test('a closing owner that rejects presentation is never retried without an owne
   assert.equal(dialogs, 1)
 })
 
-test('result event and IPC are wired through the existing tab lifetime and native dialog bridge', () => {
+test('result event and IPC are scoped to the tab lifetime and native popover', () => {
   const read = (path: string) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8')
   const manager = read('renderer/features/tabs/runtime/tab-manager.ts')
-  assert.match(manager, /wc\.addEventListener\('selection-translated', showSelectionTranslationResult\)/)
-  assert.match(manager, /\(\) => wc\.removeEventListener\('selection-translated', showSelectionTranslationResult\)/)
+  assert.match(manager, /showSelectionTranslationResult\(event, wc.id\)/)
+  assert.match(manager, /wc\.addEventListener\('selection-translated', onSelectionTranslated\)/)
+  assert.match(manager, /\(\) => wc\.removeEventListener\('selection-translated', onSelectionTranslated\)/)
   const preload = read('preload/lib/browser-shell.ts')
   assert.match(preload, /ipcRenderer\.invoke\(TRANSLATION_SELECTION_RESULT_CHANNEL, result\)/)
   const main = read('main/features/translation/translation-offers.ts')
   assert.match(main, /ipcMain\.handle\(TRANSLATION_SELECTION_RESULT_CHANNEL/)
-  assert.match(main, /ipcMain\.handle\(TRANSLATION_SELECTION_RESULT_CHANNEL, createSelectionTranslationResultHandler\(/)
-  assert.match(main, /\(owner, options\) => showBrowserMessageBox\(owner, options\)/)
+  assert.match(main, /updateSelectionTranslationPopover\(owner, payload\)/)
   assert.match(main, /if \(!sourceWindow \|\| sourceWindow\.isDestroyed\(\)\) return \{ action: 'dismiss' \}/)
-  assert.match(main, /result\.response === 1\s*\? \{ action: 'translate', targetLanguage: request\.suggestedTarget \}/)
+  assert.match(main, /return showSelectionTranslationPopover\(sourceWindow, request\)/)
+})
+
+test('popover anchors scale and clip the selection inside its own split pane', () => {
+  const viewport = { x: 300, y: 80, width: 500, height: 600 }
+  assert.deepEqual(selectionAnchor(viewport, { x: 10, y: 20, width: 100, height: 15 }, 2), { x: 320, y: 120, width: 200, height: 30 })
+  assert.deepEqual(selectionAnchor(viewport, { x: -5, y: 590, width: 600, height: 30 }, 1), { x: 300, y: 670, width: 500, height: 10 })
+  for (const rect of [null, {}, { x: NaN, y: 1, width: 2, height: 3 }, { x: 900, y: 0, width: 10, height: 5 }, { x: 0, y: 0, width: -1, height: 4 }]) assert.equal(selectionAnchor(viewport, rect, 1), null)
+  assert.equal(selectionAnchor(viewport, { x: 0, y: 0, width: 2, height: 3 }, 0), null)
+})
+
+test('selection scripts quote browsing text and remove only their own highlight', () => {
+  const script = captureSelectionScript('test-highlight', '\"; throw new Error(\"injected\") //\nBonjour')
+  assert.doesNotThrow(() => new Function(script))
+  assert.match(script, /new Highlight\(range\)/)
+  assert.doesNotMatch(script, /innerHTML|window.find/)
+  assert.match(clearSelectionScript('test-highlight'), /highlights\?\.delete\(key\)/)
+})
+
+test('selection results carry a request ID, reject other text, and cannot reopen after navigation', async () => {
+  const requests: Array<{ requestId: string }> = []
+  const results: TranslationSelectionResult[] = []
+  installBridge({
+    showTranslationOffer: async (request: { requestId: string }) => { requests.push(request); return { action: 'translate', targetLanguage: 'en' } },
+    showTranslationSelectionResult: async (result: TranslationSelectionResult) => { results.push(result) },
+  })
+  respondToBrowserSurfacePrompt(selectionPrompt().prompt, { ownerTabId: 41 })
+  await flush()
+  const event = (selectedText: string) => Object.assign(new Event('selection-translated'), { selectedText, translatedText: 'Hello', targetLanguage: 'en', success: true })
+  showSelectionTranslationResult(event('Different text'), 41)
+  await flush()
+  assert.equal(results.length, 0)
+  const duplicate = selectionPrompt()
+  respondToBrowserSurfacePrompt(duplicate.prompt, { ownerTabId: 41 })
+  await flush()
+  assert.deepEqual(duplicate.responses, [{ action: 'dismiss' }])
+  showSelectionTranslationResult(event('Bonjour'), 41)
+  await flush()
+  assert.equal(results[0].requestId, requests[0].requestId)
+  assert.equal(results[0].ownerTabId, 41)
+  assert.equal('selectedText' in results[0], false)
+  respondToBrowserSurfacePrompt(selectionPrompt().prompt, { ownerTabId: 41 })
+  await flush()
+  forgetSelectionTranslation(41)
+  showSelectionTranslationResult(event('Bonjour'), 41)
+  await flush()
+  assert.equal(results.length, 1)
 })

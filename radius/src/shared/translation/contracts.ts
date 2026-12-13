@@ -4,6 +4,8 @@ export const TRANSLATION_SHOW_OFFER_CHANNEL = 'browser-shell:translation:show-of
 export const TRANSLATION_SELECTION_RESULT_CHANNEL = 'browser-shell:translation:selection-result'
 
 export interface TranslationSelectionResult {
+  ownerTabId?: number
+  requestId?: string
   success: boolean
   translatedText: string
   targetLanguage: string
@@ -16,6 +18,8 @@ export interface TranslationOfferBrowserSurface extends BrowserShellBrowserSurfa
 }
 
 export interface TranslationShowOfferRequest {
+  ownerTabId?: number
+  requestId?: string
   origin: string
   pageLanguage: string
   suggestedTarget: string
