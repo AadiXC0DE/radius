@@ -645,9 +645,11 @@ test('Ctrl-Tab skips missing and synthetic previews before limiting the MRU list
 test('a split with one captured pane is selectable from a tab without a preview', async () => {
   const { dependencies } = createDependencies()
   const realPreview = dependencies.getCachedPreview
-  dependencies.getCachedPreview = (tab) => (
-    typeof tab !== 'number' && tab.tabId === 3 ? realPreview(tab) : undefined
-  )
+  dependencies.getCachedPreview = (tab) => {
+    if (typeof tab === 'number' || tab.tabId === 1) return undefined
+    const source = realPreview(tab)!
+    return tab.tabId === 2 ? { ...source, previewSource: 'synthetic' } : source
+  }
   const activations: ActivationCall[] = []
   const source = new FakeSource(sourceSnapshot({
     activeTabId: 1, activations, tabIds: [1, 2, 3],
@@ -659,6 +661,12 @@ test('a split with one captured pane is selectable from a tab without a preview'
   await flushAsync()
   const request = transport.startRequests[0]
   assert.deepEqual(request.tabs.map((tab) => tab.slotId), ['split'])
+  const layout = request.tabs[0].previewLayout
+  assert.equal(layout?.kind, 'split')
+  assert.deepEqual(layout.children.map((pane) => pane.kind === 'leaf' && pane.preview), [
+    undefined,
+    'data:image/png;base64,preview',
+  ])
   assert.equal(request.selectedIndex, 0)
   transport.emit({ kind: 'commit' })
   await flushAsync()

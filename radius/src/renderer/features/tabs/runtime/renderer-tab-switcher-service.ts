@@ -198,10 +198,11 @@ function buildPreviewLayout(
 ): TabSwitcherPreviewLayout {
   if (node.kind === 'leaf') {
     const tab = tabsById.get(node.tabId)
+    const source = tab && getCachedPreview(tab)
     return {
       kind: 'leaf',
       tabId: node.tabId,
-      preview: tab ? getCachedPreview(tab)?.previewDataUri : undefined,
+      preview: hasRealTabPreviewSource(source) ? source?.previewDataUri : undefined,
     }
   }
   return {
@@ -244,7 +245,7 @@ function buildSwitcherTabs(
   return entries.map(({ slot, tabs, targetTab }) => {
     const rawFavicon = targetTab.favicons[0]
     const nativePreview = dependencies.getCachedPreview(targetTab)
-    const preview = nativePreview?.previewDataUri
+    const preview = hasRealTabPreviewSource(nativePreview) ? nativePreview?.previewDataUri : undefined
     const tabsById = new Map(tabs.map((entry) => [entry.tabId, entry]))
     return {
       tabId: targetTab.tabId,
