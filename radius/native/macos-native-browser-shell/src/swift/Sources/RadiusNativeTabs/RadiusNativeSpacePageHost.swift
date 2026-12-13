@@ -119,6 +119,7 @@ final class RadiusNativeSpacePageHost {
   private var swipeSlots: [String: CGFloat] = [:]
   private var requestedSwipePosition: CGFloat = 0
   private var swipeReducedMotion = false
+  private var releaseVelocity: CGFloat?
   private var searchTextTransition: (outgoing: ObjectIdentifier, incoming: ObjectIdentifier, direction: CGFloat)?
   private var searchTextProgress: CGFloat = 0
   private var stationaryLayers: [(CALayer, CATransform3D)] = []
@@ -239,6 +240,7 @@ final class RadiusNativeSpacePageHost {
     }
     clock.stop(self)
     self.motion = motion
+    if !isInteracting || motion != .interaction { releaseVelocity = nil }
     isInteracting = false
     departingCreationEdge = motion == .creation && creationEdgeEnabled && !creationEdge.isHidden
     if !departingCreationEdge { creationEdge.alphaValue = 1 }
@@ -291,7 +293,7 @@ final class RadiusNativeSpacePageHost {
   /// Prepare a newly adjacent page before revealing it. Later samples translate layers only.
   @discardableResult
   func trackSwipe(from page: RadiusNativeSpacePageView, spaces: [RadiusNativeSpace], translation: CGFloat,
-    allowsSpaceCreation: Bool = false, reducedMotion: Bool = false) -> CGFloat {
+    allowsSpaceCreation: Bool = false, reducedMotion: Bool = false, releaseVelocity: CGFloat? = nil) -> CGFloat {
     let spaceIds = spaces.map(\.id)
     let id = ObjectIdentifier(page)
     guard selected == id, let source = entries[id], let spaceId = source.spaceId,
@@ -330,6 +332,7 @@ final class RadiusNativeSpacePageHost {
     creationEdge.reducedMotion = reducedMotion
     requestedSwipePosition = swipeStartPosition - translation / surface.bounds.width
     swipeReducedMotion = reducedMotion
+    self.releaseVelocity = releaseVelocity
     return presentSwipePosition()
   }
 
@@ -413,6 +416,7 @@ final class RadiusNativeSpacePageHost {
     isInteracting = false
     departingCreationEdge = false
     swipeReducedMotion = false
+    releaseVelocity = nil
     creationEdge.alphaValue = 1
     creationEdgeEnabled = false
     updateCreationEdge(excess: 0)
@@ -558,8 +562,8 @@ final class RadiusNativeSpacePageHost {
 
   private func updateSpaceIndicators() {
     let weights = spaceIndicatorWeights
-    // The window and floating sidebar paint the same sample in every retained
-    // shell, including the destination before the root-view handoff on release.
+    // The source and prepared neighbours need identical paint before handoff.
+    // Distant hidden shells catch up if they join the strip. Clear all on settle.
     let samples = weights.map { weights in
       let paints = entries.values.compactMap { entry -> RadiusNativeSpaceBackdropSample? in
         guard let id = entry.spaceId, let weight = weights[id], weight > 0,
@@ -571,7 +575,7 @@ final class RadiusNativeSpacePageHost {
       let total = paints.reduce(CGFloat(0)) { $0 + $1.weight }
       return paints.map { RadiusNativeSpaceBackdropSample(appearance: $0.appearance, weight: $0.weight / total) }
     }
-    for entry in entries.values {
+    for (id, entry) in entries where weights == nil || visible.contains(id) {
       entry.backdrop?.setSpacePresentation(samples)
       entry.floatingBackdrop?.setSpacePresentation(samples)
       // Resolve the dot fill against this frame's backdrop, not the previous
@@ -597,13 +601,25 @@ final class RadiusNativeSpacePageHost {
   private func advance(by delta: Double) {
     guard !surface.isHidden, surface.window != nil else { settle(); return }
     elapsed += delta
-    let fraction = min(1, elapsed / motion.duration)
-    let eased = CGFloat(1 - pow(1 - fraction, 3))
+    let eased: CGFloat
+    if let releaseVelocity {
+      // Carry the measured finger speed into a critically damped landing.
+      // Normalize to the remaining distance and bound it so a fast flick
+      // cannot overshoot a page or briefly expose the opposite neighbour.
+      let distance = (from - target) * surface.bounds.width
+      let frequency = 2 * Double.pi / RadiusNativeMotionConfiguration.spaceSwipeSpringResponse
+      let speed = distance == 0 ? 0 : min(frequency, max(0, releaseVelocity / distance))
+      let remaining = (1 + (frequency - speed) * elapsed) * exp(-frequency * elapsed)
+      eased = remaining < 0.001 ? 1 : 1 - remaining
+    } else {
+      let fraction = min(1, elapsed / motion.duration)
+      eased = CGFloat(1 - pow(1 - fraction, 3))
+    }
     searchTextProgress = eased
     setPosition(from + (target - from) * eased)
     if departingCreationEdge { creationEdge.alphaValue = 1 - eased }
     progress?(eased)
-    if fraction >= 1 { settle() }
+    if eased >= 1 { settle() }
   }
 
   func unregister(_ page: RadiusNativeSpacePageView) {

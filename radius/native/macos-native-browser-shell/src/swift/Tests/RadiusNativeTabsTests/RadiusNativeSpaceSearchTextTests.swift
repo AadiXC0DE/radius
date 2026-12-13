@@ -89,7 +89,10 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
     XCTAssertEqual(text.count, 2)
     XCTAssertTrue(text.allSatisfy { !$0.frame.isEmpty && !$0.isHidden })
     try capture("released")
-    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    let deadline = Date().addingTimeInterval(1)
+    while host.isAnimating && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
     XCTAssertFalse(canvas.subviews.contains { $0 is RadiusNativeSpaceSearchText })
     try capture("committed")
     shells[1].debugSetReducedMotion(true)

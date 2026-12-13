@@ -4877,7 +4877,8 @@ final class RadiusNativeBrowserShellController: NSObject {
         accent: RadiusNativeSpaceCreationEdgeView.themeAccent(look: state.spaceLook,
           fallback: NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor)))
       let excess = spacePageHost?.trackSwipe(from: sidebarPageView, spaces: state.spaces,
-        translation: translation, allowsSpaceCreation: canCreate, reducedMotion: reducedMotion) ?? 0
+        translation: translation, allowsSpaceCreation: canCreate, reducedMotion: reducedMotion,
+        releaseVelocity: result.ended ? result.velocity : nil) ?? 0
       let cue = spaceCreationOverdrag.update(excess: excess, timestamp: event.timestamp)
       if cue.armedChanged && state.spaceSwipeHaptics { performSpaceSwipeHaptic() }
     }

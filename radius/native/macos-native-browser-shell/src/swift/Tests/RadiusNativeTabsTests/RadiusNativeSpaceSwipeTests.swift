@@ -499,7 +499,10 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
       XCTAssertTrue(pager.isAnimating, "The whole retained space page, not NSClipView, owns the transition")
       try send(delta * 100, phase: [], momentum: .began)
       try send(0, phase: [], momentum: .ended)
-      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+      let deadline = Date().addingTimeInterval(1)
+      while pager.isAnimating && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+      }
       XCTAssertFalse(pager.isAnimating)
       XCTAssertTrue(shells[to].isSpacePresented)
       XCTAssertFalse(shells[from].isSpacePresented)
