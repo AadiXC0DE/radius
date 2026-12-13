@@ -5464,7 +5464,10 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
       } }],
     closeTab: async (tabId, authorized, recordRecentlyClosed) => (await loadUndo()).close(tabId, authorized, recordRecentlyClosed),
     closeTabs: async (tabIds, authorized, expectedRevision, expectedModelRevision, expectedLayoutRevision, expectedGroupMetadata, closeGroupId) => (await loadUndo()).closeTabs(tabIds, authorized, expectedRevision, expectedModelRevision, expectedLayoutRevision, expectedGroupMetadata, closeGroupId),
-    authorize: async () => (await getWorkOSAuthSession({ rejectIfUnavailable: true })).authenticated === true,
+    authorize: async () => {
+      const session = await getWorkOSAuthSession({ rejectIfUnavailable: true })
+      return session.authenticated === true || session.authDisabled === true
+    },
     presentation: () => {
       const profile = currentProfile()
       return { shellId: `browser-window:${createdWindow.id}`, profileName: profile.name,

@@ -79,13 +79,10 @@ final class RadiusNativeSpacePageHost {
     var spaceId: String?
     var sidebarWidth: Double?
     let setSidebarWidth: ((Double) -> Void)?
-    let searchText: (() -> NSTextField?)?
-    let searchPresentation = RadiusNativeSpaceSearchText()
     init(page: RadiusNativeSpacePageView, home: NSView, spacesView: RadiusNativeSpacesView?,
-      searchText: (() -> NSTextField?)?, setSidebarWidth: ((Double) -> Void)?) {
+      setSidebarWidth: ((Double) -> Void)?) {
       self.page = page; self.home = home; autoresizingMask = page.autoresizingMask
       self.spacesView = spacesView
-      self.searchText = searchText
       self.setSidebarWidth = setSidebarWidth
     }
   }
@@ -136,8 +133,7 @@ final class RadiusNativeSpacePageHost {
     let remaining = (1 + (frequency - speed) * time) * exp(-frequency * time)
     return remaining < 0.001 ? 1 : 1 - remaining
   }
-  private var searchTextTransition: (outgoing: ObjectIdentifier, incoming: ObjectIdentifier, direction: CGFloat)?
-  private var searchTextProgress: CGFloat = 0
+  private let addressTransition = RadiusNativeSpaceAddressTransition()
   private var stationaryLayers: [(CALayer, CATransform3D)] = []
   /// Preserve release intent even when an unready neighbour cannot be painted.
   var swipeTranslation: CGFloat? {
@@ -153,7 +149,7 @@ final class RadiusNativeSpacePageHost {
   init(clock: RadiusRowAnimationClock? = nil) { self.clock = clock ?? RadiusRowAnimationClock() }
 
   func register(_ page: RadiusNativeSpacePageView, in home: NSView, presented: Bool,
-    spacesView: RadiusNativeSpacesView? = nil, searchText: (() -> NSTextField?)? = nil,
+    spacesView: RadiusNativeSpacesView? = nil,
     backdrop: RadiusNativeWindowBackdropView? = nil, floatingBackdrop: RadiusNativeWindowBackdropView? = nil,
     setSidebarWidth: ((Double) -> Void)? = nil) {
     CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -167,7 +163,7 @@ final class RadiusNativeSpacePageHost {
       }
     }
     let entry = Entry(page: page, home: home, spacesView: spacesView,
-      searchText: searchText, setSidebarWidth: setSidebarWidth)
+      setSidebarWidth: setSidebarWidth)
     entry.backdrop = backdrop; entry.floatingBackdrop = floatingBackdrop
     backdrop?.onSpaceAppearanceChanged = { [weak self] in self?.prepareArtwork() }
     floatingBackdrop?.onSpaceAppearanceChanged = { [weak self] in self?.prepareArtwork() }
@@ -231,7 +227,6 @@ final class RadiusNativeSpacePageHost {
     let hidden = !eligible || region.isEmpty || home.alphaValue == 0
     if surface.isHidden != hidden { surface.isHidden = hidden }
     if surface.isAccessibilityHidden() != hidden { surface.setAccessibilityHidden(hidden) }
-    if searchTextTransition != nil { updateSearchText() }
   }
 
   @discardableResult
@@ -245,13 +240,6 @@ final class RadiusNativeSpacePageHost {
       interruptLanding()
     }
     let outgoing = selected
-    searchTextTransition = nil
-    searchTextProgress = 0
-    if animated, motion == .interaction, let outgoing,
-      let oldText = entries[outgoing]?.searchText?()?.stringValue,
-      let newText = incoming.searchText?()?.stringValue, oldText != newText {
-      searchTextTransition = (outgoing, id, direction < 0 ? -1 : 1)
-    }
     if !isAnimating && !isInteracting {
       position = 0
       visible = outgoing.map { [$0] } ?? []
@@ -282,6 +270,10 @@ final class RadiusNativeSpacePageHost {
       item.page.setFrameOrigin(.init(x: 0,
         y: -RadiusNativeSpaceTransition.region(in: item.page.bounds).minY))
       item.container.translateChildren(x: item.slot * surface.bounds.width)
+    }
+    if animated, motion == .interaction, let outgoing = outgoing.flatMap({ entries[$0] }),
+      abs(incoming.slot - outgoing.slot) == 1 {
+      prepareAddressTransition(between: outgoing, and: incoming)
     }
     setPosition(position)
     progress = onProgress; finish = onFinish
@@ -327,7 +319,6 @@ final class RadiusNativeSpacePageHost {
       isInteracting = false
     }
     if !isInteracting {
-      searchTextTransition = nil
       swipeStartPosition = interruptedLanding || isAnimating ? position - source.slot : 0
       if creationEdgeEnabled, swipeStartPosition > 0 {
         swipeStartPosition = RadiusNativeSpaceCreationOverdrag.rawExcess(
@@ -441,6 +432,10 @@ final class RadiusNativeSpacePageHost {
     let startX = layer.sublayerTransform.m41
     let endX = -destination.slot * surface.bounds.width - surface.track.frame.minX
     animate(layer, "sublayerTransform.translation.x", from: startX, to: endX)
+    if let address = addressTransition.movingLayer {
+      animate(address, "sublayerTransform.translation.x", from: address.sublayerTransform.m41,
+        to: addressTransition.translation(at: destination.slot, width: surface.bounds.width))
+    }
     for (fixed, _) in stationaryLayers {
       let x = fixed.transform.m41
       animate(fixed, "transform.translation.x", from: x, to: x + startX - endX)
@@ -500,8 +495,8 @@ final class RadiusNativeSpacePageHost {
     defer { CATransaction.commit() }
     clock.stop(self)
     clearLanding()
+    addressTransition.reset()
     restoreStationaryElements()
-    searchTextTransition = nil
     isInteracting = false
     departingCreationEdge = false
     swipeReducedMotion = false
@@ -538,7 +533,6 @@ final class RadiusNativeSpacePageHost {
     for (id, entry) in entries {
       entry.page.acceptsSpaceInput = id == selected && surface.acceptsPageInput && entry.eligible
     }
-    updateSearchText()
   }
 
   /// Only the current page and its adjacent destinations warm artwork. All
@@ -569,7 +563,6 @@ final class RadiusNativeSpacePageHost {
       entry.page.onCreationTranslation?(carriesHeader && visible.contains(id)
         ? (entry.slot - value) * surface.bounds.width : 0)
     }
-    updateSearchText()
     updateSpaceIndicators()
     updateCreationEdge(excess: max(0, value * surface.bounds.width))
     // Moving NSView geometry walks every descendant's AppKit tracking areas
@@ -578,6 +571,35 @@ final class RadiusNativeSpacePageHost {
     surface.track.layer?.sublayerTransform = CATransform3DMakeTranslation(
       -value * surface.bounds.width - surface.track.frame.minX, 0, 0)
     updateStationaryElements()
+    updateAddressTransition(at: value, carriesHeader: carriesHeader)
+  }
+
+  private func updateAddressTransition(at value: CGFloat, carriesHeader: Bool) {
+    guard motion == .interaction, !carriesHeader, !swipeReducedMotion else {
+      addressTransition.reset()
+      return
+    }
+    // Keep the incoming picture at the endpoint if the compositor lands before
+    // the selected shell has been acknowledged. Settle restores its live bar.
+    let lower = floor(value), upper = ceil(value)
+    if lower != upper {
+      let pages = visible.compactMap { entries[$0] }
+      if let left = pages.first(where: { $0.slot == lower }),
+        let right = pages.first(where: { $0.slot == upper }) {
+        prepareAddressTransition(between: left, and: right)
+      } else { addressTransition.reset() }
+    }
+    addressTransition.present(at: value, width: surface.bounds.width)
+  }
+
+  private func prepareAddressTransition(between first: Entry, and second: Entry) {
+    let (left, right) = first.slot < second.slot ? (first, second) : (second, first)
+    guard let leftHome = left.home, let rightHome = right.home, let canvas = surface.superview else {
+      addressTransition.reset()
+      return
+    }
+    addressTransition.prepare(left: left.page, leftHome: leftHome, slot: left.slot,
+      right: right.page, rightHome: rightHome, in: canvas, width: surface.bounds.width)
   }
 
   private func restoreStationaryElements() {
@@ -624,23 +646,6 @@ final class RadiusNativeSpacePageHost {
     // Each page retains its own clip and input ownership. Their complementary
     // clips reveal one stationary item across the moving seam, with no snapshot,
     // reparenting, duplicate hit target, or per-frame AppKit layout.
-  }
-
-  private func updateSearchText() {
-    for (id, entry) in entries {
-      guard isAnimating, !isInteracting, !surface.isHidden,
-        let transition = searchTextTransition,
-        id == transition.outgoing || id == transition.incoming, entry.eligible,
-        let container = surface.superview, let field = entry.searchText?() else {
-        entry.searchPresentation.restore()
-        continue
-      }
-      // Start a complete text transition only when selection commits after
-      // release, regardless of how far the finger already moved the pages.
-      let distance = ((id == transition.incoming ? 1 : 0) - searchTextProgress) * transition.direction
-      entry.searchPresentation.present(field, in: container,
-        translation: distance * surface.bounds.width, opacity: max(0, 1 - abs(distance)))
-    }
   }
 
   private var spaceIndicatorWeights: [String: CGFloat]? {
@@ -695,7 +700,6 @@ final class RadiusNativeSpacePageHost {
         // The settled backdrop may reuse its first layer for the sole endpoint.
         for layer in flight.layers { layer.removeAnimation(forKey: Self.landingKey) }
       }
-      searchTextProgress = eased
       setPosition(flight.start + (flight.end - flight.start) * eased)
       progress?(eased)
       if eased >= 1 {
@@ -716,7 +720,6 @@ final class RadiusNativeSpacePageHost {
       let fraction = min(1, elapsed / motion.duration)
       eased = CGFloat(1 - pow(1 - fraction, 3))
     }
-    searchTextProgress = eased
     setPosition(from + (target - from) * eased)
     if departingCreationEdge { creationEdge.alphaValue = 1 - eased }
     progress?(eased)
@@ -724,6 +727,7 @@ final class RadiusNativeSpacePageHost {
   }
 
   func unregister(_ page: RadiusNativeSpacePageView) {
+    addressTransition.reset()
     restoreStationaryElements()
     let id = ObjectIdentifier(page)
     if landing?.page == id { interruptLanding() }
@@ -732,7 +736,6 @@ final class RadiusNativeSpacePageHost {
     entry.floatingBackdrop?.onSpaceAppearanceChanged = nil
     entry.backdrop?.spacePresentationView.prepare([])
     entry.floatingBackdrop?.spacePresentationView.prepare([])
-    entry.searchPresentation.restore()
     page.onCreationTranslation?(0)
     entry.spacesView?.setSelectionPresentation(nil)
     entry.backdrop?.setSpacePresentation(nil)
