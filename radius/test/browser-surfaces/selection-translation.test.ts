@@ -124,9 +124,23 @@ test('selection confirmation is explicitly selection-only and has no always/neve
     origin: 'https://example.test', pageLanguage: 'fr', suggestedTarget: 'en', selectedText: 'Bonjour',
   })
   assert.deepEqual(options.buttons, ['Not Now', 'Translate'])
-  assert.match(options.detail!, /only the selected text to en/)
+  assert.match(options.detail!, /only the selected text to English/)
   assert.equal(options.cancelId, 0)
   assert.equal(options.defaultId, 1)
+})
+
+for (const [code, label] of [['en', 'English'], ['fr', 'French'], ['en-GB', 'British English'], ['zh-Hant', 'Traditional Chinese']]) {
+  test(`translation labels expand ${code} into ${label}`, () => {
+    const options = selectionTranslationResultOptions({ success: true, translatedText: 'Hello', targetLanguage: code })
+    assert.equal(options?.message, `Translated to ${label}`)
+    const preview = selectionTranslationResultOptions({ success: true, translatedText: 'a'.repeat(2001), targetLanguage: code })
+    assert.equal(preview?.message, `Translation preview (${label})`)
+  })
+}
+
+test('unknown language codes do not leak machine labels into the title', () => {
+  const options = selectionTranslationResultOptions({ success: true, translatedText: 'Hello', targetLanguage: 'zz' })
+  assert.equal(options?.message, 'Translated to the selected language')
 })
 
 for (const fixture of [
@@ -204,7 +218,7 @@ test('display limits preserve short translations and never split a surrogate pai
     const complete = selectionTranslationResultOptions({ success: true, translatedText: 'Hello', targetLanguage })
     assert.ok(complete)
     assert.equal(complete.detail, 'Hello')
-    assert.equal(complete.message, `Translated to ${targetLanguage}`)
+    assert.equal(complete.message, `Translated to ${new Intl.DisplayNames(['en'], { type: 'language' }).of(targetLanguage)}`)
   }
   const preview = selectionTranslationResultOptions({ success: true, translatedText: 'a'.repeat(1999) + '😀more', targetLanguage: 'en' })
   assert.ok(preview)

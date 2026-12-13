@@ -9,6 +9,12 @@ import type {
 const MAX_RESULT_DISPLAY_CHARACTERS = 2000
 const MAX_RESULT_DISPLAY_LINES = 20
 const MAX_TARGET_LANGUAGE_LENGTH = 35
+const languageNames = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' })
+
+function languageLabel(code: string): string {
+  try { return languageNames.of(code) || 'the selected language' }
+  catch { return 'the selected language' }
+}
 
 function translationPreview(text: string): { text: string; omitted: boolean } {
   let end = Math.min(text.length, MAX_RESULT_DISPLAY_CHARACTERS)
@@ -30,7 +36,7 @@ export function selectionTranslationOfferOptions(request: TranslationShowOfferRe
     type: 'question',
     title: 'Translate selected text?',
     message: 'Translate selected text?',
-    detail: `Translate only the selected text to ${request.suggestedTarget} using your browser's translation service?`,
+    detail: `Translate only the selected text to ${languageLabel(request.suggestedTarget)} using your browser's translation service?`,
     buttons: ['Not Now', 'Translate'],
     cancelId: 0,
     defaultId: 1,
@@ -52,10 +58,11 @@ export function selectionTranslationResultOptions(payload: unknown): MessageBoxO
   const preview = translationPreview(result.translatedText)
   const success = result.success && (preview.text.trim().length > 0 || preview.omitted)
   const incomplete = success && preview.omitted
+  const targetLabel = languageLabel(targetLanguage)
   return {
     type: success ? 'info' : 'warning',
     title: incomplete ? 'Selected text translation preview' : success ? 'Selected text translation' : 'Translation unavailable',
-    message: incomplete ? `Translation preview (${targetLanguage})` : success ? `Translated to ${targetLanguage}` : 'Could not translate the selected text',
+    message: incomplete ? `Translation preview (${targetLabel})` : success ? `Translated to ${targetLabel}` : 'Could not translate the selected text',
     detail: success
       ? preview.text + (incomplete ? '\n\n[Remaining translation omitted from this preview. Select a shorter passage to see its full translation.]' : '')
       : 'Your search provider may not support selected-text translation, or its translation service may be unavailable. No page translation was performed.',

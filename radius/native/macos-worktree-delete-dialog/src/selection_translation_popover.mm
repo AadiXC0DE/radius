@@ -9,6 +9,7 @@
 @property(nonatomic, strong) NSPopover* popover;
 @property(nonatomic, strong) NSTextField* heading;
 @property(nonatomic, strong) NSTextView* text;
+@property(nonatomic, strong) NSScrollView* scroll;
 @property(nonatomic, strong) NSButton* cancel;
 @property(nonatomic, strong) id scrollMonitor;
 @property(nonatomic, copy) NSString* identifier;
@@ -17,11 +18,45 @@
 - (void)emit:(NSString*)action;
 - (void)dismiss:(id)sender;
 - (void)finish;
+- (void)fitContent;
 @end
 
 static NSMutableDictionary<NSString*, RadiusSelectionTranslationPopover*>* TranslationPopovers;
 
 @implementation RadiusSelectionTranslationPopover
+- (void)fitContent {
+  // Measure with the same native fonts/container used to draw the result.
+  // Short results shrink in both axes; long results wrap and scroll instead
+  // of growing into a document-sized sheet.
+  constexpr CGFloat padding = 16;
+  constexpr CGFloat minWidth = 260;
+  constexpr CGFloat maxWidth = 360;
+  constexpr CGFloat maxTextHeight = 240;
+  CGFloat titleWidth = [self.heading.stringValue sizeWithAttributes:@{NSFontAttributeName : self.heading.font}].width;
+  CGFloat textWidth = [self.text.string sizeWithAttributes:@{NSFontAttributeName : self.text.font}].width;
+  CGFloat width = ceil(MIN(maxWidth, MAX(minWidth, MAX(titleWidth, textWidth) + padding * 2 + 14)));
+  CGFloat contentWidth = width - padding * 2;
+  CGFloat titleHeight = ceil([self.heading.stringValue boundingRectWithSize:NSMakeSize(contentWidth, 60)
+                                                                    options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                                                 attributes:@{NSFontAttributeName : self.heading.font}
+                                                                    context:nil]
+      .size.height);
+  titleHeight = MAX(18, MIN(60, titleHeight));
+  // Always reserve the scrollbar gutter so enabling it cannot change wrapping.
+  CGFloat documentWidth = contentWidth - 15;
+  self.text.textContainer.containerSize = NSMakeSize(documentWidth - 4, CGFLOAT_MAX);
+  [self.text.layoutManager ensureLayoutForTextContainer:self.text.textContainer];
+  CGFloat documentHeight = ceil([self.text.layoutManager usedRectForTextContainer:self.text.textContainer].size.height) + 8;
+  CGFloat textHeight = MAX(26, MIN(maxTextHeight, documentHeight));
+  CGFloat height = padding + titleHeight + 10 + textHeight + 12 + 28 + padding;
+  self.popover.contentViewController.view.frame = NSMakeRect(0, 0, width, height);
+  self.heading.frame = NSMakeRect(padding, height - padding - titleHeight, contentWidth, titleHeight);
+  self.scroll.frame = NSMakeRect(padding, padding + 28 + 12, contentWidth, textHeight);
+  self.scroll.hasVerticalScroller = documentHeight > maxTextHeight;
+  self.text.frame = NSMakeRect(0, 0, documentWidth, MAX(textHeight, documentHeight));
+  self.cancel.frame = NSMakeRect(width - padding - 78, padding, 78, 28);
+  self.popover.contentSize = NSMakeSize(width, height);
+}
 - (void)emit:(NSString*)action {
   if (!self.callback) return;
   napi_handle_scope scope;
@@ -120,15 +155,14 @@ napi_value Show(napi_env env, napi_callback_info info) {
   controller.popover.animates = NO;
   controller.popover.appearance = source.window.effectiveAppearance;
   NSViewController* vc = [NSViewController new];
-  NSView* root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 360, 270)];
+  NSView* root = [[NSView alloc] initWithFrame:NSZeroRect];
   vc.view = root;
   controller.popover.contentViewController = vc;
-  controller.popover.contentSize = root.frame.size;
   controller.heading = [NSTextField wrappingLabelWithString:Text(payload, @"title")];
   controller.heading.font = [NSFont boldSystemFontOfSize:14];
-  controller.heading.frame = NSMakeRect(18, 224, 324, 30);
   [root addSubview:controller.heading];
   NSScrollView* scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 58, 328, 160)];
+  controller.scroll = scroll;
   scroll.hasVerticalScroller = YES;
   scroll.drawsBackground = NO;
   controller.text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 310, 160)];
@@ -141,7 +175,7 @@ napi_value Show(napi_env env, napi_callback_info info) {
   controller.text.verticallyResizable = YES;
   controller.text.horizontallyResizable = NO;
   controller.text.autoresizingMask = NSViewWidthSizable;
-  controller.text.textContainer.widthTracksTextView = YES;
+  controller.text.textContainer.widthTracksTextView = NO;
   controller.text.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
   controller.text.string = Text(payload, @"text");
   [controller.text setAccessibilityLabel:@"Selected text translation"];
@@ -151,6 +185,7 @@ napi_value Show(napi_env env, napi_callback_info info) {
   controller.cancel.frame = NSMakeRect(246, 16, 98, 28);
   controller.cancel.keyEquivalent = @"\e";
   [root addSubview:controller.cancel];
+  [controller fitContent];
   TranslationPopovers[identifier] = controller;
   __weak RadiusSelectionTranslationPopover* weak = controller;
   controller.scrollMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel
@@ -176,6 +211,7 @@ napi_value Update(napi_env env, napi_callback_info info) {
   if (!controller || !payload || !controller.popover.shown) return Boolean(env, false);
   controller.heading.stringValue = Text(payload, @"title");
   controller.text.string = Text(payload, @"text");
+  [controller fitContent];
   [controller.text scrollRangeToVisible:NSMakeRange(0, 0)];
   controller.cancel.title = @"Done";
   return Boolean(env, true);
