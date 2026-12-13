@@ -21,6 +21,14 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
   }
 
   func testAddressChangesInPlaceWhenSwipeCommits() throws {
+    try exerciseSwipe(differentControls: false)
+  }
+
+  func testWholeAddressBarTravelsWhenTheControlsDiffer() throws {
+    try exerciseSwipe(differentControls: true)
+  }
+
+  private func exerciseSwipe(differentControls: Bool) throws {
     guard let id = ProcessInfo.processInfo.environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init) else {
       throw XCTSkip("Run under macos-virtual-display-lab for rendered search text")
     }
@@ -41,7 +49,7 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
       let state = RadiusNativeBrowserShellState(shellId: "search-\(index)",
         spaces: (0..<2).map { .init(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == index) },
         activeTabId: index + 1, sidebarWidth: 260,
-        singlePaneLayout: .init(enabled: true, targetWebContentsId: index + 1),
+        singlePaneLayout: .init(enabled: index == 0 || !differentControls, targetWebContentsId: index + 1),
         addressBarPresentation: .init(tabId: index + 1, url: url),
         tabs: [.init(tabId: index + 1, title: "Space \(index)", url: url, active: true)])
       let controller = RadiusNativeBrowserShellController(sourceView: canvas, state: state,
@@ -58,6 +66,9 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
         return view.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
       }
       return view.subviews.flatMap { visibleAddresses(in: $0) }
+    }
+    func movingBar() -> NSView? {
+      canvas.subviews.first { $0.identifier?.rawValue == "radius.space.address-transition" }
     }
     let initialField = try XCTUnwrap(visibleAddresses(in: canvas).first)
     let addressOrigin = initialField.convert(CGPoint.zero, to: canvas)
@@ -89,6 +100,26 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
     assertAddress("alpha.example")
     try capture("resting")
     swipe(-52, phase: .began)
+    if differentControls {
+      let bar = try XCTUnwrap(movingBar())
+      let track = try XCTUnwrap(bar.layer?.sublayers?.first)
+      XCTAssertEqual(track.sublayerTransform.m41, -26, accuracy: 0.01)
+      XCTAssertTrue(bar.isAccessibilityHidden())
+      let pictures = try XCTUnwrap(track.sublayers)
+      // Hidden peer shells must supply painted controls as well as geometry.
+      func hasPaint(_ picture: CALayer) -> Bool {
+        guard let contents = picture.contents else { return false }
+        let bitmap = NSBitmapImageRep(cgImage: contents as! CGImage)
+        for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+          for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
+            if (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 { return true }
+          }
+        }
+        return false
+      }
+      XCTAssertTrue(pictures.contains { $0.frame.midX < 260 && hasPaint($0) })
+      XCTAssertTrue(pictures.contains { $0.frame.midX > 260 && hasPaint($0) })
+    } else { XCTAssertNil(movingBar()) }
     assertAddress("alpha.example")
     try capture("swipe-left")
     swipe(-104)
@@ -97,11 +128,15 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
     assertAddress("alpha.example")
     try capture("reversed")
     swipe(0, phase: .cancelled); host.settle()
+    XCTAssertNil(movingBar())
     assertAddress("alpha.example")
     try capture("restored")
     swipe(-468, phase: .began)
     assertAddress("alpha.example")
     swipe(0, phase: .ended)
+    if differentControls {
+      XCTAssertNotNil(movingBar()?.layer?.sublayers?.first?.animation(forKey: "radius.space.swipe-landing"))
+    }
     XCTAssertTrue(shells[1].presentSpace(from: shells[0], direction: 1))
     activeIndex = 1
     assertAddress("bravo.example")
@@ -111,9 +146,11 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
       RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
     assertAddress("bravo.example")
+    XCTAssertNil(movingBar())
     try capture("committed")
     shells[1].debugSetReducedMotion(true)
     swipe(100, phase: .began)
+    XCTAssertNil(movingBar())
     assertAddress("bravo.example")
     swipe(0, phase: .cancelled)
     XCTAssertTrue(shells[0].presentSpace(from: shells[1], direction: -1))

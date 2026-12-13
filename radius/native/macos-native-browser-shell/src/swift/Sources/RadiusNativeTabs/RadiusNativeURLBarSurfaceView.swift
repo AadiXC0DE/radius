@@ -103,6 +103,11 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
     refreshInteraction(animated: false); needsLayout = true
   }
 
+  var spaceAddressPart: RadiusNativeSpaceAddressPart {
+    let kinds = actions.filter { $0.frameInRoot?.isEmpty == false && !$0.view.isHidden }.map { $0.kind.rawValue }
+    return .init(view: self, controls: ["url-surface"] + kinds)
+  }
+
   func setSplitMenuOpen(_ open: Bool) {
     guard flags.splitMenuOpen != open else { return }
     flags.splitMenuOpen = open

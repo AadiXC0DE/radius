@@ -133,6 +133,7 @@ final class RadiusNativeSpacePageHost {
     let remaining = (1 + (frequency - speed) * time) * exp(-frequency * time)
     return remaining < 0.001 ? 1 : 1 - remaining
   }
+  private let addressTransition = RadiusNativeSpaceAddressTransition()
   private var stationaryLayers: [(CALayer, CATransform3D)] = []
   /// Preserve release intent even when an unready neighbour cannot be painted.
   var swipeTranslation: CGFloat? {
@@ -269,6 +270,10 @@ final class RadiusNativeSpacePageHost {
       item.page.setFrameOrigin(.init(x: 0,
         y: -RadiusNativeSpaceTransition.region(in: item.page.bounds).minY))
       item.container.translateChildren(x: item.slot * surface.bounds.width)
+    }
+    if animated, motion == .interaction, let outgoing = outgoing.flatMap({ entries[$0] }),
+      abs(incoming.slot - outgoing.slot) == 1 {
+      prepareAddressTransition(between: outgoing, and: incoming)
     }
     setPosition(position)
     progress = onProgress; finish = onFinish
@@ -427,6 +432,10 @@ final class RadiusNativeSpacePageHost {
     let startX = layer.sublayerTransform.m41
     let endX = -destination.slot * surface.bounds.width - surface.track.frame.minX
     animate(layer, "sublayerTransform.translation.x", from: startX, to: endX)
+    if let address = addressTransition.movingLayer {
+      animate(address, "sublayerTransform.translation.x", from: address.sublayerTransform.m41,
+        to: addressTransition.translation(at: destination.slot, width: surface.bounds.width))
+    }
     for (fixed, _) in stationaryLayers {
       let x = fixed.transform.m41
       animate(fixed, "transform.translation.x", from: x, to: x + startX - endX)
@@ -486,6 +495,7 @@ final class RadiusNativeSpacePageHost {
     defer { CATransaction.commit() }
     clock.stop(self)
     clearLanding()
+    addressTransition.reset()
     restoreStationaryElements()
     isInteracting = false
     departingCreationEdge = false
@@ -561,6 +571,35 @@ final class RadiusNativeSpacePageHost {
     surface.track.layer?.sublayerTransform = CATransform3DMakeTranslation(
       -value * surface.bounds.width - surface.track.frame.minX, 0, 0)
     updateStationaryElements()
+    updateAddressTransition(at: value, carriesHeader: carriesHeader)
+  }
+
+  private func updateAddressTransition(at value: CGFloat, carriesHeader: Bool) {
+    guard motion == .interaction, !carriesHeader, !swipeReducedMotion else {
+      addressTransition.reset()
+      return
+    }
+    // Keep the incoming picture at the endpoint if the compositor lands before
+    // the selected shell has been acknowledged. Settle restores its live bar.
+    let lower = floor(value), upper = ceil(value)
+    if lower != upper {
+      let pages = visible.compactMap { entries[$0] }
+      if let left = pages.first(where: { $0.slot == lower }),
+        let right = pages.first(where: { $0.slot == upper }) {
+        prepareAddressTransition(between: left, and: right)
+      } else { addressTransition.reset() }
+    }
+    addressTransition.present(at: value, width: surface.bounds.width)
+  }
+
+  private func prepareAddressTransition(between first: Entry, and second: Entry) {
+    let (left, right) = first.slot < second.slot ? (first, second) : (second, first)
+    guard let leftHome = left.home, let rightHome = right.home, let canvas = surface.superview else {
+      addressTransition.reset()
+      return
+    }
+    addressTransition.prepare(left: left.page, leftHome: leftHome, slot: left.slot,
+      right: right.page, rightHome: rightHome, in: canvas, width: surface.bounds.width)
   }
 
   private func restoreStationaryElements() {
@@ -688,6 +727,7 @@ final class RadiusNativeSpacePageHost {
   }
 
   func unregister(_ page: RadiusNativeSpacePageView) {
+    addressTransition.reset()
     restoreStationaryElements()
     let id = ObjectIdentifier(page)
     if landing?.page == id { interruptLanding() }

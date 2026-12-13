@@ -54,6 +54,7 @@
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeWindowBackdrop.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeSpaceLook.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeSpaceBackdropPresentation.swift",
+            "src/swift/Sources/RadiusNativeTabs/RadiusNativeSpaceAddressTransition.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeSpacePageHost.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeGlassEffectView.swift",
             "src/swift/Sources/RadiusNativeTabs/RadiusNativeFloatingSidebarBackdrop.swift",

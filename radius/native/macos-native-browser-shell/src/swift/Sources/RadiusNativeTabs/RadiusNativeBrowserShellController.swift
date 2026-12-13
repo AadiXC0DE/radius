@@ -2889,6 +2889,15 @@ final class RadiusNativeBrowserShellController: NSObject {
     let host = RadiusNativeSpacePageHost.forWindow(window)
     spacePageHost = host
     sidebarPageView.stationaryElements = { [weak self] in self?.stationarySpaceElements() ?? [] }
+    sidebarPageView.addressBarParts = { [weak self] in
+      guard let self else { return [] }
+      var parts = self.urlBarSurfaces.sidebarAddressParts
+      for (kind, view) in [("search", self.sidebarSearchView as NSView),
+        ("page", self.sidebarPageButton), ("copy", self.sidebarCopyButton)] where !view.isHidden && !view.bounds.isEmpty {
+        parts.append(.init(view: view, controls: [kind]))
+      }
+      return parts
+    }
     sidebarPageView.onCreationTranslation = { [weak self] x in
       guard let self, self.creationHeaderTranslation != x else { return }
       self.presentCreationHeader(translation: x)
