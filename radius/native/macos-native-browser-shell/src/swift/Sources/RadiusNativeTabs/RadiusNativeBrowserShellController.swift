@@ -2259,6 +2259,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   private(set) var spaceLayoutReuseCount = 0
   private var style: RadiusNativeTabStyle { .sidebarBrowser }
   private var creationHeaderTranslation: CGFloat = 0
+  private let sidebarSearchContainer = NSView(frame: .zero)
+  private lazy var sidebarSearchGlass = RadiusNativeGlassEffectView.addressBarMaterial()
   private let sidebarSearchView = RadiusNativeOmniboxActivationView(frame: .zero)
   private let sidebarCopyButton = RadiusNativeCopyLinkButton(frame: .zero)
   private let sidebarPageButton = RadiusNativeURLBarActionButton(kind: .site)
@@ -2892,7 +2894,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarPageView.addressBarParts = { [weak self] in
       guard let self else { return [] }
       var parts = self.urlBarSurfaces.sidebarAddressParts
-      for (kind, view) in [("search", self.sidebarSearchView as NSView),
+      for (kind, view) in [("search", self.sidebarSearchContainer),
         ("page", self.sidebarPageButton), ("copy", self.sidebarCopyButton)] where !view.isHidden && !view.bounds.isEmpty {
         parts.append(.init(view: view, controls: [kind]))
       }
@@ -4188,9 +4190,10 @@ final class RadiusNativeBrowserShellController: NSObject {
       if let tabId = self.state.activeTabId { self.emit(.focusAddress(tabId: tabId)) }
       else { self.emit(.newTab) }
     }
-    sidebarSearchView.wantsLayer = true
-    sidebarSearchView.layer?.cornerRadius = 9
-    sidebarView.addSubview(sidebarSearchView)
+    sidebarSearchContainer.wantsLayer = true
+    sidebarView.addSubview(sidebarSearchContainer)
+    sidebarSearchContainer.addSubview(sidebarSearchView)
+    sidebarSearchView.autoresizingMask = [.width, .height]
     sidebarCopyButton.target = self
     sidebarCopyButton.action = #selector(copySidebarLink)
     sidebarView.addSubview(sidebarCopyButton)
@@ -5971,12 +5974,19 @@ final class RadiusNativeBrowserShellController: NSObject {
     // even when Downloads has nothing to show. All controls share one baseline.
     layoutSidebarFooter()
     let sidebarAddress = RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth)
-    sidebarSearchView.frame = sidebarAddress
-    sidebarSearchView.isHidden = creatingSpace || activePaneToolbarPresentation != nil || !sidebarVisuallyPresented || browserChromeHidden
+    sidebarSearchContainer.frame = sidebarAddress
+    sidebarSearchView.frame = sidebarSearchContainer.bounds
+    sidebarSearchContainer.isHidden = creatingSpace || activePaneToolbarPresentation != nil || !sidebarVisuallyPresented || browserChromeHidden
     sidebarSearchView.update(presentation: state.addressBarPresentation, activeTab: activeTab,
       dark: state.dark, accentColor: accent, accessibilityScope: "sidebar")
     sidebarSearchView.configureURLSurface(nil, theme: .init(dark: state.dark), trailingTextReserve: 60)
-    sidebarSearchView.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(state.dark ? 0.12 : 0.07).cgColor
+    if !sidebarSearchContainer.isHidden {
+      if sidebarSearchGlass.superview == nil {
+        sidebarSearchGlass.frame = sidebarSearchContainer.bounds
+        sidebarSearchContainer.addSubview(sidebarSearchGlass, positioned: .below, relativeTo: sidebarSearchView)
+      }
+      sidebarSearchGlass.applyAddressBarTheme(.init(dark: state.dark))
+    }
     sidebarCopyFrame = CGRect(x: sidebarAddress.maxX - 58 + sidebarInset,
       y: sidebarAddress.midY - 12 + sidebarInset, width: 24, height: 24)
     sidebarCopyButton.frame = sidebarCopyFrame
@@ -6052,7 +6062,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     defer { CATransaction.commit() }
     navigationControlsView.presentSpaceCreation(translation: x,
       hidden: spaceCreationActive && !spaceCreationEntering, interactive: !spaceCreationActive)
-    for view in [sidebarSearchView as NSView, sidebarCopyButton, sidebarPageButton] {
+    for view in [sidebarSearchContainer, sidebarCopyButton, sidebarPageButton] {
       view.layer?.transform = CATransform3DMakeTranslation(x, 0, 0)
     }
     urlBarSurfaces.translateSidebarForSpaceCreation(x,
@@ -6084,7 +6094,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     updateNativeWindowChrome()
     if !visible {
       if !state.pagePopup { navigationControlsView.isHidden = true }
-      sidebarSearchView.isHidden = true
+      sidebarSearchContainer.isHidden = true
       sidebarCopyButton.isHidden = true
     }
     // Hiding/sliding the drawer does not guarantee mouseExited delivery.
