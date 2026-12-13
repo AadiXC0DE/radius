@@ -81,7 +81,7 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
     swipe(0, phase: .cancelled); host.settle()
     XCTAssertFalse(canvas.subviews.contains { $0 is RadiusNativeSpaceSearchText })
     try capture("restored")
-    swipe(-234, phase: .began)
+    swipe(-468, phase: .began)
     swipe(0, phase: .ended)
     XCTAssertTrue(shells[1].presentSpace(from: shells[0], direction: 1))
     activeIndex = 1

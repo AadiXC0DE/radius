@@ -2294,6 +2294,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var tabShortcutHintsVisible = false
   private var tabShortcutHintReveal: DispatchWorkItem?
   private var tabShortcutHintGeneration = 0
+  private var warmedSwipeDestinations: Set<String> = []
   private var spaceSwipe = RadiusNativeSpaceSwipe()
   private var spaceCreationOverdrag = RadiusNativeSpaceCreationOverdrag()
   private var spaceSwipeGeometry: (rootBounds: CGRect, sidebarFrame: CGRect)?
@@ -4853,6 +4854,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
       spaceCreationOverdrag.reset()
+      warmedSwipeDestinations.removeAll(keepingCapacity: true)
       spaceSwipeGeometry = (rootView.bounds, sidebarView.frame)
     } else if let geometry = spaceSwipeGeometry,
       geometry.rootBounds != rootView.bounds || geometry.sidebarFrame != sidebarView.frame {
@@ -4871,29 +4873,37 @@ final class RadiusNativeBrowserShellController: NSObject {
     RadiusNativeSpaceSwipeTrace.record(["route": "recognizer", "consumed": result.consumed,
       "ended": result.ended, "translation": result.translation as Any? ?? NSNull(),
       "velocity": result.velocity])
-    if let translation = result.translation {
+    // Preserve the existing physical travel for the create-Space hold at the trailing edge.
+    let gain: CGFloat = canCreate && state.spaces.last?.active == true && (result.translation ?? 0) < 0
+      ? 1 : RadiusNativeSpaceSwipe.follow
+    let translation = result.translation.map { $0 * gain }
+    if let translation {
+      if !result.ended, translation != 0, let index = state.spaces.firstIndex(where: \.active) {
+        let neighbour = index + (translation < 0 ? 1 : -1)
+        if state.spaces.indices.contains(neighbour),
+          warmedSwipeDestinations.insert(state.spaces[neighbour].id).inserted {
+          emit(.warmSpace(spaceId: state.spaces[neighbour].id))
+        }
+      }
       prepareSpacePageHost()
       spacePageHost?.configureCreationEdge(dark: state.dark,
         accent: RadiusNativeSpaceCreationEdgeView.themeAccent(look: state.spaceLook,
           fallback: NSColor.radiusHex(state.accentColor, fallback: .controlAccentColor)))
       let excess = spacePageHost?.trackSwipe(from: sidebarPageView, spaces: state.spaces,
         translation: translation, allowsSpaceCreation: canCreate, reducedMotion: reducedMotion,
-        releaseVelocity: result.ended ? result.velocity : nil) ?? 0
+        releaseVelocity: result.ended ? result.velocity * gain : nil) ?? 0
       let cue = spaceCreationOverdrag.update(excess: excess, timestamp: event.timestamp)
       if cue.armedChanged && state.spaceSwipeHaptics { performSpaceSwipeHaptic() }
     }
     let releaseTranslation = !reducedMotion
-      ? spacePageHost?.swipeTranslation ?? result.translation : result.translation
-    // An interrupted settle contributes to the visual offset, but must not
-    // turn a tiny new finger movement into a qualified flick.
-    let releaseVelocity = abs(result.translation ?? 0) >= RadiusNativeSpaceSwipe.minimumFlickDistance
-      ? result.velocity : 0
+      ? spacePageHost?.swipeTranslation ?? translation : translation
     if result.ended, result.translation != nil, canCreate, state.spaces.last?.active == true,
       spaceCreationOverdrag.finish(timestamp: event.timestamp) {
       beginSpaceCreation(fromOverdrag: true)
     } else if result.ended, result.translation != nil, let translation = releaseTranslation,
       let id = RadiusNativeSpaceSwipe.destination(translation: translation,
-        width: spacePageHost?.surface.bounds.width ?? sidebarView.bounds.width, spaces: state.spaces, velocity: releaseVelocity) {
+        width: spacePageHost?.surface.bounds.width ?? sidebarView.bounds.width, spaces: state.spaces, velocity: result.velocity) {
+      if !reducedMotion { spacePageHost?.startSwipeLanding(to: id) }
       if state.spaceSwipeHaptics { performSpaceSwipeHaptic() }
       emit(.selectSpace(spaceId: id))
     } else if result.ended || !result.consumed {

@@ -8706,6 +8706,25 @@ app.whenReady().then(async () => {
       subscribe: onBrowserShellUpdateStateChanged,
       run: expectedAction => runBrowserShellNativeUpdateAction({ expectedAction }),
     },
+    warmSpace: async (source, spaceId) => {
+      const stillAdjacent = () => {
+        if (source.isDestroyed() || activeProfileSpaceWindow(source) !== source || deletingSpaceIds.has(spaceId)) return false
+        const spaces = spaceRegistry.list()
+        const sourceId = spaceForWindow(source)?.id
+        const index = spaces.findIndex(space => space.id === sourceId)
+        return index >= 0 && (spaces[index - 1]?.id === spaceId || spaces[index + 1]?.id === spaceId)
+      }
+      if (!stillAdjacent()) return
+      const target = profileSpaces.retainedWindow(source, spaceId) ?? await profileSpaces.prepareSpace(source, spaceId)
+      // A retained shell can accept per-tab demand before its viewport is ready.
+      await waitForNativeBrowserShell(target.webContents)
+      if (!stillAdjacent() || profileSpaces.retainedWindow(source, spaceId) !== target) return
+      // The native active flag includes the other visible cells of a split.
+      // Per-tab demand avoids requesting a restore of unrelated background tabs.
+      for (const tab of target.getBrowserTabs()) {
+        if (tab.active) target.materializeBrowserTab(tab.id)
+      }
+    },
     selectSpace: async (source, spaceId) => { await selectBrowserSpace(source, spaceId) },
     createSpace: async (source, input, draftId, signal) => { await createBrowserSpace(source, input, draftId, signal) },
     spaceSwipeHaptics: () => getNativeSettingsPreferences().spaceSwipeHaptics,
