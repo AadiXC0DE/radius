@@ -209,9 +209,13 @@ async function runCase(direction, mode, dark, attempt) {
     }
     entry.resizeStart = now()
     const originalSidebarWidth = geometry.sidebarFrame.width
+    // Native preferences may restore the sidebar at its minimum. Shrinking
+    // there is a no-op, not missing geometry; exercise the available direction.
+    const resizeDirection = originalSidebarWidth - 45 >= state.sidebarMinimumWidth ? -1 : 1
     entry.resizeWidths = []
     installClock.sidebarPointer(0, originalSidebarWidth)
-    for (const delta of [-15, -30, -45, -30, -15, 0]) {
+    for (const step of [15, 30, 45, 30, 15, 0]) {
+      const delta = step * resizeDirection
       const sequence = geometry.sequence
       installClock.sidebarPointer(1, originalSidebarWidth + delta)
       await until(() => geometry.sequence > sequence, 'sidebar resize geometry')
