@@ -42,9 +42,14 @@ static NSMutableDictionary<NSString*, RadiusSelectionTranslationPopover*>* Trans
                                                                     context:nil]
       .size.height);
   titleHeight = MAX(18, MIN(60, titleHeight));
+  self.heading.frame = NSMakeRect(padding, 0, contentWidth, titleHeight);
+  // Match NSTextField's actual text drawing origin, not just its view frame.
+  // The label cell has its own inset even when borderless.
+  CGFloat leadingInset = NSMinX([self.heading.cell drawingRectForBounds:self.heading.bounds]) - NSMinX(self.heading.bounds);
+  self.text.textContainerInset = NSMakeSize(leadingInset, 4);
   // Always reserve the scrollbar gutter so enabling it cannot change wrapping.
   CGFloat documentWidth = contentWidth - 15;
-  self.text.textContainer.containerSize = NSMakeSize(documentWidth - 4, CGFLOAT_MAX);
+  self.text.textContainer.containerSize = NSMakeSize(documentWidth - leadingInset * 2, CGFLOAT_MAX);
   [self.text.layoutManager ensureLayoutForTextContainer:self.text.textContainer];
   CGFloat documentHeight = ceil([self.text.layoutManager usedRectForTextContainer:self.text.textContainer].size.height) + 8;
   CGFloat textHeight = MAX(26, MIN(maxTextHeight, documentHeight));
@@ -171,7 +176,10 @@ napi_value Show(napi_env env, napi_callback_info info) {
   controller.text.drawsBackground = NO;
   controller.text.textColor = NSColor.labelColor;
   controller.text.font = [NSFont systemFontOfSize:13];
-  controller.text.textContainerInset = NSMakeSize(2, 4);
+  // fitContent matches the heading cell's drawing inset. Do not add the
+  // NSTextContainer's default five-point line-fragment padding on top.
+  controller.text.textContainerInset = NSMakeSize(0, 4);
+  controller.text.textContainer.lineFragmentPadding = 0;
   controller.text.verticallyResizable = YES;
   controller.text.horizontallyResizable = NO;
   controller.text.autoresizingMask = NSViewWidthSizable;
