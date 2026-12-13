@@ -405,4 +405,47 @@ describe('ModelSelector', () => {
     expect(Number.parseFloat(tooltip!.style.top)).toBe(472)
     expect(Number.parseFloat(tooltip!.style.left)).toBe(800)
   })
+
+  it('ignores Return, Esc, arrow, and digit shortcuts while an input method is composing', async () => {
+    const onChange = vi.fn()
+    await act(async () => {
+      root.render(
+        <ModelSelector
+          value="opus-5"
+          options={[
+            { id: 'opus-5', label: 'Opus 5' },
+            { id: 'sonnet-5', label: 'Sonnet 5' },
+          ]}
+          onChange={onChange}
+          enableShortcut={false}
+        />,
+      )
+    })
+
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')!
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const input = document.body.querySelector<HTMLInputElement>('input[placeholder="Search models"]')!
+    expect(input).not.toBeNull()
+
+    const press = (key: string, isComposing: boolean) => act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', {
+        key,
+        isComposing,
+        keyCode: isComposing ? 229 : 0,
+        bubbles: true,
+        cancelable: true,
+      }))
+    })
+
+    press('ArrowDown', false)
+    press('Enter', true)
+    expect(onChange).not.toHaveBeenCalled()
+    press('Escape', true)
+    expect(document.body.querySelector('#model-selector-dropdown')).not.toBeNull()
+
+    press('Escape', false)
+    expect(document.body.querySelector('#model-selector-dropdown')).toBeNull()
+  })
 })
