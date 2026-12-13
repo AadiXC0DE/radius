@@ -9,6 +9,9 @@ const radius = resolve(__dirname, '../../..')
 const dir = process.env.RADIUS_SPLIT_FLASH_RUN_DIR
 const chromiumPresentation = process.env.RADIUS_SPLIT_FLASH_CHROMIUM_PRESENTATION === '1'
 const paneCount = Number(process.env.RADIUS_SPLIT_FLASH_PANES || 2)
+const rendererStallMs = Number(process.env.RADIUS_SPLIT_FLASH_RENDERER_STALL_MS || 180)
+assert(Number.isFinite(rendererStallMs) && rendererStallMs >= 180 && rendererStallMs <= 4000,
+  'Renderer stall must be between 180 and 4000 milliseconds')
 const addon = require(join(radius, 'native/macos-native-browser-shell/build/Release/native_browser_shell_bridge.node'))
 const fixture = JSON.parse(readFileSync(join(radius,
   'native/macos-native-browser-shell/src/swift/Tests/RadiusNativeTabsTests/Fixtures/native-shell-protocol-state.generated.json')))
@@ -278,7 +281,7 @@ async function runCase(direction, mode, dark, attempt) {
         updateShell()
         controller.reconcile(state)
         if (pausedContents.length) {
-          await pause(180)
+          await pause(rendererStallMs)
           returning.resume = now()
           for (const contents of pausedContents) {
             await contents.debugger.sendCommand('Debugger.resume')
