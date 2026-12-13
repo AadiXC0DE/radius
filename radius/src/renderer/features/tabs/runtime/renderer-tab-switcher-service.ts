@@ -92,13 +92,6 @@ interface RendererTabSwitcherOwnerRecord {
   activityByTabId: Map<number, number>
 }
 
-function defaultSessionId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `tab-switcher:${crypto.randomUUID()}`
-  }
-  return `tab-switcher:${Math.random().toString(36).slice(2)}-${Date.now()}`
-}
-
 const defaultDependencies: RendererTabSwitcherDependencies = {
   captureActiveThumbnail: captureActiveTabThumbnail,
   ensureFavicon: ensureFaviconDataUri,
@@ -108,7 +101,7 @@ const defaultDependencies: RendererTabSwitcherDependencies = {
   now: Date.now,
   prefetch: prefetchFavicons,
   setLivePreview: setLiveCapturedTabPreviewSource,
-  sessionId: defaultSessionId,
+  sessionId: () => `tab-switcher:${crypto.randomUUID()}`,
 }
 
 function selectTargetLeaf(
