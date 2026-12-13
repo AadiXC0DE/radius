@@ -400,12 +400,13 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
     // unambiguous position independent of the app's display-link callbacks.
     let track = try XCTUnwrap(pager.surface.track.layer)
     let marker = CALayer()
-    marker.frame = CGRect(x: 600, y: 90, width: 24, height: 24)
+    marker.frame = CGRect(x: 150, y: 90, width: 24, height: 24)
     marker.backgroundColor = NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1).cgColor
     marker.zPosition = 10000
     track.addSublayer(marker)
+    // Keep a marker visible after the source has moved entirely offscreen.
     let arrivingMarker = CALayer()
-    arrivingMarker.frame = CGRect(x: window.contentView!.bounds.width + 150, y: 90, width: 24, height: 24)
+    arrivingMarker.frame = CGRect(x: pager.surface.bounds.width + 36, y: 90, width: 24, height: 24)
     arrivingMarker.backgroundColor = marker.backgroundColor
     arrivingMarker.zPosition = marker.zPosition
     track.addSublayer(arrivingMarker)
@@ -420,9 +421,6 @@ final class RadiusNativeSpaceSwipeTests: XCTestCase {
       try capture.run()
       while capture.isRunning { Thread.sleep(forTimeInterval: 0.01) }
       XCTAssertEqual(capture.terminationStatus, 0)
-      if let output = ProcessInfo.processInfo.environment["RADIUS_SPACE_MARKER_CAPTURE"] {
-        try FileManager.default.copyItem(at: file, to: URL(fileURLWithPath: output).appendingPathComponent(file.lastPathComponent))
-      }
       let pixels = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: file)))
       for y in stride(from: 0, to: pixels.pixelsHigh, by: 8) {
         for x in stride(from: 0, to: pixels.pixelsWide, by: 4) {
