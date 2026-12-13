@@ -333,7 +333,7 @@ test('popover anchors scale and clip the selection inside its own split pane', (
 })
 
 test('selection scripts quote browsing text and remove only their own highlight', () => {
-  const script = captureSelectionScript('test-highlight', '\"; throw new Error(\"injected\") //\nBonjour')
+  const script = captureSelectionScript('test-highlight', '"; throw new Error("injected") //\nBonjour')
   assert.doesNotThrow(() => new Function(script))
   assert.match(script, /new Highlight\(range\)/)
   assert.doesNotMatch(script, /innerHTML|window.find/)
