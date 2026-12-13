@@ -2847,16 +2847,6 @@ final class RadiusNativeBrowserShellController: NSObject {
     return true
   }
 
-  private var spaceSearchTextField: NSTextField? {
-    guard !spaceCreationActive else { return nil }
-    if !sidebarSearchView.isHidden { return sidebarSearchView.spaceTransitionTextField }
-    if !omniboxActivationView.isHidden { return omniboxActivationView.spaceTransitionTextField }
-    guard let tabId = activePaneToolbarTargetTabId, let cellId = activePaneToolbarTargetCellId,
-      let activation = splitPaneOmniboxActivationViews[splitPaneNavigationKey(cellId: cellId, tabId: tabId)],
-      !activation.isHidden else { return nil }
-    return activation.spaceTransitionTextField
-  }
-
   private func stationarySpaceElements() -> [RadiusNativeSpaceStationaryElement] {
     guard draggedItemID == nil, dragLanding == nil, !spaceCreationActive,
       let scene = sidebarScene else { return [] }
@@ -2904,7 +2894,6 @@ final class RadiusNativeBrowserShellController: NSObject {
       self.presentCreationHeader(translation: x)
     }
     host.register(sidebarPageView, in: sidebarView, presented: presented ?? isSpacePresented, spacesView: spacesView,
-      searchText: { [weak self] in self?.spaceSearchTextField },
       backdrop: windowBackdropView, floatingBackdrop: floatingSidebarBackdrop.material,
       setSidebarWidth: { [weak self] width in self?.prepareSidebarWidthForSwipe(width) })
     host.register(spaceCreationPage, in: sidebarView, presented: false)
