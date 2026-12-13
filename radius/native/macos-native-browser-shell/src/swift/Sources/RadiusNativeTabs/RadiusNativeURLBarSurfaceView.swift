@@ -114,7 +114,7 @@ final class RadiusNativeURLBarSurfaceView: RadiusNativeInteractiveView {
 
   var spaceAddressPart: RadiusNativeSpaceAddressPart {
     let kinds = actions.filter { $0.frameInRoot?.isEmpty == false && !$0.view.isHidden }.map { $0.kind.rawValue }
-    return .init(view: self, controls: ["url-surface"] + kinds)
+    return .init(view: self, controls: ["url-surface"] + kinds, material: glass)
   }
 
   func setSplitMenuOpen(_ open: Bool) {

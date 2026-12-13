@@ -2896,7 +2896,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       var parts = self.urlBarSurfaces.sidebarAddressParts
       for (kind, view) in [("search", self.sidebarSearchContainer),
         ("page", self.sidebarPageButton), ("copy", self.sidebarCopyButton)] where !view.isHidden && !view.bounds.isEmpty {
-        parts.append(.init(view: view, controls: [kind]))
+        parts.append(.init(view: view, controls: [kind], material: view === self.sidebarSearchContainer ? self.sidebarSearchGlass : nil))
       }
       return parts
     }

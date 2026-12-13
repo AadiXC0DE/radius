@@ -28,7 +28,11 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
     try exerciseSwipe(differentControls: true)
   }
 
-  private func exerciseSwipe(differentControls: Bool) throws {
+  func testGlassTravelsBetweenSearchAndWebsiteInDarkMode() throws {
+    try exerciseSwipe(differentControls: true, dark: true)
+  }
+
+  private func exerciseSwipe(differentControls: Bool, dark: Bool = false) throws {
     guard let id = ProcessInfo.processInfo.environment["CODEX_VIRTUAL_DISPLAY_ID"].flatMap(UInt32.init) else {
       throw XCTSkip("Run under macos-virtual-display-lab for rendered search text")
     }
@@ -38,20 +42,23 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
     let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let window = NSPanel(contentRect: .init(x: screen.frame.minX + 40, y: screen.frame.minY + 40,
       width: 900, height: 700), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     window.isReleasedWhenClosed = false
     let canvas = try XCTUnwrap(window.contentView)
     let suite = "SpaceSearchText.\(UUID().uuidString)"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     var shells: [RadiusNativeBrowserShellController] = []
     defer { shells.reversed().forEach { $0.detach() }; window.close(); defaults.removePersistentDomain(forName: suite) }
+    let secondAddress = differentControls ? "Search or enter URL" : "bravo.example"
     for index in 0..<2 {
+      let empty = differentControls && index == 1
       let url = index == 0 ? "https://alpha.example/projects" : "https://bravo.example/research"
       let state = RadiusNativeBrowserShellState(shellId: "search-\(index)",
         spaces: (0..<2).map { .init(id: "s\($0)", name: "Space \($0)", color: "#7788aa", active: $0 == index) },
-        activeTabId: index + 1, sidebarWidth: 260,
+        dark: dark, activeTabId: empty ? nil : index + 1, sidebarWidth: 260,
         singlePaneLayout: .init(enabled: index == 0 || !differentControls, targetWebContentsId: index + 1),
-        addressBarPresentation: .init(tabId: index + 1, url: url),
-        tabs: [.init(tabId: index + 1, title: "Space \(index)", url: url, active: true)])
+        addressBarPresentation: empty ? .init() : .init(tabId: index + 1, url: url),
+        tabs: empty ? [] : [.init(tabId: index + 1, title: "Space \(index)", url: url, active: true)])
       let controller = RadiusNativeBrowserShellController(sourceView: canvas, state: state,
         intentDelivery: .legacyJSON { _ in }, sidebarPreferenceStore: .init(defaults: defaults))
       XCTAssertTrue(controller.attach()); shells.append(controller)
@@ -84,11 +91,16 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
       let directory = URL(fileURLWithPath: path, isDirectory: true)
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       canvas.layoutSubtreeIfNeeded(); canvas.displayIfNeeded()
-      let rect = CGRect(x: 0, y: canvas.bounds.height - 180, width: 280, height: 180)
-      let bitmap = try XCTUnwrap(canvas.bitmapImageRepForCachingDisplay(in: rect))
-      canvas.cacheDisplay(in: rect, to: bitmap)
-      try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        .write(to: directory.appendingPathComponent(name + ".png"))
+      // Native backdrop materials are composited by WindowServer.
+      CATransaction.flush()
+      RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+      let shot = Process()
+      shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+      shot.arguments = ["-x", "-o", "-l", String(window.windowNumber),
+        directory.appendingPathComponent((dark ? "dark-" : "") + name + ".png").path]
+      try shot.run()
+      shot.waitUntilExit()
+      XCTAssertEqual(shot.terminationStatus, 0)
     }
     let host = RadiusNativeSpacePageHost.forWindow(window)
     var activeIndex = 0
@@ -102,23 +114,30 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
     swipe(-52, phase: .began)
     if differentControls {
       let bar = try XCTUnwrap(movingBar())
-      let track = try XCTUnwrap(bar.layer?.sublayers?.first)
-      XCTAssertEqual(track.sublayerTransform.m41, -26, accuracy: 0.01)
+      let track = try XCTUnwrap(bar.subviews.first)
+      XCTAssertEqual(try XCTUnwrap(track.layer).sublayerTransform.m41, -26, accuracy: 0.01)
       XCTAssertTrue(bar.isAccessibilityHidden())
-      let pictures = try XCTUnwrap(track.sublayers)
-      // Hidden peer shells must supply painted controls as well as geometry.
-      func hasPaint(_ picture: CALayer) -> Bool {
-        guard let contents = picture.contents else { return false }
-        let bitmap = NSBitmapImageRep(cgImage: contents as! CGImage)
+      XCTAssertEqual(track.subviews.count, 2)
+      for page in track.subviews {
+        let glass = try XCTUnwrap(page.subviews.compactMap { $0 as? RadiusNativeGlassEffectView }.first)
+        XCTAssertIdentical(glass.window, window)
+        let pictures = page.subviews.compactMap { $0 as? NSImageView }
+        let face = try XCTUnwrap(pictures.first { $0.frame == glass.frame })
+        let image = try XCTUnwrap(face.image)
+        let cgImage = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        var painted = 0
+        var sampled = 0
         for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
           for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
-            if (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 { return true }
+            sampled += 1
+            if (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 { painted += 1 }
           }
         }
-        return false
+        // Both labels must paint, while the field around them stays transparent.
+        XCTAssertGreaterThan(painted, 0)
+        XCTAssertLessThan(painted, sampled / 2)
       }
-      XCTAssertTrue(pictures.contains { $0.frame.midX < 260 && hasPaint($0) })
-      XCTAssertTrue(pictures.contains { $0.frame.midX > 260 && hasPaint($0) })
     } else { XCTAssertNil(movingBar()) }
     assertAddress("alpha.example")
     try capture("swipe-left")
@@ -139,19 +158,27 @@ final class RadiusNativeSpaceSearchTextTests: XCTestCase {
     }
     XCTAssertTrue(shells[1].presentSpace(from: shells[0], direction: 1))
     activeIndex = 1
-    assertAddress("bravo.example")
+    assertAddress(secondAddress)
     try capture("released")
     let deadline = Date().addingTimeInterval(1)
     while host.isAnimating && Date() < deadline {
       RunLoop.current.run(until: Date().addingTimeInterval(0.01))
     }
-    assertAddress("bravo.example")
+    assertAddress(secondAddress)
     XCTAssertNil(movingBar())
     try capture("committed")
+    if differentControls {
+      swipe(156, phase: .began)
+      XCTAssertNotNil(movingBar())
+      try capture("incoming-website")
+      swipe(0, phase: .cancelled); host.settle()
+      XCTAssertNil(movingBar())
+      assertAddress(secondAddress)
+    }
     shells[1].debugSetReducedMotion(true)
     swipe(100, phase: .began)
     XCTAssertNil(movingBar())
-    assertAddress("bravo.example")
+    assertAddress(secondAddress)
     swipe(0, phase: .cancelled)
     XCTAssertTrue(shells[0].presentSpace(from: shells[1], direction: -1))
     assertAddress("alpha.example")

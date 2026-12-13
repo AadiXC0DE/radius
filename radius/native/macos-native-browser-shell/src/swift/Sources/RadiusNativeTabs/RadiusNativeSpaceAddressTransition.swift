@@ -7,6 +7,7 @@ import QuartzCore
 struct RadiusNativeSpaceAddressPart {
   let view: NSView
   let controls: [String]
+  var material: RadiusNativeGlassEffectView? = nil
 
   func matches(_ other: Self, in left: NSView, and right: NSView) -> Bool {
     controls == other.controls &&
@@ -14,17 +15,17 @@ struct RadiusNativeSpaceAddressPart {
   }
 }
 
-/// Picture the two small bars once. Their live controls stay in the original
-/// shells so switch acknowledgement can transfer input and focus normally.
+/// Slide live backdrop materials underneath transparent pictures of the controls.
+/// The original controls retain their input and focus ownership.
 @MainActor
 final class RadiusNativeSpaceAddressTransition {
   private let clip = NSView()
-  private let track = CALayer()
+  private let track = RadiusNativeSpaceLayerContainer(frame: .zero)
   private var originals: [(NSView, CGFloat)] = []
   private var leftPage: NSView?
   private var rightPage: NSView?
   private var leftSlot: CGFloat = 0
-  var movingLayer: CALayer? { clip.superview == nil ? nil : track }
+  var movingLayer: CALayer? { clip.superview == nil ? nil : track.layer }
 
   func prepare(left: RadiusNativeSpacePageView, leftHome: NSView, slot: CGFloat,
     right: RadiusNativeSpacePageView, rightHome: NSView, in canvas: NSView, width: CGFloat) {
@@ -46,21 +47,26 @@ final class RadiusNativeSpaceAddressTransition {
     clip.layer?.zPosition = 2_002
     clip.identifier = .init("radius.space.address-transition")
     clip.setAccessibilityHidden(true)
-    track.removeFromSuperlayer()
     track.frame = clip.bounds
-    clip.layer?.addSublayer(track)
+    clip.addSubview(track)
     for (parts, home, offset) in pairs {
+      let page = RadiusNativeSpaceLayerContainer(frame: track.bounds)
+      track.addSubview(page)
+      page.translateChildren(x: offset)
       for part in parts {
         let view = part.view
-        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { reset(); return }
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        guard let image = bitmap.cgImage else { reset(); return }
-        let frame = view.convert(view.bounds, to: home)
-        let picture = CALayer()
-        picture.frame = CGRect(x: offset + frame.minX, y: band.maxY - frame.maxY,
-          width: frame.width, height: frame.height)
-        picture.contents = image
-        track.addSublayer(picture)
+        let frame = view.convert(view.bounds, to: home).offsetBy(dx: 0, dy: -band.minY)
+        if let source = part.material, !source.isHidden {
+          let glass = RadiusNativeGlassEffectView.addressBarMaterial()
+          glass.appearance = source.effectiveAppearance
+          glass.frame = source.convert(source.bounds, to: home).offsetBy(dx: 0, dy: -band.minY)
+          page.addSubview(glass)
+        }
+        guard let image = foregroundImage(of: part) else { reset(); return }
+        let picture = NSImageView(frame: frame)
+        picture.image = image
+        picture.imageScaling = .scaleAxesIndependently
+        page.addSubview(picture)
         originals.append((view, view.alphaValue))
       }
     }
@@ -68,19 +74,31 @@ final class RadiusNativeSpaceAddressTransition {
     for (view, _) in originals { view.alphaValue = 0 }
   }
 
+  private func foregroundImage(of part: RadiusNativeSpaceAddressPart) -> NSImage? {
+    let view = part.view
+    let hidden = part.material?.isHidden ?? false
+    part.material?.isHidden = true
+    defer { part.material?.isHidden = hidden }
+    guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+    view.cacheDisplay(in: view.bounds, to: bitmap)
+    guard let image = bitmap.cgImage else { return nil }
+    return NSImage(cgImage: image, size: view.bounds.size)
+  }
+
   func translation(at position: CGFloat, width: CGFloat) -> CGFloat { (leftSlot - position) * width }
 
   func present(at position: CGFloat, width: CGFloat) {
     guard movingLayer != nil else { return }
-    track.sublayerTransform = CATransform3DMakeTranslation(translation(at: position, width: width), 0, 0)
+    track.translateChildren(x: translation(at: position, width: width))
   }
 
   func reset() {
     for (view, opacity) in originals { view.alphaValue = opacity }
     originals.removeAll()
     leftPage = nil; rightPage = nil
-    track.removeAllAnimations()
-    track.sublayers = nil
+    track.layer?.removeAllAnimations()
+    track.subviews.forEach { $0.removeFromSuperview() }
+    track.removeFromSuperview()
     clip.removeFromSuperview()
   }
 }
