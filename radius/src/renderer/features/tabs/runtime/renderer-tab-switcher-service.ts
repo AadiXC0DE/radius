@@ -7,6 +7,7 @@ import { captureActiveTabThumbnail } from '../lib/tab-thumbnails'
 import {
   ensureTabPreviewSource,
   getCachedTabPreviewSource,
+  hasRealTabPreviewSource,
   isTabPreviewIdentityForTab,
   setLiveCapturedTabPreviewSource,
   type TabPreviewIdentity,
@@ -29,7 +30,7 @@ import type {
   NativeBrowserShellTabsSourceSnapshot,
 } from '@renderer/features/native-shell/native-browser-shell-tabs-source'
 
-const MAX_VISIBLE_TABS = 10
+const MAX_VISIBLE_TABS = 5
 
 interface SwitcherTarget {
   slotId: string
@@ -139,6 +140,7 @@ function selectMostRecentEntries(
   tabs: readonly BrowserTab[],
   activity: ReadonlyMap<number, number>,
   activeTabId: number | null,
+  getCachedPreview: typeof getCachedTabPreviewSource,
 ): SwitcherEntry[] {
   const tabsById = new Map(tabs.map((tab) => [tab.tabId, tab]))
   const indexed = tabSlots
@@ -147,7 +149,7 @@ function selectMostRecentEntries(
       const slotTabs = liveLeaves
         .map((leaf) => tabsById.get(leaf.tabId))
         .filter((tab): tab is BrowserTab => Boolean(tab))
-      if (slotTabs.length === 0) return null
+      if (!slotTabs.some((tab) => hasRealTabPreviewSource(getCachedPreview(tab)))) return null
       const targetLeaf = selectTargetLeaf(liveLeaves, activity, activeTabId)
       if (!targetLeaf) return null
       const targetTab = tabsById.get(targetLeaf.tabId)
@@ -402,17 +404,27 @@ export class RendererTabSwitcherService {
       snapshot.tabs,
       this.recordFor(owner).activityByTabId,
       snapshot.activeTabId,
+      this.dependencies.getCachedPreview,
     )
-    if (visibleEntries.length < 2) return
 
     const orderedTargets = visibleEntries.map((entry) => entry.target)
-    const activeSlot = visibleEntries.find((entry) => (
+    const activeIndex = visibleEntries.findIndex((entry) => (
       entry.tabs.some((tab) => tab.tabId === snapshot.activeTabId)
     ))
-    const activeIndex = activeSlot ? Math.max(0, visibleEntries.indexOf(activeSlot)) : 0
+    if (orderedTargets.length === 0 || (activeIndex === 0 && orderedTargets.length === 1)) {
+      // Main already owns the chord. An empty start releases it without a panel.
+      await binding.transport.startTabSwitcher({
+        sessionId: this.dependencies.sessionId(),
+        tabs: [],
+        selectedIndex: 0,
+      }).catch(() => false)
+      return
+    }
+    // If the active slot has no preview, enter from the requested end of the row.
+    const startIndex = activeIndex < 0 && shiftKey ? 0 : activeIndex
     const session: SessionState = {
       sessionId: this.dependencies.sessionId(),
-      selectedIndex: (activeIndex + direction + orderedTargets.length) % orderedTargets.length,
+      selectedIndex: (startIndex + direction + orderedTargets.length) % orderedTargets.length,
       orderedTargets,
     }
     this.session = session
@@ -496,15 +508,21 @@ export class RendererTabSwitcherService {
     const orderedSlotIds = session.orderedTargets.map((target) => target.slotId)
     const orderedSet = new Set(orderedSlotIds)
     const entries = selectMostRecentEntries(
-      snapshot.tabSlots,
+      snapshot.tabSlots.filter((slot) => orderedSet.has(slot.slotId)),
       snapshot.tabs,
       this.owner ? this.recordFor(this.owner).activityByTabId : new Map(),
       snapshot.activeTabId,
+      this.dependencies.getCachedPreview,
     )
-      .filter((entry) => orderedSet.has(entry.slot.slotId))
       .sort((left, right) => (
         orderedSlotIds.indexOf(left.slot.slotId) - orderedSlotIds.indexOf(right.slot.slotId)
       ))
+    if (entries.length !== orderedSlotIds.length || entries.some((entry, index) => (
+      entry.target.tabId !== session.orderedTargets[index].tabId
+    ))) {
+      if (this.owner) await this.closeSession(this.owner, this.generation, false)
+      return
+    }
     try {
       await binding.transport.updateTabSwitcher({
         sessionId: session.sessionId,
