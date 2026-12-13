@@ -43,9 +43,9 @@ static NSMutableDictionary<NSString*, RadiusSelectionTranslationPopover*>* Trans
       .size.height);
   titleHeight = MAX(18, MIN(60, titleHeight));
   self.heading.frame = NSMakeRect(padding, 0, contentWidth, titleHeight);
-  // Match NSTextField's actual text drawing origin, not just its view frame.
-  // The label cell has its own inset even when borderless.
-  CGFloat leadingInset = NSMinX([self.heading.cell drawingRectForBounds:self.heading.bounds]) - NSMinX(self.heading.bounds);
+  // Align with the label's content alignment edge, not its frame or cell
+  // drawing rectangle (both include the borderless label's horizontal inset).
+  CGFloat leadingInset = self.heading.alignmentRectInsets.left;
   self.text.textContainerInset = NSMakeSize(leadingInset, 4);
   // Always reserve the scrollbar gutter so enabling it cannot change wrapping.
   CGFloat documentWidth = contentWidth - 15;
