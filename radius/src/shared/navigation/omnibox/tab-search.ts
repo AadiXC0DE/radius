@@ -36,6 +36,7 @@ export function createTabSearchSubactions(promptId: string, host: {
   perform: (response: TabSearchPopoverShowResponse) => Promise<void>
   profileKey: () => string
   loadRecentlyClosed: () => Promise<TabSearchRecentlyClosedEntry[]>
+  loadPageFavicon?: (url: string) => Promise<string | null>
   prepareFavicons?: () => Promise<void>
   footerActions?: { history: boolean; bookmarks: boolean }
 }): RendererOmniboxSubactions {
@@ -45,6 +46,7 @@ export function createTabSearchSubactions(promptId: string, host: {
   let recent: Promise<TabSearchRecentlyClosedEntry[]> | undefined
   let favicons: Promise<void> | undefined
   let closed: TabSearchRecentlyClosedEntry[] = []
+  const pageIcons = new Map<string, string | null>()
   let refresh: (() => void) | undefined
   const owned = new Map<string, TabSearchPopoverShowResponse>()
   const valid = () => {
@@ -76,6 +78,14 @@ export function createTabSearchSubactions(promptId: string, host: {
         const query = request.query.trim().toLocaleLowerCase()
         const matches = (entry: { title: string; url?: string }) =>
           !query || `${entry.title}\n${entry.url ?? ''}`.toLocaleLowerCase().includes(query)
+        const missingIcons = new Set<string>()
+        const favicon = (entry: TabSearchPopoverEntry | TabSearchRecentlyClosedEntry) => {
+          if (entry.faviconDataUri) return entry.faviconDataUri
+          const url = entry.url
+          if (!url || !host.loadPageFavicon || !/^https?:\/\//i.test(url)) return undefined
+          if (!pageIcons.has(url)) missingIcons.add(url)
+          return pageIcons.get(url) ?? undefined
+        }
         const rows: OmnibarOverlaySuggestion[] = []
         const add = (key: string, title: string, response: TabSearchPopoverShowResponse,
           extras: Partial<OmnibarOverlaySuggestion> = {}) => {
@@ -98,7 +108,7 @@ export function createTabSearchSubactions(promptId: string, host: {
           const tabs = host.readEntries().filter(matches)
           const expanded = !!query || request.path[1] === 'open'
           for (const tab of tabs.slice(0, expanded ? undefined : OPEN_LIMIT)) add(`select:${tab.tabId}`, tab.title,
-            { action: 'select', tabId: tab.tabId }, { tabId: tab.tabId, faviconDataUri: tab.faviconDataUri ?? undefined })
+            { action: 'select', tabId: tab.tabId }, { tabId: tab.tabId, faviconDataUri: favicon(tab) })
           if (!expanded && tabs.length > OPEN_LIMIT) overflow('open', 'Show All', 'Open Tabs')
         })
         if (request.path[1] !== 'open') group('Recently Closed', () => {
@@ -108,7 +118,7 @@ export function createTabSearchSubactions(promptId: string, host: {
             const title = entry.type === 'tab' || !entry.tabCount ? entry.title : `${entry.title} (${entry.tabCount} tabs)`
             add(`restore-${entry.type}:${entry.id}`, title,
               { action: 'restore-recently-closed', tabId: null, recentlyClosedEntryId: entry.id, recentlyClosedEntryType: entry.type },
-              { faviconDataUri: entry.faviconDataUri ?? undefined })
+              { faviconDataUri: entry.type === 'tab' ? favicon(entry) : entry.faviconDataUri ?? undefined })
           }
           if (!expanded && entries.length > RECENT_LIMIT) overflow('recent', 'Show More', 'Recently Closed')
         })
@@ -119,6 +129,16 @@ export function createTabSearchSubactions(promptId: string, host: {
           if (host.footerActions?.history !== false) add('history', 'History', { action: 'open-history', tabId: null }, { sectionTitle: '' })
           if (host.footerActions?.bookmarks !== false) add('bookmarks', 'Bookmarks', { action: 'open-bookmarks', tabId: null },
             host.footerActions?.history === false ? { sectionTitle: '' } : {})
+        }
+        const loadIcon = host.loadPageFavicon
+        if (loadIcon && missingIcons.size) {
+          // Publish rows immediately, then repaint once for this batch of visible URLs.
+          void Promise.all(Array.from(missingIcons, async url => {
+            pageIcons.set(url, null)
+            const image = await loadIcon(url).catch(() => null)
+            pageIcons.set(url, image)
+            return image
+          })).then(images => { if (images.some(Boolean)) refresh?.() })
         }
         return rows
       }
