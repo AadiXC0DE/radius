@@ -1336,6 +1336,11 @@ html, body, #app {
   right: var(--tabs-sidebar-width, 220px);
 }
 
+.window-frame[data-sidebar-on-right='true'] .tabs-sidebar__resize-handle::before {
+  right: 1.5px;
+  width: 3px;
+}
+
 .window-content--sidebar {
   flex: 1;
   min-width: 0;

@@ -141,7 +141,9 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
       .insetBy(dx: -hitExpansion, dy: 0)
   }
 
-  var sidebarOnRight = false
+  var sidebarOnRight = false {
+    didSet { if sidebarOnRight != oldValue { needsLayout = true } }
+  }
   var sidebarWidth: CGFloat = 220
   var minimumWidth: CGFloat = 180
   var maximumWidth: CGFloat = 360
@@ -177,7 +179,8 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
     let width = min(3, max(0, paintBounds.width))
     let verticalInset = RadiusNativeBrowserGeometryEngine.outerInset + 10
     // Exclude hit padding from paint so the bar never moves or grows with its target.
-    indicator.frame = CGRect(x: paintBounds.maxX - width, y: bounds.minY + verticalInset,
+    let x = sidebarOnRight ? paintBounds.midX - width / 2 : paintBounds.maxX - width
+    indicator.frame = CGRect(x: x, y: bounds.minY + verticalInset,
       width: width, height: max(0, bounds.height - verticalInset * 2))
     CATransaction.commit()
   }
@@ -5595,7 +5598,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarResizeHandle.maximumWidth = CGFloat(metrics.sidebarMaximumWidth)
     sidebarResizeHandle.isHidden = sidebarCollapsed
     sidebarResizeHandle.frame = RadiusNativeSidebarResizeHandle.hitFrame(
-      sidebarWidth: state.sidebarOnRight ? rootView.bounds.maxX - sidebarWidth : sidebarWidth,
+      sidebarWidth: state.sidebarOnRight ? revealedSidebarFrame.minX - RadiusNativeBrowserGeometryEngine.outerInset / 2 : sidebarWidth,
       height: rootView.bounds.height
     )
     let activeSlot = state.splitLayout.slots.first(where: {
