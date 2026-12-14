@@ -19,12 +19,18 @@ const executable = ts.transpileModule('(' + resolver.getText(source) + ')', { co
 
 for (const managed of [true, false]) for (const terminal of [true, false]) {
   test(`configured/native Action shortcuts: managed=${managed}, terminal=${terminal}`, async () => {
-    const owner = { id: 7 }, calls: unknown[] = []
+    const calls: unknown[] = []
+    const owner = { id: 7, webContents: { send: (channel: string, value: unknown) => calls.push(['handled', channel, JSON.parse(JSON.stringify(value))]) } }
+    const focusedNewtabUrl = 'radius://newtab?focus=1'
     let custom = true
     const resolve = vm.runInNewContext(executable, { MAIN_WINDOW_ACTION_IDS, windowSelectionForShortcut,
+      BROWSER_SHORTCUT_TRIGGER_CHANNEL: 'shortcut-channel', FOCUSED_NEWTAB_URL: focusedNewtabUrl,
       getRadiusConfig: () => ({ read: () => ({ actions: { custom: custom ? [{ id: 'custom.docs' }] : [] } }) }),
       focusedBrowserShellWindowForShortcut: (options: { targetWindow: unknown }) => options.targetWindow,
-      browserWindowRuntimes: new Map(managed ? [[7, { session: { synchronize: () => calls.push('sync'), getSnapshot: () => ({ model: { activeTabId: 11 } }) },
+      browserWindowRuntimes: new Map(managed ? [[7, { session: {
+        synchronize: () => { calls.push('sync'); return { model: { activeTabId: 11, revision: 3, layoutRevision: 4 } } },
+        getSnapshot: () => { throw Error('Reuse the synchronized model') },
+      },
         executeWhenReady: async (command: unknown) => calls.push(JSON.parse(JSON.stringify(command))) }]] : []),
       isBrowserTabShortcutTerminalFocused: () => terminal,
       dispatchBrowserShortcut: (id: string, options: { targetWindow: unknown }) => { assert.equal(options.targetWindow, owner); calls.push(['renderer', id]) },
@@ -34,8 +40,13 @@ for (const managed of [true, false]) for (const terminal of [true, false]) {
       calls.length = 0
       resolve(id)({ targetWindow: owner, source: 'keyboard' })
       await new Promise(resolve => setImmediate(resolve))
-      assert.deepEqual(calls, managed && !terminal ? ['sync', { type: 'capability', capability: 'omnibox', command: 'perform-action',
-        argument: { actionId: id, tabId: 11 } }] : [['renderer', id]])
+      const native = id === 'tabs.split-right'
+        ? ['sync', ['handled', 'shortcut-channel', { id, handledByMain: true }],
+          { type: 'capability', capability: 'splits', command: 'open-url', argument: {
+            tabId: 11, direction: 'right', url: focusedNewtabUrl, expectedRevision: 3, expectedLayoutRevision: 4,
+          } }]
+        : ['sync', { type: 'capability', capability: 'omnibox', command: 'perform-action', argument: { actionId: id, tabId: 11 } }]
+      assert.deepEqual(calls, managed && !terminal ? native : [['renderer', id]])
     }
     for (const id of ['tabs.next', 'tabs.previous', 'tabs.select-1', 'tabs.select-9'] as const) {
       calls.length = 0
