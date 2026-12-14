@@ -2827,10 +2827,16 @@ function refreshNewtabOverrideSessionRefreshListeners(): void {
   })
 }
 
+let sidebarPreferences: Pick<NativeSettingsPreferences, 'spaceSwipeHaptics' | 'stackSplitTabFavicons'> | undefined
+function nativeSidebarPreferences() {
+  return sidebarPreferences ??= getNativeSettingsPreferences()
+}
+
 function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPreferences>): void {
   applyGeneralRuntimeSettings(updates)
   if ('appIcon' in updates) applySelectedAppIcon()
   if ('spaceSwipeHaptics' in updates || 'stackSplitTabFavicons' in updates) {
+    sidebarPreferences = undefined
     publishNativeProfileSpaces()
   }
   if ('updateAutomatically' in updates) refreshAutomaticUpdateSettings()
@@ -5062,7 +5068,7 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
         }),
       } : {}),
       options: url => {
-        const snapshot = (nativeWindow as import('./browser-runtime/electron-window-driver').NativeSessionWindow).getBrowserTabModelSnapshot()
+        const snapshot = runtime.session.getSnapshot().model
         const prepared = prepareWindowCreationUrl(snapshot, undefined, url,
           undefined, currentProfile().id, policy.seed())
         const options = newTabOptions(prepared.url)
@@ -5304,7 +5310,9 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
           import('./browser-runtime/window-group-creation'), import('./browser-runtime/tab-creation-policy'),
           import('@shared/tabs/workspace-tab-descriptor'),
         ])
-        return new WindowGroupCreationService({ window: nativeWindow, policy: { newTabOptions, confirmBeforeUnload },
+        return new WindowGroupCreationService({
+          promoteWarm: commit => nativeWindowNewtabServices.get(createdWindow.id)?.surface.promoteTabWith(commit) ?? null,
+          window: nativeWindow, policy: { newTabOptions, confirmBeforeUnload },
           authorize: () => runtime.captureAuthorization(), profileId: () => currentProfile().id,
           seed: scope => newtabPresentationSeedForWindow(createdWindow, scope),
           excludedTabIds: () => new Set(nativeAgentTabOwnership.ownedTabIds()),
@@ -5427,7 +5435,8 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
         ])
         const groupWindow = nativeWindow as import('./browser-runtime/electron-window-driver').NativeSessionWindow
         const titles = new WindowGroupTitles({
-          read: () => groupWindow.getBrowserTabModelSnapshot(),
+          read: () => runtime.session.getSnapshot().model,
+          readFresh: () => runtime.session.synchronize().model,
           subscribe: listener => runtime.session.subscribe(() => listener()),
           authorize: () => runtime.captureAuthorization(),
           privateWindow: () => currentProfile().offTheRecord === true,
@@ -8734,8 +8743,8 @@ app.whenReady().then(async () => {
     },
     selectSpace: async (source, spaceId) => { await selectBrowserSpace(source, spaceId) },
     createSpace: async (source, input, draftId, signal) => { await createBrowserSpace(source, input, draftId, signal) },
-    spaceSwipeHaptics: () => getNativeSettingsPreferences().spaceSwipeHaptics,
-    stackSplitTabFavicons: () => getNativeSettingsPreferences().stackSplitTabFavicons,
+    spaceSwipeHaptics: () => nativeSidebarPreferences().spaceSwipeHaptics,
+    stackSplitTabFavicons: () => nativeSidebarPreferences().stackSplitTabFavicons,
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)
       const activeId = window ? spaceForWindow(window)?.id ?? null : null
