@@ -57,21 +57,6 @@ final class RadiusNativeOmniboxActionsBadge: NSView {
     needsLayout = true
   }
 
-  func animateSiteActivation() {
-    guard let layer, let parent = layer.superlayer else { return }
-    let hop = CAKeyframeAnimation(keyPath: "position.y")
-    hop.isAdditive = true
-    hop.values = [0, parent.isGeometryFlipped ? -3 : 3, 0]
-    hop.keyTimes = [0, 0.45, 1]
-    hop.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
-    hop.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
-    layer.add(hop, forKey: "siteActivation")
-  }
-
-  func stopSiteActivation() {
-    layer?.removeAnimation(forKey: "siteActivation")
-  }
-
   override func layout() {
     super.layout()
     let height = min(bounds.height, ceil(label.intrinsicContentSize.height))

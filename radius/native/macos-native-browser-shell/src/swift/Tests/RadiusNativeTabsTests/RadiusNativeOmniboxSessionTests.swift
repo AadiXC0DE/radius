@@ -52,7 +52,8 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
       editor.layoutSubtreeIfNeeded()
       let badge = try XCTUnwrap(descendants(editor).compactMap { $0 as? RadiusNativeOmniboxActionsBadge }.first)
       XCTAssertFalse(badge.isHiddenOrHasHiddenAncestor)
-      let hop = badge.layer?.animation(forKey: "siteActivation") as? CAKeyframeAnimation
+      XCTAssertNil(badge.layer?.animation(forKey: "siteActivation"))
+      let hop = editor.layer?.animation(forKey: "siteActivation") as? CAKeyframeAnimation
       if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         XCTAssertNil(hop)
       } else {

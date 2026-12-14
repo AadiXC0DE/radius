@@ -1605,7 +1605,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     }
     siteOfferIcon.isHidden = site == nil
     if session?.activeSite == nil || currentAccessibilityAppearance.reduceMotion {
-      actionsBadge.stopSiteActivation()
+      layer?.removeAnimation(forKey: "siteActivation")
     }
     actionsBadge.update(title: session?.activeSite?.name ?? session?.scope?.label ?? "Actions", accent: panelAccent,
       accessibility: currentAccessibilityAppearance)
@@ -2010,6 +2010,18 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     return false
   }
 
+  private func animateSiteActivation() {
+    guard !currentAccessibilityAppearance.reduceMotion, let layer else { return }
+    let flipped = layer.superlayer?.isGeometryFlipped ?? superview?.isFlipped ?? false
+    let hop = CAKeyframeAnimation(keyPath: "position.y")
+    hop.isAdditive = true
+    hop.values = [0, flipped ? -3 : 3, 0]
+    hop.keyTimes = [0, 0.45, 1]
+    hop.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+    hop.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+    layer.add(hop, forKey: "siteActivation")
+  }
+
   private func handleTab() -> Bool {
     guard permitsCommittedInteraction, var session else { return false }
     if session.isActionsMode || (session.actionsTabEnabled && session.scope == nil &&
@@ -2021,7 +2033,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       self.session = session
       setEditorValue(session.displayValue, selection: NSRange(location: 0, length: 0))
       render(selectInitialText: false)
-      if !currentAccessibilityAppearance.reduceMotion { actionsBadge.animateSiteActivation() }
+      animateSiteActivation()
       onInput?(event)
       return true
     }
@@ -2075,6 +2087,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   private func cleanup() {
     passiveCaret?.isHidden = true
+    layer?.removeAnimation(forKey: "siteActivation")
     panelPaintView.reset(); submitButton.settle()
     selectionHighlight.reset()
     if let outsideClickMonitor {
