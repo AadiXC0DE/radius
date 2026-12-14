@@ -109,3 +109,12 @@ test('test-only PRs get areas from the radius/test/<topic>/ layout', () => {
   assert.deepEqual(areaLabels(['radius/test/native-shell/a.test.ts']), ['area/native'])
   assert.deepEqual(areaLabels(['radius/test/profiles/a.test.ts']), [])
 })
+
+test('maintainer PRs get only the maintainer label', () => {
+  const pr = { draft: false, head: { sha: 'h' }, author_association: 'MEMBER', user: { login: 'm', type: 'User' } }
+  assert.deepEqual(desiredLabels({ pr, files: [file('packages/chat-ui/a.tsx', 3000)], reviews: [], trustedContributors: ['m'] }), ['maintainer'])
+  assert.deepEqual(diffLabels(['size/XL', 'area/chat', 'needs-maintainer', 'bug'], ['maintainer']), {
+    add: ['maintainer'],
+    remove: ['size/XL', 'area/chat', 'needs-maintainer'],
+  })
+})

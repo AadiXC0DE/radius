@@ -17,6 +17,7 @@ export const LABELS = {
   'size/M': { color: 'eebb00', description: '50-249 lines changed' },
   'size/L': { color: 'ff823f', description: '250-999 lines changed' },
   'size/XL': { color: 'd73a4a', description: '1000+ lines changed' },
+  maintainer: { color: '6e40c9', description: 'Opened by a Radius maintainer' },
   'first-pr': { color: 'ff69b4', description: 'Author has no merged PR here yet. Review these first.' },
   trusted: { color: '0e8a16', description: 'Trusted contributor (see the contributor ladder in CONTRIBUTING.md)' },
   'needs-maintainer': { color: '1d76db', description: 'Waiting on a maintainer review' },
@@ -83,6 +84,9 @@ const IGNORED_FOR_SIZE = [/(^|\/)pnpm-lock\.yaml$/, /\.snap$/]
 // The sweep removes the label from open PRs once an author leaves the list.
 export const TRUSTED_CONTRIBUTORS = JSON.parse(readFileSync(new URL('../trusted-contributors.json', import.meta.url), 'utf8')).authors
 
+// Org members' PRs get only the `maintainer` label: the rest is noise on core-team work.
+const MAINTAINER_ASSOCIATIONS = new Set(['OWNER', 'MEMBER'])
+
 const FIRST_PR_ASSOCIATIONS = new Set(['FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'NONE'])
 
 // ---------------------------------------------------------------------------
@@ -140,6 +144,7 @@ export function isTrusted(login, trustedContributors = TRUSTED_CONTRIBUTORS) {
 
 /** Labels this script owns on a PR; everything else is left alone. */
 export function desiredLabels({ pr, files, reviews, trustedContributors = TRUSTED_CONTRIBUTORS }) {
+  if (MAINTAINER_ASSOCIATIONS.has(pr.author_association) && pr.user?.type !== 'Bot') return ['maintainer']
   const labels = [sizeLabel(files), ...areaLabels(files.map((f) => f.filename))]
   if (isFirstPr({ authorAssociation: pr.author_association, userType: pr.user?.type, login: pr.user?.login })) {
     labels.push('first-pr')
