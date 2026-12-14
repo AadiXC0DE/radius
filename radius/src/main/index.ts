@@ -5169,6 +5169,7 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
           actions: {
             settings: () => ({ configuration: getRadiusConfig().read().actions ?? {}, bindings: getBrowserKeybindingsSnapshot() }),
             observe: onKeybindingsChanged, listFiles: listBrowserShellWorkspaceFiles,
+            presentedTabs: () => runtime.adapter?.presentedTabs ?? [],
             recentlyClosed: async () => {
               const profile = currentProfile(), authorized = runtime.captureAuthorization()
               if (!authorized() || profile.offTheRecord) return []
