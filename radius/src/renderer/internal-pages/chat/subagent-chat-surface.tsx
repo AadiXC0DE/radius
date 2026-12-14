@@ -1,4 +1,9 @@
 import * as React from 'react'
+import { Lock, Plus } from 'lucide-react'
+import { providerIcon } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { COMPOSER_FOCUS_HINT, useComposerFocusShortcut } from './chat-composer-focus'
+import { connectPageFocus, pageFocus } from '../shared/page-focus'
+import { focusPageEditor } from '../shared/page-editor-focus'
 import type { SendSubagentMessage, SubagentDetail } from '@inspector/chat-core'
 import { ChatScrollableTranscript, UserMessage } from '@inspector/chat-ui'
 import { ChatComposerCore, type ChatComposerController } from '@renderer/features/chat/components/chat-surface'
@@ -6,15 +11,17 @@ import { ChatSurfaceLayout } from '@renderer/features/chat/components/chat-surfa
 import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item-renderer'
 import { ChatLinkNavigationBoundary } from '@renderer/features/chat/components/chat-link-navigation-boundary'
 import { buildPendingPermissionSurface } from '@renderer/features/chat/components/chat-surface.helpers'
-import { PermissionApprovalCard, QuestionPromptCard, ToolHostProvider, useToolHostContext } from '@inspector/chat-ui/tools'
+import { formatSubagentModel, PermissionApprovalCard, QuestionPromptCard, ToolHostProvider, useToolHostContext } from '@inspector/chat-ui/tools'
 
 /** A native child is not a Radius parent conversation. Only the explicit child
  * transport below may submit; normal parent chat commands must never run here. */
-export function SubagentChatSurface({ conversationId, detail, send }: {
+export function SubagentChatSurface({ conversationId, detail, send, style }: {
   conversationId: string
   detail: SubagentDetail
+  style?: React.CSSProperties
   send: SendSubagentMessage
 }) {
+  useComposerFocusShortcut(React.useCallback(() => { pageFocus.requestComposerFocus() }, []))
   const storageKey = `radius.subagent-composer:v1:${conversationId}:${detail.threadId}`
   const [initial] = React.useState(() => {
     try {
@@ -112,15 +119,33 @@ export function SubagentChatSurface({ conversationId, detail, send }: {
   }, [detail.initialPrompt, detail.runs, detail.threadId, detail.userMessages])
   const permission = React.useMemo(() => buildPendingPermissionSurface(detail.runs), [detail.runs])
   const pending = permission.pendingPermissionItem
+  const claude = detail.provider === 'claude-code' || detail.threadId.startsWith('claude:')
+  const provider = claude ? 'claude-code' : 'codex-bridge'
+  const providerLabel = claude ? 'Claude Code' : 'Codex'
+  const model = { id: detail.model || provider, label: formatSubagentModel(detail.model) || providerLabel }
+  const effort = detail.reasoningEffort
   const controller: ChatComposerController = {
     input: draft, setInput: updateDraft,
     placeholder: 'Message…',
     // No parent stop/queue/steer operation is exposed on this child surface.
     isStreaming: false, onStop: undefined, sendDisabled: blocked,
-    projectContext: false, permissions: false, providers: false, models: false,
-    intelligence: false, speed: false, contextUsage: false, attachments: false,
+    projectContext: { picker: { icon: <Plus className="size-4" />, ariaLabel: 'Add context',
+      title: 'This subagent accepts text messages', disabled: true } },
+    permissions: { options: [{ id: 'inherited', label: 'Inherited permissions', icon: <Lock className="size-3.5" /> }],
+      value: 'inherited', disabled: true, hideText: false },
+    providers: false,
+    models: { value: model.id, options: [model], disabled: true, enableShortcut: false,
+      groups: [{ id: provider, label: providerLabel, icon: providerIcon(provider), options: [model] }] },
+    intelligence: effort ? { value: effort, options: [{ id: effort, label: formatSubagentModel(undefined, effort) }] } : false, speed: false, contextUsage: false, attachments: false,
     queue: false, promptHistory: false, shortcuts: undefined, showBranchDropdown: false,
-    editor: { onSendWithContent: content => { void submit(content.text) } },
+    focusHint: COMPOSER_FOCUS_HINT,
+    editor: {
+      onEditorReady: ref => {
+        connectPageFocus()
+        return pageFocus.bind(() => focusPageEditor(ref.current))
+      },
+      onSendWithContent: content => { void submit(content.text) },
+    },
     // Keep capability feedback inside the shared measured/backed composer
     // stack. Active work/approval already communicates why send is disabled.
     activityContent: !supported && !running && !pending?.permissionRequest
@@ -130,7 +155,7 @@ export function SubagentChatSurface({ conversationId, detail, send }: {
       : pending?.permissionRequest ? <PermissionApprovalCard key={pending.key} item={pending} /> : undefined,
   }
   return <ToolHostProvider value={childHost}><div className="flex h-full min-h-0 flex-1 flex-col" data-subagent-chat={detail.threadId}>
-    <ChatSurfaceLayout presentation="fullscreen"
+    <ChatSurfaceLayout presentation="fullscreen" className="internal-chat-surface" style={style}
       messagesContent={<ChatLinkNavigationBoundary><ChatScrollableTranscript userMessageEntries={users}
         agentRunEntries={permission.transcriptAgentRuns}
         renderUserMessage={(entry, args) => entry.text ? <UserMessage text={entry.text}
