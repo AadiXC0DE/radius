@@ -1801,6 +1801,16 @@ test('overview follows parent and child edits outside a dirty starting checkout'
     assert.match(sourceForChild.getFileChangesForTurn(childReview.turnId, output).find(file => file.path === 'child.svg')?.patch ?? '', /<svg\/>/)
     assert.equal(childTurnDiffDataSource('unrelated-chat', childReview.turnId, children)?.getConversationIdForTurn(childReview.turnId), null)
     assert.deepEqual(journal.getFileChangesForTurn('turn-1', home), [])
+    const child = children.read('conversation-1', 'child').detail!
+    children.write('conversation-1', 'parent', { ...child, runs: [...child.runs, {
+      key: 'later-edit', turnId: 'later-edit', runId: 'later-edit', turnIndex: 1, items: [],
+      changedFiles: [{ path: logo, additions: 2, deletions: 1, kind: 'modify' }],
+    }] }, false, { clientMessageId: 'later-input', baseRunCount: 1 })
+    const followup = await readInspectorChanges('conversation-1', journal, [], children, { folders: [], files: [], reviewPath: logo })
+    assert.deepEqual(followup.fileReviews?.map(review => review.additions), [5, 2])
+    journal.createTurn({ id: 'replacement', conversationId: 'conversation-1', requestId: 'restart',
+      status: 'running', model: 'codex', activeTurnIndex: 0, replaceFromTurnIndex: 0, createdAt: 3 })
+    assert.deepEqual((await readInspectorChanges('conversation-1', journal, [], children)).changedFolders, [])
     assert.deepEqual((await readInspectorChanges('unrelated-chat', journal, [], children)).changedFolders, [])
   })
 })

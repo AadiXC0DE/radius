@@ -302,7 +302,7 @@ export async function makeInspectorAttachment(request: Extract<ChatInspectorRequ
   } else {
     if (!path.isAbsolute(target)) throw new Error('Use an absolute file or worktree path.')
     target = await realpath(target); key = target
-    if (request.kind === 'worktree' && !(await readInspectorWorkspace(target))?.isWorktree) throw new Error('This path is not a Git worktree.')
+    if (request.kind === 'worktree' && !(await readInspectorWorkspace(target, true))?.isWorktree) throw new Error('This path is not a Git worktree.')
   }
   const label = typeof request.label === 'string' ? request.label.trim().slice(0, 240) : ''
   return { kind: request.kind, target, key, label: label || (request.kind === 'file' || request.kind === 'worktree' ? path.basename(target) : target), createdAt: Date.now() }
