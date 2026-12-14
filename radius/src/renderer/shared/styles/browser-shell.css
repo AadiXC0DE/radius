@@ -1319,15 +1319,16 @@ html, body, #app {
 
 .window-frame[data-tab-layout='sidebar'][data-sidebar-on-right='true'] {
   flex-direction: row-reverse;
-  --tabs-sidebar-row-left-inset: 4px;
-  --tabs-sidebar-row-right-inset: 4px;
+  --tabs-sidebar-row-left-inset: 0px;
+  --tabs-sidebar-row-right-inset: 6px;
   --tabs-sidebar-header-right-inset: var(--tabs-sidebar-row-right-inset);
-  --tabs-sidebar-group-header-right-inset: 4px;
-  --tabs-sidebar-group-tab-right-inset: 10px;
+  --tabs-sidebar-group-header-right-inset: var(--tabs-sidebar-row-right-inset);
+  --tabs-sidebar-group-tab-right-inset: calc(var(--tabs-sidebar-row-right-inset) + 6px);
 }
 
 .window-frame[data-sidebar-on-right='true'][data-sidebar-collapsed='true'] {
   --tabs-sidebar-row-left-inset: 8px;
+  --tabs-sidebar-row-right-inset: 4px;
 }
 
 .window-frame[data-sidebar-on-right='true'] .tabs-sidebar__resize-handle {

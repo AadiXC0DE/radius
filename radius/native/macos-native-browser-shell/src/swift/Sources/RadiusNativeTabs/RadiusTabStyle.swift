@@ -497,14 +497,12 @@ public struct RadiusNativeTabStyle: Equatable, Sendable {
       max(metrics.sidebarMinimumWidth, sidebarWidth)
     )
     if sidebarOnRight {
-      // Keep the floating card's inner edge roomy. The window inset outside
-      // the card is separate from these content gutters.
-      let compactInset = 4.0
-      resolved.normalLeftInset = floating ? metrics.normalLeftInset : compactInset
-      resolved.normalRightInset = compactInset
+      // The browser card already supplies the full page-side gap when docked.
+      resolved.normalLeftInset = floating ? metrics.normalLeftInset : 0
+      resolved.normalRightInset = floating ? 4 : Double(RadiusNativeBrowserGeometryEngine.outerInset)
       resolved.groupedLeftInset += resolved.normalLeftInset - metrics.normalLeftInset
-      resolved.groupedRightInset += compactInset - metrics.normalRightInset
-      resolved.groupHeaderRightInset += compactInset - metrics.normalRightInset
+      resolved.groupedRightInset += resolved.normalRightInset - metrics.normalRightInset
+      resolved.groupHeaderRightInset += resolved.normalRightInset - metrics.normalRightInset
     }
     return resolved
   }

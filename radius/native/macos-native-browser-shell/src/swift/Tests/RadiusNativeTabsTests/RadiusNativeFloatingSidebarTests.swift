@@ -197,8 +197,13 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             }
             @MainActor func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: canvas) }
             let field = try frame(view("radius.toolbar.address"))
-            XCTAssertEqual(field.minX, card.minX + (right && !floating ? 4 : 8))
-            XCTAssertEqual(field.maxX, card.maxX - (right ? 4 : 8))
+            XCTAssertEqual(field.minX, card.minX + (right && !floating ? 0 : 8))
+            XCTAssertEqual(field.maxX, card.maxX - (right ? (floating ? 4 : 6) : 8))
+            if right {
+              let toggle = try frame(view("radius.toolbar.toggle-sidebar"))
+              XCTAssertEqual(field.minY - toggle.maxY, 6)
+              XCTAssertEqual(canvas.bounds.maxX - field.maxX, 6)
+            }
             XCTAssertEqual(try frame(view("radius.toolbar.navigate-back")).minX, field.minX)
             XCTAssertEqual(try frame(view("radius.toolbar.toggle-sidebar")).maxX, field.maxX)
             XCTAssertEqual(try frame(view("radius.native-shell.app-update")).minX, field.minX)
@@ -242,9 +247,9 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         let toggle = try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar" })
         canvas.layoutSubtreeIfNeeded()
         let pinnedToggle = toggle.convert(toggle.bounds, to: canvas)
-        XCTAssertEqual(pinnedToggle.maxX, 996)
-        XCTAssertEqual(controller.debugSidebarAddressFrame.minX, 4)
-        XCTAssertEqual(controller.debugSidebarAddressFrame.maxX, 316)
+        XCTAssertEqual(pinnedToggle.maxX, 994)
+        XCTAssertEqual(controller.debugSidebarAddressFrame.minX, 0)
+        XCTAssertEqual(controller.debugSidebarAddressFrame.maxX, 314)
         XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
         let collapsed = try XCTUnwrap(readGeometry())
         XCTAssertEqual(collapsed.mainRendererFrame.cgRect, CGRect(x: 0, y: 0, width: 1000, height: 720))
@@ -254,7 +259,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         XCTAssertEqual(edge.frame.maxX, canvas.bounds.maxX)
         edge.mouseEntered(with: try mouse(at: .init(x: edge.frame.midX, y: 160), window: window, canvas: canvas))
         XCTAssertTrue(controller.debugFloatingSidebarVisible)
-        XCTAssertEqual(controller.debugSidebarFrameInRoot.maxX, 994)
+        XCTAssertEqual(controller.debugSidebarFrameInRoot.maxX, 998)
         canvas.layoutSubtreeIfNeeded()
         XCTAssertEqual(toggle.convert(toggle.bounds, to: canvas).maxX, controller.debugSidebarFrameInRoot.maxX - 4)
         XCTAssertEqual(readGeometry(), collapsed)

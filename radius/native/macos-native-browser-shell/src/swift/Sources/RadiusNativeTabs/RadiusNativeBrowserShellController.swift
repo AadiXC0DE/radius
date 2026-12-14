@@ -3592,7 +3592,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     let gutter = state.sidebarOnRight ? 0 : (inset > 0
       ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : RadiusNativeBrowserGeometryEngine.outerInset)
     let width = CGFloat(metrics.sidebarWidth) + gutter
-    return CGRect(x: state.sidebarOnRight ? rootView.bounds.maxX - inset - width : inset, y: inset,
+    let rightInset: CGFloat = inset > 0 ? RadiusNativeFloatingSidebarBackdrop.rightWindowInset : 0
+    return CGRect(x: state.sidebarOnRight ? rootView.bounds.maxX - rightInset - width : inset, y: inset,
       width: width,
       height: max(0, rootView.bounds.height - inset * 2))
   }
@@ -6191,7 +6192,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     floatingSidebarBackdrop.alphaValue = visible ? 1 : 0
     // Carry both ends of the navigation row with the address field throughout drawer travel.
     navigationControlsView.frame = state.pagePopup ? sidebarNavigationFrame : sidebarNavigationFrame.offsetBy(
-      dx: sidebarView.frame.minX, dy: 0)
+      dx: sidebarView.frame.minX, dy: state.sidebarOnRight ? sidebarView.frame.minY : 0)
     sidebarCopyButton.frame = sidebarCopyFrame.offsetBy(dx: offset.x, dy: offset.y)
     urlBarSurfaces.presentSidebar(offset: offset, hidden: !visible)
     updateNativeWindowChrome()
