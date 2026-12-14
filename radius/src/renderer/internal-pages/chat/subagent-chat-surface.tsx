@@ -1,5 +1,4 @@
 import * as React from 'react'
-import { getSubagentFaviconDataUri } from '@shared/tabs/page-favicon'
 import type { SendSubagentMessage, SubagentDetail } from '@inspector/chat-core'
 import { ChatScrollableTranscript, UserMessage } from '@inspector/chat-ui'
 import { ChatComposerCore, type ChatComposerController } from '@renderer/features/chat/components/chat-surface'
@@ -101,13 +100,16 @@ export function SubagentChatSurface({ conversationId, detail, send }: {
     const messages = detail.userMessages ?? []
     const entries = messages.map(message => ({ key: message.id, text: message.text,
       turnIndex: message.turnIndex, messageIndex: message.turnIndex }))
+    if (detail.initialPrompt && !entries.some(entry => entry.turnIndex === 0)) {
+      entries.push({ key: `assignment-${detail.threadId}`, text: detail.initialPrompt, turnIndex: 0, messageIndex: 0 })
+    }
     // Native historical runs predate the child composer; do not fabricate user
     // messages for them, but retain their place in the normal turn layout.
     for (const run of detail.runs) if (!entries.some(entry => entry.turnIndex === run.turnIndex)) {
       entries.push({ key: `child-${run.key}`, text: '', turnIndex: run.turnIndex, messageIndex: run.turnIndex })
     }
     return entries.sort((a, b) => a.turnIndex - b.turnIndex)
-  }, [detail.runs, detail.userMessages])
+  }, [detail.initialPrompt, detail.runs, detail.threadId, detail.userMessages])
   const permission = React.useMemo(() => buildPendingPermissionSurface(detail.runs), [detail.runs])
   const pending = permission.pendingPermissionItem
   const controller: ChatComposerController = {
@@ -128,23 +130,17 @@ export function SubagentChatSurface({ conversationId, detail, send }: {
       : pending?.permissionRequest ? <PermissionApprovalCard key={pending.key} item={pending} /> : undefined,
   }
   return <ToolHostProvider value={childHost}><div className="flex h-full min-h-0 flex-1 flex-col" data-subagent-chat={detail.threadId}>
-    <header className="flex min-w-0 shrink-0 items-center gap-2 bg-[var(--chat-canvas,var(--theme-bg-primary,#fff))] px-5 py-3 text-[13px]">
-      <img src={getSubagentFaviconDataUri(detail.name)} width={18} height={18} alt="" className="shrink-0" draggable={false} />
-      <span className="truncate" title={`Subagent — ${detail.name}`}>Subagent — {detail.name}</span>
-    </header>
-    <div className="min-h-0 flex-1">
-      <ChatSurfaceLayout presentation="fullscreen" compactInputGap
-        messagesContent={<ChatLinkNavigationBoundary><ChatScrollableTranscript userMessageEntries={users}
-          agentRunEntries={permission.transcriptAgentRuns}
-          renderUserMessage={(entry, args) => entry.text ? <UserMessage text={entry.text}
-            messageKey={entry.key} turnIndex={entry.turnIndex} messageIndex={args.index}
-            providerOptions={[]} modelOptions={[]} enableEditing={false} visualStyle="inline-start" /> : null}
-          renderAgentItem={(item, isLast) => <AgentItemRenderer item={item} isStreaming={isLast && running} />}
-          isStreaming={running} isAwaitingAgentEvent={running && detail.runs.every(run => !run.items.length)}
-          visualStyle="inline-start" suppressEmptyState
-          scrollToBottomOnMount containOffscreenTurnGroups={false} /></ChatLinkNavigationBoundary>}
-        errorBanner={error ? <div role="alert" className="px-3 py-2 text-sm">{error}</div> : null}
-        inputContent={<ChatComposerCore controller={controller} />} />
-    </div>
+    <ChatSurfaceLayout presentation="fullscreen"
+      messagesContent={<ChatLinkNavigationBoundary><ChatScrollableTranscript userMessageEntries={users}
+        agentRunEntries={permission.transcriptAgentRuns}
+        renderUserMessage={(entry, args) => entry.text ? <UserMessage text={entry.text}
+          messageKey={entry.key} turnIndex={entry.turnIndex} messageIndex={args.index}
+          providerOptions={[]} modelOptions={[]} enableEditing={false} visualStyle="inline-start" /> : null}
+        renderAgentItem={(item, isLast) => <AgentItemRenderer item={item} isStreaming={isLast && running} />}
+        isStreaming={running} isAwaitingAgentEvent={running && detail.runs.every(run => !run.items.length)}
+        visualStyle="inline-start" suppressEmptyState
+        scrollToBottomOnMount containOffscreenTurnGroups={false} /></ChatLinkNavigationBoundary>}
+      errorBanner={error ? <div role="alert" className="px-3 py-2 text-sm">{error}</div> : null}
+      inputContent={<ChatComposerCore controller={controller} />} />
   </div></ToolHostProvider>
 }

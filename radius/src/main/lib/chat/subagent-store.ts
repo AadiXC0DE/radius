@@ -179,7 +179,7 @@ export class SubagentStore {
     try {
       writeAtomic(file, saved, durable)
       // The main process polls lightweight summaries, not every child's output.
-      try { writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs: [], error: undefined, userMessages: undefined } }) } catch (error) {
+      try { writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs: [], error: undefined, userMessages: undefined, initialPrompt: undefined } }) } catch (error) {
         // Once the authoritative acceptance is durable, a lightweight summary
         // failure must not turn it into a failed send or erase that receipt.
         if (!durable) throw error
@@ -247,7 +247,7 @@ export class SubagentStore {
           child.userMessages = [...(child.userMessages ?? []), { ...input, turnIndex: index < 0 ? child.runs.length : index }]
         }
       }
-      const { runs: _runs, error: _error, userMessages: _messages, messaging: _messaging, ...summary } = child
+      const { runs: _runs, initialPrompt: _prompt, error: _error, userMessages: _messages, messaging: _messaging, ...summary } = child
       agents.push(summary)
       if (child.threadId === threadId) detail = child
     }
@@ -257,7 +257,8 @@ export class SubagentStore {
   async readWithFallback(conversationId: string, threadId: string | undefined,
     readHistory: (threadId: string) => Promise<SubagentDetail | undefined>): Promise<SubagentsResponse> {
     const result = this.read(conversationId, threadId)
-    if (!threadId || result.detail || this.isDeleted(conversationId) || this.isChildRemoved(conversationId, threadId)) return result
+    if (!threadId || this.isDeleted(conversationId) || this.isChildRemoved(conversationId, threadId)) return result
+    if (result.detail?.initialPrompt !== undefined || result.detail?.status === 'running') return result
     const version = this.invalidationVersion(conversationId)
     // IPC creates a fresh store per read. Share a bounded cache (including
     // in-flight reads) so idle split tabs do not spawn a Codex process each second.
@@ -277,14 +278,23 @@ export class SubagentStore {
       entry.detail = entry.detail.catch(error => { entry.expiresAt = Date.now() + 5_000; throw error })
       fallbackReads.set(key, entry)
     }
-    const detail = await cached.detail
+    // Legacy captures still own the transcript. Recover just their assignment
+    // when native history is available, and keep them readable offline.
+    const detail = await cached.detail.catch(error => {
+      if (result.detail) return undefined
+      throw error
+    })
     // Pruning during an RPC invalidates that response, but later reads of an
     // unrelated retained child remain eligible for native history.
     const current = this.read(conversationId, threadId)
-    if (current.detail || version !== this.invalidationVersion(conversationId)
+    if (version !== this.invalidationVersion(conversationId)
       || this.isDeleted(conversationId) || this.isChildRemoved(conversationId, threadId)) return current
-    if (!detail) return result
-    const { runs: _runs, error: _error, ...summary } = detail
+    if (current.detail) {
+      if (current.detail.initialPrompt === undefined && detail?.initialPrompt) current.detail.initialPrompt = detail.initialPrompt
+      return current
+    }
+    if (!detail) return current
+    const { runs: _runs, initialPrompt: _prompt, userMessages: _messages, messaging: _messaging, error: _error, ...summary } = detail
     return { ...result, detail, agents: [...result.agents.filter(agent => agent.threadId !== threadId), summary] }
   }
 

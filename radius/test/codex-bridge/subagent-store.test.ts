@@ -118,6 +118,20 @@ test('polling and concurrent readers reuse fallback history while new local capt
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('recovers only the assignment for a legacy capture and keeps local output when offline', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'child-assignment-'))
+  try {
+    const store = new CodexSubagentStore(root)
+    store.write('chat', 'request', child)
+    const recovered = await store.readWithFallback('chat', 'child', async () => ({ ...child, initialPrompt: 'Inspect layout', runs: [] }))
+    assert.deepEqual(recovered.detail, { ...child, initialPrompt: 'Inspect layout' })
+    assert.ok(!('initialPrompt' in recovered.agents[0]))
+    store.write('offline', 'request', child)
+    const offline = await store.readWithFallback('offline', 'child', async () => { throw new Error('Offline') })
+    assert.deepEqual(offline.detail, child)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('fallback cache expires and failed reads back off before retrying', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'codex-child-fallback-expiry-'))
   let now = Date.now()
