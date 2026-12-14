@@ -12,8 +12,8 @@ import {
   type RendererTabDisplayMetadataDependencies,
 } from '../../src/renderer/features/tabs/runtime/renderer-tab-display-metadata-service.ts'
 
+import { PI_RUNTIME_PROVIDER_ID } from '../../src/shared/chat/contracts'
 import { getChatAppFavicon } from '../../src/shared/tabs/chat-app-favicon'
-import { DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION } from '../../src/shared/chat/browser-shell-runtime-selection'
 import { CLAUDE_CODE_PROVIDER_ID } from '../../src/shared/claude-code/claude-code-runtime'
 import { CURSOR_AGENT_PROVIDER_ID } from '../../src/shared/cursor/cursor-agent-runtime'
 
@@ -42,6 +42,7 @@ function chatState(): BrowserShellChatHostState {
         { id: 'chat-2', label: 'Second chat', createdAt: 1, lastUsedAt: 1 },
       ],
     },
+    runtimeByConversationId: { 'chat-1': { provider: CLAUDE_CODE_PROVIDER_ID } },
     conversationHistoryByScopeId: {},
     projectsById: {},
     conversationFaviconStatusById: {
@@ -72,10 +73,6 @@ test('tab display metadata service derives chrome and discard protection from wi
   const dependencies: RendererTabDisplayMetadataDependencies = {
     appearance,
     runtime: {
-      getRuntimeSelection: id => ({
-        ...DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION,
-        provider: id === 'chat-1' ? CLAUDE_CODE_PROVIDER_ID : CURSOR_AGENT_PROVIDER_ID,
-      }),
       getRuntimeSelectionForTab: () => assert.fail('An existing chat must use its conversation runtime'),
       subscribe: () => () => {},
     },
@@ -142,11 +139,20 @@ test('tab display metadata service derives chrome and discard protection from wi
   assert.equal(metadata.get(1)?.displayTitle, 'First chat')
   assert.equal(metadata.get(1)?.faviconStatus, 'done')
   assert.equal(metadata.get(1)?.faviconOverride, getChatAppFavicon('claude', true))
-  assert.equal(metadata.get(2)?.faviconOverride, getChatAppFavicon('cursor', false))
+  // The restored chat is already streaming, but its runtime has not loaded.
   assert.equal(metadata.get(2)?.faviconStatus, 'streaming')
+  assert.equal(metadata.get(2)?.faviconOverride, undefined)
   assert.equal(metadata.get(2)?.displayTitle, 'Second chat')
   assert.deepEqual(cleared, ['chat-1'])
   chat.publish({ ...chat.getSnapshot(), conversationFaviconStatusById: { 'chat-2': 'streaming' } })
+  const restoreRuntime = (runtime: BrowserShellChatHostState['runtimeByConversationId'][string]) => {
+    const current = chat.getSnapshot()
+    chat.publish({ ...current, runtimeByConversationId: { ...current.runtimeByConversationId, 'chat-2': runtime } })
+  }
+  restoreRuntime({ provider: PI_RUNTIME_PROVIDER_ID })
+  assert.equal(metadata.get(2)?.faviconOverride, undefined, 'Pi needs its model to identify the inference provider')
+  restoreRuntime({ provider: CURSOR_AGENT_PROVIDER_ID })
+  assert.equal(metadata.get(2)?.faviconOverride, getChatAppFavicon('cursor', false))
   assert.equal(metadata.get(1)?.faviconOverride, getChatAppFavicon('claude', false))
   assert.equal(metadata.get(1)?.faviconStatus, undefined)
   assert.equal(metadata.get(3)?.displayTitle, 'config.toml')

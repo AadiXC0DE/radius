@@ -52,7 +52,7 @@ export interface RendererTabDisplayMetadataBinding {
 }
 
 export interface RendererTabDisplayMetadataDependencies {
-  runtime?: Pick<typeof rendererChatRuntimeService, 'getRuntimeSelection' | 'getRuntimeSelectionForTab' | 'subscribe'>
+  runtime?: Pick<typeof rendererChatRuntimeService, 'getRuntimeSelectionForTab' | 'subscribe'>
   tabExtras?: Pick<typeof browserShellTabExtrasStore, 'subscribe'>
   inspector?: (conversationId: string) => ReturnType<typeof inspectorClient>
   appearance: TabDisplayStateSource<AppearanceSnapshot>
@@ -198,10 +198,10 @@ export class RendererTabDisplayMetadataService {
       }
 
       const terminalDisplay = terminalDisplayByTabId.get(tab.tabId) ?? null
-      const runtime = this.dependencies.runtime
-      const selection = runtime && isChatPageUrl(tab.url)
-        ? chatId ? runtime.getRuntimeSelection(chatId) : runtime.getRuntimeSelectionForTab(tab.tabId)
-        : undefined
+      // Existing chats may restore their tab before their saved runtime arrives.
+      const selection = chatId
+        ? chat.runtimeByConversationId[chatId]
+        : isChatPageUrl(tab.url) ? this.dependencies.runtime?.getRuntimeSelectionForTab(tab.tabId) : undefined
       const metadata =
         deriveTerminalTabDisplayMetadataForTab(tab, {
           faviconTheme: effectiveTheme,
