@@ -1,5 +1,6 @@
+import { capturedChildFiles } from './subagent-file-changes.ts'
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { SendSubagentMessage, SubagentDetail, SubagentsResponse } from '@inspector/chat-core'
 import { radiusBrowserStatePath } from '../persistence/radius-browser-state.ts'
@@ -139,6 +140,12 @@ export class SubagentStore {
     writeAtomic(this.attemptFile(request), { text: request.text, parentRequestId }, true)
   }
   private invalidationDir(conversationId: string) { return path.join(this.root, '.invalidated', hash(conversationId)) }
+  changeVersion(conversationId: string): string {
+    return [this.dir(conversationId), this.invalidationDir(conversationId)].map(dir => {
+      const info = statSync(dir, { bigint: true, throwIfNoEntry: false })
+      return info ? `${info.ino}/${info.mtimeNs}` : ''
+    }).join(':')
+  }
   private fallbackKeyPrefix(conversationId: string) { return `${this.root}\0${conversationId}\0` }
   private invalidationVersion(conversationId: string): string {
     try { return readdirSync(this.invalidationDir(conversationId)).sort().join(',') } catch { return '' }
@@ -184,7 +191,13 @@ export class SubagentStore {
     try {
       writeAtomic(file, saved, durable)
       // The main process polls lightweight summaries, not every child's output.
-      try { writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs: [], error: undefined, userMessages: undefined, initialPrompt: undefined } }) } catch (error) {
+      try {
+        const runs = detail.runs.map(run => ({
+          key: run.key, turnId: run.turnId, runId: run.runId, turnIndex: run.turnIndex, items: [],
+          changedFiles: capturedChildFiles(run).map(({ path, additions, deletions }) => ({ path, additions, deletions })),
+        }))
+        writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs, error: undefined, userMessages: undefined, initialPrompt: undefined } })
+      } catch (error) {
         // Once the authoritative acceptance is durable, a lightweight summary
         // failure must not turn it into a failed send or erase that receipt.
         if (!durable) throw error
@@ -201,7 +214,7 @@ export class SubagentStore {
     if (durable && this.isDeleted(conversationId, parentRequestId)) throw new Error('The child conversation was removed before acceptance.')
   }
 
-  read(conversationId: string, threadId?: string): SubagentsResponse {
+  read(conversationId: string, threadId?: string, visitSummary?: (detail: SubagentDetail, parentRequestId: string, followups: ReadonlySet<string>) => void): SubagentsResponse {
     const agents: SubagentsResponse['agents'] = []
     if (this.isDeleted(conversationId)) return { ok: true, agents }
     const byThread = new Map<string, StoredChild>()
@@ -214,7 +227,24 @@ export class SubagentStore {
       try {
         const file = path.join(this.dir(conversationId), name)
         const selected = threadId && (name === `${hash(threadId)}.json` || name.startsWith(`${hash(threadId)}-`))
-        const saved = JSON.parse(readFileSync(selected ? file : `${file}.summary`, 'utf8')) as StoredChild
+        let saved = JSON.parse(readFileSync(selected ? file : `${file}.summary`, 'utf8')) as StoredChild
+        if (visitSummary && !selected) {
+          const runs = saved.detail?.runs ?? []
+          if (!runs.length && saved.runKeys?.length) {
+            saved = JSON.parse(readFileSync(file, 'utf8')) as StoredChild
+          } else if (runs.some(run => run.changedFiles === undefined)) {
+            // Older writers kept run identities but stripped the only edit receipts.
+            // Recover just the missing runs. A concurrent write may have added others.
+            try {
+              const full = JSON.parse(readFileSync(file, 'utf8')) as StoredChild
+              const byRun = new Map(full.detail.runs.map(run => [runIdentity(run), run]))
+              for (const run of runs) {
+                const source = run.changedFiles === undefined && byRun.get(runIdentity(run))
+                if (source) run.changedFiles = capturedChildFiles(source)
+              }
+            } catch { /* The remaining compact runs are still usable. */ }
+          }
+        }
         if (saved.version !== 1 || saved.conversationId !== conversationId || !saved.detail?.threadId) continue
         if (this.isDeleted(conversationId, saved.parentRequestId)) continue
         const child = saved.detail
@@ -227,9 +257,11 @@ export class SubagentStore {
         if (!prior || child.updatedAt >= prior.detail.updatedAt) byThread.set(child.threadId, saved)
       } catch { /* One incomplete/corrupt child does not hide the others. */ }
     }
+    const byChild = Map.groupBy(followups, entry => entry.detail.threadId)
     for (const capture of byThread.values()) {
+      const followupRuns = new Set<string>()
       const child = capture.detail
-      for (const followup of followups.filter(entry => entry.detail.threadId === child.threadId).sort((a, b) => a.detail.updatedAt - b.detail.updatedAt)) {
+      for (const followup of (byChild.get(child.threadId) ?? []).sort((a, b) => a.detail.updatedAt - b.detail.updatedAt)) {
         const scoped = followup.detail
         // Name/model/owner and genuinely newer native turns remain authoritative.
         // Only the scoped turn's lifecycle wins over its original stale capture.
@@ -239,8 +271,9 @@ export class SubagentStore {
           child.error = scoped.error
         }
         child.updatedAt = Math.max(child.updatedAt, scoped.updatedAt)
-        if (child.threadId !== threadId || !followup.message) continue
+        if ((!visitSummary && child.threadId !== threadId) || !followup.message) continue
         for (const run of scoped.runs.slice(followup.message.baseRunCount)) {
+          followupRuns.add(run.turnId ?? run.key)
           const index = child.runs.findIndex(existing => runIdentity(existing) === runIdentity(run))
           if (index >= 0) child.runs[index] = { ...run, turnIndex: index }
           else child.runs.push({ ...run, turnIndex: child.runs.length })
@@ -253,6 +286,7 @@ export class SubagentStore {
         }
       }
       const { runs: _runs, initialPrompt: _prompt, error: _error, userMessages: _messages, messaging: _messaging, ...summary } = child
+      visitSummary?.(child, capture.parentRequestId, followupRuns)
       agents.push(summary)
       if (child.threadId === threadId) detail = child
     }

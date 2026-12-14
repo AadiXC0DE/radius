@@ -1,3 +1,4 @@
+import { childFileChanges } from '../chat/subagent-file-changes.ts'
 import { randomUUID } from 'node:crypto'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { AgentRunEntry, SubagentDetail, SubagentStatus } from '@inspector/chat-core'
@@ -64,7 +65,8 @@ export function createClaudeSubagentProjection(threadId: string, runId: string, 
       apply([{ kind: 'turn.completed', source: 'claude-code', status: status === 'failed' ? 'failed' : status === 'interrupted' ? 'cancelled' : 'completed', payload: {} }])
     },
     run(index: number, nativeIdentity?: string): AgentRunEntry {
-      return { key: runId, runId, turnId: nativeIdentity ?? runId, turnIndex: index, items: reducer.getState().agentItems }
+      const { fileChanges, agentItems } = reducer.getState()
+      return { key: runId, runId, turnId: nativeIdentity ?? runId, turnIndex: index, items: agentItems, ...childFileChanges(fileChanges, cwd) }
     },
   }
 }

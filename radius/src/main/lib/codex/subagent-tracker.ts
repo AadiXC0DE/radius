@@ -1,3 +1,4 @@
+import { childFileChanges } from '../chat/subagent-file-changes.ts'
 import type { AgentRunEntry, CodexSubagentDetail } from '@inspector/chat-core'
 import * as chatCoreModule from '@inspector/chat-core'
 import * as canonicalEventsModule from '@inspector/chat-core/agent/canonical-radius-events'
@@ -6,8 +7,8 @@ import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
 import { CodexSubagentStore } from './subagent-store.ts'
 
 type NativeItem = { id: string; type: string; status?: string; [key: string]: unknown }
-type NativeTurn = { id: string; status: string; startedAt?: number; completedAt?: number; durationMs?: number; items: NativeItem[]; itemsView?: string }
-type NativeThread = { id: string; parentThreadId?: string; turns: NativeTurn[]; historyMode?: string }
+type NativeTurn = { cwd?: string; id: string; status: string; startedAt?: number; completedAt?: number; durationMs?: number; items: NativeItem[]; itemsView?: string }
+type NativeThread = { cwd?: string; id: string; parentThreadId?: string; turns: NativeTurn[]; historyMode?: string }
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {}
 const text = (value: unknown) => typeof value === 'string' ? value : undefined
 
@@ -67,7 +68,7 @@ export async function readSubagentTurns(client: Pick<CodexAppServerClient, 'requ
       if (cursor) seen.add(cursor)
     } while (cursor)
   }
-  return turns
+  return turns.map(turn => ({ ...turn, cwd: turn.cwd ?? thread.cwd }))
 }
 
 // Match the parent spawn call to its receiver. Forked child history can also
@@ -116,7 +117,10 @@ function createTurnProjection(threadId: string, turn: NativeTurn, fallbackStarte
   }
   if (turn.status !== 'inProgress') ingest({ method: 'turn/completed', params: { threadId, turn } }, end)
   return { ingest,
-    run: (index: number): AgentRunEntry => ({ key: turn.id, runId: turn.id, turnId: turn.id, turnIndex: index, items: reducer.getState().agentItems }),
+    run: (index: number): AgentRunEntry => {
+      const { agentItems, fileChanges } = reducer.getState()
+      return { key: turn.id, runId: turn.id, turnId: turn.id, turnIndex: index, items: agentItems, ...childFileChanges(fileChanges, turn.cwd) }
+    },
     repairCompleted: (history: NativeTurn) => {
       const merged = new Map(history.items.map(item => {
         const captured = completedItems.get(item.id)
@@ -146,6 +150,7 @@ export function projectSubagentTurns(threadId: string, turns: NativeTurn[], fall
 }
 
 type LiveChild = {
+  cwd?: string
   bootstrapping: boolean
   buffered: CodexJsonRpcMessage[]
   turns: Map<string, ReturnType<typeof createTurnProjection>>
@@ -250,7 +255,7 @@ export class CodexSubagentTracker {
     if (!turnId) return
     let projection = live.turns.get(turnId)
     if (!projection) {
-      projection = createTurnProjection(id, { id: turnId, status: 'inProgress', startedAt: typeof turn.startedAt === 'number' ? turn.startedAt : undefined, items: [] }, Date.now())
+      projection = createTurnProjection(id, { id: turnId, cwd: live.cwd, status: 'inProgress', startedAt: typeof turn.startedAt === 'number' ? turn.startedAt : undefined, items: [] }, Date.now())
       live.turns.set(turnId, projection)
     }
     projection.ingest(message, Date.now())
@@ -276,10 +281,11 @@ export class CodexSubagentTracker {
       // the parent. No model, permissions, instructions, or turn input is changed.
       const result = await boundedRequest<{ thread: NativeThread }>(this.client, 'thread/resume', { threadId: id })
       if (result.thread.id !== id || (result.thread.parentThreadId && result.thread.parentThreadId !== this.parentThreadId())) throw new Error('Subagent belongs to another conversation.')
+      live.cwd = result.thread.cwd
       for (const turn of result.thread.turns) {
         // A child may finish while resume is pending. Its buffered completion
         // does not replay items, so completed turns need the same snapshot seed.
-        live.turns.set(turn.id, createTurnProjection(id, turn, this.children.get(id)?.updatedAt ?? Date.now()))
+        live.turns.set(turn.id, createTurnProjection(id, { ...turn, cwd: turn.cwd ?? live.cwd }, this.children.get(id)?.updatedAt ?? Date.now()))
       }
       live.bootstrapping = false
       for (const message of live.buffered) this.observeLive(id, message)

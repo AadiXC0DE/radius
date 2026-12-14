@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { CodexSubagentDetail } from '@inspector/chat-core'
@@ -157,4 +157,25 @@ test('fallback cache expires and failed reads back off before retrying', async (
     await store.readWithFallback('chat', 'child', readHistory)
     assert.equal(reads, 3)
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('legacy edits survive summary compaction and an already compacted run missing its file list', t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'codex-child-edits-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const store = new CodexSubagentStore(root)
+  const target = path.join(root, 'logo.svg')
+  const run = child.runs[0]
+  store.write('chat', 'owner', { ...child, runs: [{ ...run, items: [{
+    kind: 'tool', key: 'edit', callId: 'edit', runId: run.runId, status: 'completed', toolName: 'CodexApplyPatch',
+    label: 'Applying patch', payload: { result: { success: { files: [{ path: target, kind: 'add', linesAdded: 2, linesRemoved: 0 }] } } },
+  }] }] })
+  const summaryPath = path.join(root, hash('chat'), hash('child') + '-' + hash('owner') + '.json.summary')
+  const summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
+  assert.deepEqual(summary.detail.runs[0].items, [])
+  assert.deepEqual(summary.detail.runs[0].changedFiles, [{ path: target, additions: 2, deletions: 0 }])
+  delete summary.detail.runs[0].changedFiles
+  writeFileSync(summaryPath, JSON.stringify(summary))
+  const paths: string[] = []
+  store.read('chat', undefined, detail => paths.push(...(detail.runs[0].changedFiles ?? []).map(file => file.path)))
+  assert.deepEqual(paths, [target])
 })
