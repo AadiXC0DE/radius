@@ -40,6 +40,8 @@ import {
 
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
+import { builtInSites, siteKeywords } from '@shared/navigation/site-search'
+import { siteSearchStore } from '../navigation/site-search-store'
 import { defaultDownloadDirectory, generalDownloadSession } from './general-download-settings'
 import { buildGeneralSettingsRows } from './general-settings-snapshot'
 import { buildClaudeOtherMacsRows } from './claude-other-macs-snapshot'
@@ -125,6 +127,7 @@ const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
   tabs: 'square.on.square',
   privacy: 'hand.raised',
   keyboard: 'keyboard',
+  search: 'magnifyingglass',
   'message-square': 'message',
   providers: 'character.cursor.ibeam',
   memory: 'signature',
@@ -178,7 +181,7 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
   }))
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
-  'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'passwords', 'autofill', 'privacy',
+  'general', 'appearance', 'command-palette', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'passwords', 'autofill', 'privacy',
   'extensions', 'advanced', 'about',
 ]
 
@@ -1677,6 +1680,26 @@ export async function buildNativeSettingsSnapshot(
       updateChannels: getBrowserShellUpdateChannelOptions(),
     }),
   }
+  const siteProfile = options?.profileId ?? getProfileRegistry().getDefaultProfileId()
+  const fieldPane: NativeSettingsPaneSnapshot = {
+    id: 'command-palette', label: 'Field', title: 'Field', toolbarLabel: 'Field',
+    toolbarIcon: 'magnifyingglass', kind: 'rows',
+  }
+  if (siteProfile && !getProfileRegistry().getProfile(siteProfile)?.offTheRecord) {
+    const store = siteSearchStore(generalDownloadSession(siteProfile).storagePath)
+    const bundled = new Set(builtInSites.map(site => site.id))
+    fieldPane.siteSearch = {
+      profileId: siteProfile,
+      space: store.space,
+      sites: store.sites.map(site => ({
+        ...site, keywords: siteKeywords(site), removable: !bundled.has(site.id),
+        iconPath: bundled.has(site.id) ? resolveBrowserShellAssetPath(`settings/search-sites/${site.id}.png`) : undefined,
+      })),
+    }
+  } else {
+    fieldPane.rows = [infoRow('site-search-private', 'Sites', { description: 'Manage site search in a browsing profile.' })]
+  }
+  panes['command-palette'] = fieldPane
   arrangeNativeSettingsPanes(panes)
   const savedDataProfiles = getProfileRegistry().listProfiles().filter(profile => !profile.offTheRecord)
   // Compose the existing import presentation before pruning unavailable panes.
