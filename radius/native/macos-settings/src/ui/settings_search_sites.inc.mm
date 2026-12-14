@@ -1,3 +1,15 @@
+@interface RadiusSiteAliasField : NSTextField
+@end
+
+@implementation RadiusSiteAliasField
+- (NSRect)focusRingMaskBounds {
+  return self.bounds;
+}
+- (void)drawFocusRingMask {
+  [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:5 yRadius:5] fill];
+}
+@end
+
 // Keep the editable alias controls alive while filtering or receiving Settings snapshots.
 @interface RadiusSearchSiteRow : FlippedView
 @property(nonatomic, strong) NSDictionary* site;
@@ -137,7 +149,7 @@
   row.name = [NSTextField labelWithString:@""];
   row.name.lineBreakMode = NSLineBreakByTruncatingTail;
   [row addSubview:row.name];
-  row.alias = [[NSTextField alloc] initWithFrame:NSZeroRect];
+  row.alias = [[RadiusSiteAliasField alloc] initWithFrame:NSZeroRect];
   row.alias.bezeled = NO;
   row.alias.drawsBackground = NO;
   row.alias.placeholderString = @"Alias";
