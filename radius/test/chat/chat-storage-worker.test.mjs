@@ -74,6 +74,16 @@ test('built storage worker persists ordered history, restores after restart, and
   const db = new DatabaseSync(join(dir, 'state', 'agent-chat.sqlite'))
   const visualization = { conversationId: 'worker-chat', sourceId: 'completed-run', path: join(dir, 'fragment.html') }
   try {
+    const turn = db.prepare('INSERT INTO turns (id, conversation_id, request_id, status, model, created_at, remote_host) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    const tool = db.prepare('INSERT INTO events (turn_id, seq, event_id, kind, created_at, payload_json) VALUES (?, 1, ?, ?, ?, ?)')
+    for (const [id, chat, host, cwd, at] of [
+      ['local', 'worker-chat', null, '/feature/src', 1], ['later', 'worker-chat', null, '/main', 2],
+      ['away', 'worker-chat', 'other-mac', '/remote', 3], ['other', 'another-chat', null, '/other', 4],
+    ]) {
+      turn.run(id, chat, id, 'completed', 'fixture', at, host)
+      tool.run(id, id, 'tool.started', at, JSON.stringify({ payload: { toolName: 'CodexCommandExec', args: { cwd } } }))
+    }
+    assert.deepEqual(await call('inspectorWorkDirectories', 'worker-chat'), ['/main', '/feature/src'])
     db.prepare('INSERT INTO chat_visualizations (id, conversation_id, source_id, path, html, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run('b'.repeat(64), visualization.conversationId, visualization.sourceId, visualization.path, '<button>Saved artifact</button>', 1)
     assert.equal((await call('loadVisualization', visualization)).html, '<button>Saved artifact</button>')

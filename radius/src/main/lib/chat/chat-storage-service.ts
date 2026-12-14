@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { openAgentChatDatabase } from './chat-sqlite'
 import { SqliteChatConversationIndexStore } from './chat-conversation-index'
 import { SqliteChatHistoryStore } from './chat-history-store'
@@ -13,6 +14,21 @@ export function createChatStorage(dbPath?: string): ChatStorage {
   const history = new SqliteChatHistoryStore(db, index)
   const visualizations = new ChatVisualizationStore(db)
   const inspector = new InspectorAttachmentStore(db)
+  const workDirectories = db.prepare(`
+    WITH activity AS (
+      SELECT json_extract(e.payload_json, '$.payload.args.cwd') AS location, 0 AS isFile, e.created_at AS at
+      FROM turns t JOIN events e ON t.id = e.turn_id
+      WHERE t.conversation_id = ? AND t.remote_host IS NULL AND e.kind = 'tool.started'
+        AND json_extract(e.payload_json, '$.payload.toolName') = 'CodexCommandExec'
+        AND json_type(e.payload_json, '$.payload.args.cwd') = 'text'
+      UNION ALL
+      SELECT CASE WHEN f.path LIKE '/%' THEN f.path ELSE f.project_path END,
+        f.path LIKE '/%', f.created_at
+      FROM turns t JOIN turn_file_changes f ON t.id = f.turn_id
+      WHERE t.conversation_id = ? AND t.remote_host IS NULL
+    )
+    SELECT location, isFile FROM activity WHERE location LIKE '/%'
+    GROUP BY location, isFile ORDER BY MAX(at) DESC, location`)
   let journal: ChatTurnJournal | undefined
   return {
     loadHistory: request => history.load(request),
@@ -23,6 +39,10 @@ export function createChatStorage(dbPath?: string): ChatStorage {
     listRecent: async limit => index.listRecent(limit),
     loadVisualization: async identity => visualizations.load(identity),
     saveVisualization: async request => { visualizations.saveState(request) },
+    inspectorWorkDirectories: async id => {
+      const rows = workDirectories.all(id, id) as { location: string; isFile: number }[]
+      return [...new Set(rows.map(row => row.isFile ? path.dirname(row.location) : row.location))]
+    },
     readInspectorChanges: async (id, selection) => {
       const [{ openChatTurnJournal }, { readInspectorChanges }] = await Promise.all([
         import('./chat-turn-journal'), import('./inspector-changes'),
