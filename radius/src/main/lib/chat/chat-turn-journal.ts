@@ -447,7 +447,8 @@ function journalFileChangeFromNormalizedPatch(
   projectPath?: unknown,
 ): JournalFileChangePayload | null {
   const origin = normalizeProjectPathForFileChange(projectPath)
-  const source = file.sourcePath ?? file.path
+  const rawPath = file.sourcePath ?? file.path
+  const source = rawPath.startsWith('../') && origin && path.isAbsolute(origin) ? path.resolve(origin, rawPath) : rawPath
   const absolute = path.isAbsolute(source) ? path.normalize(source) : null
   // Keep external keys absolute in SQLite: two outputs from one tool event
   // can have the same basename. Readers return paths relative to their owner.
@@ -1527,8 +1528,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     const snapshotPaths = rawSnapshotPaths
       ? new Set(rawSnapshotPaths.flatMap((rawPath) => {
           if (typeof rawPath !== 'string') return []
-          const path = normalizeFileChangePath(rawPath, projectPath) ?? (rawPath.startsWith('/') ? rawPath : null)
-          return path ? [path] : []
+          const source = rawPath.startsWith('../') && projectPath && path.isAbsolute(projectPath) ? path.resolve(projectPath, rawPath) : rawPath
+          const key = normalizeFileChangePath(source, projectPath) ?? (path.isAbsolute(source) ? path.normalize(source) : null)
+          return key ? [key] : []
         }))
       : null
 

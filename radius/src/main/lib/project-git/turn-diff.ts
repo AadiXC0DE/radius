@@ -210,16 +210,16 @@ function aggregateNormalizedTurnFileChanges(records: FileChangeWithContent[]): A
   }).sort(compareAggregatedTurnFiles)
 }
 
-/**
- * The file list from patch-free summaries. changedBytes is the joined patch
- * size (sections plus their '\n' separators); returns null when a file would
- * have to synthesize its patch from a display diff, which needs the text.
- */
 export function summarizeTurnEdits(records: ChatTurnFileChangeSummary[]) {
   const authoritative = normalizeAndDedupeTurnFileChanges(selectAuthoritativeTurnFileChanges(records))
   return groupNormalizedTurnFileChanges(authoritative).map(({ path, sorted }) => summarizeTurnFile(path, sorted))
 }
 
+/**
+ * The file list from patch-free summaries. changedBytes is the joined patch
+ * size (sections plus their '\n' separators); returns null when a file would
+ * have to synthesize its patch from a display diff, which needs the text.
+ */
 function aggregateNormalizedTurnFileSummaries(records: ChatTurnFileChangeSummary[]): AggregatedTurnFileSummary[] | null {
   const files: AggregatedTurnFileSummary[] = []
   for (const { path, sorted } of groupNormalizedTurnFileChanges(records)) {

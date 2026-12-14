@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
+import { childTurnDiffDataSource } from '../src/main/lib/chat/subagent-turn-diff.ts'
 import { readInspectorChanges } from '../src/main/lib/chat/inspector-changes.ts'
 import { projectSubagentTurns } from '../src/main/lib/codex/subagent-tracker.ts'
 import { ChatTurnHydration } from '../src/main/lib/chat/chat-turn-hydration.ts'
@@ -1769,13 +1770,12 @@ test('overview follows parent and child edits outside a dirty starting checkout'
     execFileSync('git', ['-C', home, 'worktree', 'add', '-q', '-b', 'feature', worktree])
     await writeFile(join(home, 'unrelated.txt'), 'unrelated\n'.repeat(1000))
     const logo = join(output, 'logo.svg')
-    const source = join(worktree, 'logo.svg')
     const childOnly = join(output, 'child.svg')
     journal.createTurn({ id: 'turn-1', conversationId: 'conversation-1', requestId: 'parent',
       status: 'running', model: 'codex', activeTurnIndex: 0, createdAt: 1 })
     journal.appendEvents([
       event(1, 'tool.completed', { projectPath: home, toolName: 'CodexApplyPatch', toolId: 'patch',
-        result: { success: { files: [logo, source].map(path => ({ path, kind: 'add', linesAdded: 5, afterFullFileContent: '<svg/>' })) } } }),
+        result: { success: { files: [logo, '../feature/logo.svg'].map(path => ({ path, kind: 'add', linesAdded: 5, afterFullFileContent: '<svg/>' })) } } }),
       event(2, 'file.patch.updated', { projectPath: home, toolId: 'turn-worktree:turn-1',
         snapshotScope: 'turn', snapshotComplete: true, snapshotSource: 'worktree-final', snapshotPaths: [] }),
     ])
@@ -1788,9 +1788,14 @@ test('overview follows parent and child edits outside a dirty starting checkout'
     assert.deepEqual(folders.map(folder => folder.path).sort(), [output, worktree].sort())
     const git = folders.find(folder => folder.isGit)!
     assert.equal(git.path, worktree)
-    assert.deepEqual(git.files[0].review, { turnId: 'turn-1', projectPath: worktree, path: 'logo.svg' })
+    assert.deepEqual(git.files[0].reviews, [{ turnId: 'turn-1', projectPath: worktree, path: 'logo.svg', label: 'Turn 1', additions: 5, deletions: 0 }])
     assert.deepEqual(folders.find(folder => !folder.isGit)?.files.map(file => [file.path, file.additions]),
       [[logo, 5], [childOnly, 1]])
+    const childReview = folders.find(folder => !folder.isGit)!.files.find(file => file.path === childOnly)!.reviews[0]
+    const sourceForChild = childTurnDiffDataSource('conversation-1', childReview.turnId, children)!
+    assert.equal(sourceForChild.getConversationIdForTurn(childReview.turnId), 'conversation-1')
+    assert.match(sourceForChild.getFileChangesForTurn(childReview.turnId, output).find(file => file.path === 'child.svg')?.patch ?? '', /<svg\/>/)
+    assert.equal(childTurnDiffDataSource('unrelated-chat', childReview.turnId, children)?.getConversationIdForTurn(childReview.turnId), null)
     assert.deepEqual(journal.getFileChangesForTurn('turn-1', home), [])
     assert.deepEqual(await readInspectorChanges('unrelated-chat', journal, [], children), [])
   })

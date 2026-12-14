@@ -56,14 +56,20 @@ export type InspectorReviewSelection =
 
 export type InspectorDiffStats = Pick<InspectorWorkspace, 'changedFiles' | 'additions' | 'deletions'>
 
+export interface InspectorFileReview {
+  projectPath: string
+  path: string
+  turnId: string
+  label: string
+  additions: number
+  deletions: number
+}
 export interface InspectorChangedFile {
   outputOnly?: boolean
   path: string
   additions: number
   deletions: number
-  /** Journal review for the latest recorded parent edit. */
-  review?: { projectPath: string; path: string; turnId: string }
-  threadId?: string
+  reviews: InspectorFileReview[]
 }
 export interface InspectorChangedFolder {
   path: string

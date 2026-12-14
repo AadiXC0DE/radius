@@ -1,7 +1,9 @@
 import path from 'node:path'
-import type { InspectorAttachment, InspectorChangedFile, InspectorChangedFolder } from '@shared/chat/inspector'
+import type { InspectorAttachment, InspectorChangedFile, InspectorChangedFolder, InspectorFileReview } from '@shared/chat/inspector'
 import { findGitRoot } from '../project-git/iso-git'
 import { summarizeTurnEdits } from '../project-git/turn-diff'
+import { capturedChildFiles } from './subagent-file-changes'
+import { childReviewTurnId } from './subagent-turn-diff'
 import { SubagentStore } from './subagent-store'
 import type { ChatTurnService } from './chat-turn-service'
 
@@ -12,9 +14,16 @@ export async function readInspectorChanges(
   conversationId: string, turns: TurnReader, attachments: readonly InspectorAttachment[], children = new SubagentStore(),
 ): Promise<InspectorChangedFolder[]> {
   const files = new Map<string, InspectorChangedFile>()
-  function add(file: InspectorChangedFile) {
-    const prior = files.get(file.path)
-    files.set(file.path, { ...file, additions: file.additions + (prior?.additions ?? 0), deletions: file.deletions + (prior?.deletions ?? 0) })
+  function add(target: string, edit: InspectorFileReview) {
+    const file = files.get(target) ?? { path: target, additions: 0, deletions: 0, reviews: [] }
+    file.additions += edit.additions
+    file.deletions += edit.deletions
+    const review = file.reviews.find(prior => prior.turnId === edit.turnId)
+    if (review) {
+      review.additions += edit.additions
+      review.deletions += edit.deletions
+    } else file.reviews.push(edit)
+    files.set(target, file)
   }
   const parentPaths = new Map<string, Set<string>>()
   for (const turn of turns.listConversationTurns(conversationId)) {
@@ -27,8 +36,8 @@ export async function readInspectorChanges(
       for (const file of summarizeTurnEdits(records)) {
         const target = path.join(projectPath, file.path)
         captured.add(target)
-        add({ path: target, additions: file.additions, deletions: file.deletions,
-          review: { projectPath, path: file.path, turnId: turn.id } })
+        add(target, { projectPath, path: file.path, turnId: turn.id, label: `Turn ${turn.activeTurnIndex + 1}`,
+          additions: file.additions, deletions: file.deletions })
       }
     }
   }
@@ -36,14 +45,17 @@ export async function readInspectorChanges(
     const captured = parentPaths.get(owner)
     if (!captured) return
     for (const run of child.runs) {
-      for (const file of run.changedFiles ?? []) {
-        if (path.isAbsolute(file.path) && !captured.has(file.path)) add({ ...file, threadId: child.threadId })
+      for (const file of capturedChildFiles(run)) {
+        if (!path.isAbsolute(file.path) || captured.has(file.path)) continue
+        add(file.path, { projectPath: path.dirname(file.path), path: path.basename(file.path),
+          turnId: childReviewTurnId(child.threadId, run.turnId ?? run.key), label: `${child.name} · Turn ${run.turnIndex + 1}`,
+          additions: file.additions, deletions: file.deletions })
       }
     }
   })
   for (const attachment of attachments) {
     if (attachment.kind === 'file' && path.isAbsolute(attachment.target) && !files.has(attachment.target)) {
-      files.set(attachment.target, { path: attachment.target, outputOnly: true, additions: 0, deletions: 0 })
+      files.set(attachment.target, { path: attachment.target, outputOnly: true, additions: 0, deletions: 0, reviews: [] })
     }
   }
 

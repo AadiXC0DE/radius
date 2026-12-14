@@ -4,7 +4,7 @@ import { Folder, GitBranch, Layers, ChevronRight, ExternalLink, X, Paperclip, Li
 import type { SubagentSummary } from '@inspector/chat-core'
 import type { ActivePlanProgress } from '../plan-progress/plan-progress-model'
 import type { CitationSourceSnapshot } from '../components/citation-hydration-helpers'
-import { pullRequestIndicator, pullRequestStatusLabel, type ChatInspectorApi, type InspectorAttachment, type InspectorPullRequest } from '@shared/chat/inspector'
+import { pullRequestIndicator, pullRequestStatusLabel, type ChatInspectorApi, type InspectorAttachment, type InspectorFileReview, type InspectorPullRequest } from '@shared/chat/inspector'
 import type { ProjectGitDiffPageUrlPayload } from '@shared/internal-pages/urls'
 import { getSubagentFaviconDataUri } from '@shared/tabs/page-favicon'
 import { projectLabelForRootPath } from '@shared/workspaces/project-record'
@@ -198,14 +198,21 @@ export function ChatInspector(props: ChatInspectorProps) {
         return <Section key={folder.path} title={label} icon={<Folder size={15} aria-hidden="true" />}
           count={folder.files.every(file => file.outputOnly) ? undefined : <><span data-diff="addition">+{additions}</span>{' '}<span data-diff="deletion">−{deletions}</span></>}>
           {folder.files.map(file => {
-            const review = file.review
-            const openFile = () => {
-              if (folder.isGit && review && props.onOpenChanges) {
-                props.onOpenChanges(review.projectPath, { projectPath: review.projectPath, conversationId, turnId: review.turnId, initialFilePath: review.path })
-              } else openTarget(file.path, 'file')
+            const filename = file.path.slice(folder.path.replace(/\/$/, '').length + 1)
+            const openReview = (review: InspectorFileReview) => props.onOpenChanges?.(review.projectPath, {
+              projectPath: review.projectPath, conversationId, turnId: review.turnId, initialFilePath: review.path,
+            })
+            const reviews = folder.isGit && props.onOpenChanges ? file.reviews : []
+            if (reviews.length > 1) {
+              return <Section key={file.path} title={filename} count={`+${file.additions} −${file.deletions}`}>
+                {reviews.map(review => <button key={review.turnId} type="button" className="chat-inspector-row" onClick={() => openReview(review)}>
+                  <span>{review.label}</span><small>+{review.additions} −{review.deletions}</small>
+                </button>)}
+              </Section>
             }
-            return <button type="button" className="chat-inspector-row" key={file.path} title={file.path} onClick={openFile}>
-              <span>{file.path.slice(folder.path.replace(/\/$/, '').length + 1)}</span>
+            return <button type="button" className="chat-inspector-row" key={file.path} title={file.path}
+              onClick={() => reviews[0] ? openReview(reviews[0]) : openTarget(file.path, 'file')}>
+              <span>{filename}</span>
               <small>{file.outputOnly ? 'Output' : `+${file.additions} −${file.deletions}`}</small>
             </button>
           })}

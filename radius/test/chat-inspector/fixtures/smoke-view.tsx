@@ -19,7 +19,7 @@ createRoot(root).render(<>
     agents={[{ threadId: 'child-1', name: 'Atlas', status: 'running', updatedAt: Date.now() }, { threadId: 'child-2', name: 'Lyra', status: 'completed', updatedAt: Date.now() }] as any}
     onOpenSubagent={id => (window as any).inspectorSmoke.record({ child: id })}
     onOpenTarget={target => (window as any).inspectorSmoke.record({ target })}
-    onOpenChanges={(projectPath, review) => (window as any).inspectorSmoke.record({ diff: projectPath, mode: review?.mode })}
+    onOpenChanges={(projectPath, review) => (window as any).inspectorSmoke.record(review?.turnId ? { diff: projectPath, turnId: review.turnId, file: review.initialFilePath } : { diff: projectPath, mode: review?.mode })}
     backgroundTasks={<BackgroundTasksStrip
       tasks={[{ key: 'fixture-task', taskId: 'fixture-task', label: 'Running in background: Local preview', isSubagent: false }]}
       onStopTask={async task => {

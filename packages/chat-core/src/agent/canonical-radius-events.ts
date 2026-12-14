@@ -178,7 +178,7 @@ function normalizeToolResult(result: unknown, status?: CanonicalRadiusEventStatu
 }
 
 export type NormalizedFilePatch = {
-  /** Original absolute tool path before display normalization. */
+  /** Original tool path when display normalization removes its folder context. */
   sourcePath?: string
   path: string
   kind: 'add' | 'modify' | 'delete'
@@ -455,7 +455,9 @@ export function filePatchFromPayload(payload: Record<string, unknown>): Normaliz
     || stringPayload(mergedPayload.diff)
     || stringPayload(mergedPayload.diffString)
   const sourcePath = mergedPayload.sourcePath ?? mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath
+  const parentRelative = typeof sourcePath === 'string' && sourcePath.startsWith('../')
   const path = normalizePatchPath(sourcePath)
+    || (parentRelative ? normalizePatchPath(sourcePath.split('/').at(-1)) : '')
     || inferPatchPathFromUnifiedPatch(explicitPatch)
     || inferPatchPathFromToolText(stringPayload(mergedPayload.text) || textFromToolContent(mergedPayload.content))
   if (!path) return null
@@ -486,7 +488,7 @@ export function filePatchFromPayload(payload: Record<string, unknown>): Normaliz
   return {
     path,
     kind,
-    ...(typeof sourcePath === 'string' && sourcePath.startsWith('/') ? { sourcePath } : {}),
+    ...(typeof sourcePath === 'string' && (sourcePath.startsWith('/') || parentRelative) ? { sourcePath } : {}),
     ...(patch ? { patch } : {}),
     ...(displayDiff && displayDiff !== patch ? { displayDiff } : {}),
     ...(firstChangedLine !== undefined ? { firstChangedLine } : {}),

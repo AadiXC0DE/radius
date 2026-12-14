@@ -179,7 +179,13 @@ export class SubagentStore {
     try {
       writeAtomic(file, saved, durable)
       // The main process polls lightweight summaries, not every child's output.
-      try { writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs: detail.runs.map(run => ({ ...run, items: [] })), error: undefined, userMessages: undefined } }) } catch (error) {
+      try {
+        const runs = detail.runs.map(run => ({
+          key: run.key, turnId: run.turnId, runId: run.runId, turnIndex: run.turnIndex, items: [],
+          changedFiles: run.changedFiles?.map(({ path, additions, deletions }) => ({ path, additions, deletions })),
+        }))
+        writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs, error: undefined, userMessages: undefined } })
+      } catch (error) {
         // Once the authoritative acceptance is durable, a lightweight summary
         // failure must not turn it into a failed send or erase that receipt.
         if (!durable) throw error
@@ -209,7 +215,10 @@ export class SubagentStore {
       try {
         const file = path.join(this.dir(conversationId), name)
         const selected = threadId && (name === `${hash(threadId)}.json` || name.startsWith(`${hash(threadId)}-`))
-        const saved = JSON.parse(readFileSync(selected ? file : `${file}.summary`, 'utf8')) as StoredChild
+        let saved = JSON.parse(readFileSync(selected ? file : `${file}.summary`, 'utf8')) as StoredChild
+        if (visitSummary && !selected && !saved.detail?.runs.length && saved.runKeys?.length) {
+          saved = JSON.parse(readFileSync(file, 'utf8')) as StoredChild
+        }
         if (saved.version !== 1 || saved.conversationId !== conversationId || !saved.detail?.threadId) continue
         if (this.isDeleted(conversationId, saved.parentRequestId)) continue
         const child = saved.detail
