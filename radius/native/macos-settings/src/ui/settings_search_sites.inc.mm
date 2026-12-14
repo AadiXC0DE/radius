@@ -57,7 +57,6 @@
   keyboard.frame = NSMakeRect(10, 18, 20, 18);
   [_group addSubview:keyboard];
   NSTextField* label = [NSTextField labelWithString:@"Keyboard shortcut"];
-  label.font = [NSFont boldSystemFontOfSize:label.font.pointSize];
   label.frame = NSMakeRect(40, 9, 180, 18);
   [_group addSubview:label];
   NSTextField* detail = [NSTextField labelWithString:@"After a site's alias in the field"];
@@ -149,7 +148,6 @@
   row.icon.layer.masksToBounds = YES;
   [row addSubview:row.icon];
   row.name = [NSTextField labelWithString:@""];
-  row.name.font = [NSFont boldSystemFontOfSize:row.name.font.pointSize];
   row.name.lineBreakMode = NSLineBreakByTruncatingTail;
   [row addSubview:row.name];
   row.alias = [[RadiusSiteAliasField alloc] initWithFrame:NSZeroRect];
