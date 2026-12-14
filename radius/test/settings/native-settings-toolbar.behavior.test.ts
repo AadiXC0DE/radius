@@ -14,7 +14,7 @@ const { buildNativeToolbarItems } = loadSourceDeclarations('src/main/features/se
 test('native Settings toolbar lists its panes in order and hides the Account tab', () => {
   const items = buildNativeToolbarItems('Michael') as Array<{ id: string; label: string; paneId: string; icon: string }>
   assert.deepEqual(items.map(item => item.paneId), [
-    'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'autofill', 'privacy',
+    'general', 'appearance', 'command-palette', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'autofill', 'privacy',
     'extensions', 'advanced', 'about',
   ])
   assert.equal(items.some(item => item.paneId === 'account' || item.label === 'Michael'), false,

@@ -174,12 +174,12 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
   .map((section) => ({
     sectionId: section.id,
     toolbarLabel: section.label,
-    toolbarIcon: section.id === 'sync' ? 'arrow.triangle.2.circlepath' : NATIVE_ICON_TO_SF_SYMBOL[section.icon] ?? 'gearshape',
+    toolbarIcon: section.id === 'command-palette' ? 'command' : section.id === 'sync' ? 'arrow.triangle.2.circlepath' : NATIVE_ICON_TO_SF_SYMBOL[section.icon] ?? 'gearshape',
     kind: nativePaneKindForSection(section.id),
   }))
 
 const NATIVE_TOOLBAR_SECTION_ORDER: readonly SettingsSectionId[] = [
-  'general', 'appearance', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'passwords', 'autofill', 'privacy',
+  'general', 'appearance', 'command-palette', 'sync', 'shortcuts', 'chat', 'spaces', 'profiles', 'passwords', 'autofill', 'privacy',
   'extensions', 'advanced', 'about',
 ]
 
@@ -1679,16 +1679,21 @@ export async function buildNativeSettingsSnapshot(
     }),
   }
   const siteProfile = options?.profileId ?? getProfileRegistry().getDefaultProfileId()
-  if (siteProfile && !getProfileRegistry().getProfile(siteProfile)?.offTheRecord) {
+  const canEditSites = Boolean(siteProfile && !getProfileRegistry().getProfile(siteProfile)?.offTheRecord)
+  panes['command-palette'] = {
+    id: 'command-palette', label: 'Command Palette', title: 'Command Palette', toolbarLabel: 'Command Palette',
+    toolbarIcon: 'command', kind: 'rows',
+    rows: [{
+      id: 'search-sites', label: 'Search', description: 'Site search shortcuts and custom sites',
+      buttonLabel: 'Manage…', buttonEnabled: canEditSites,
+      actionPayload: { type: 'select-section', section: 'search-sites' },
+    }],
+  }
+  if (siteProfile && canEditSites) {
     const sites = siteSearchStore(generalDownloadSession(siteProfile).storagePath)
-    panes.general.rows?.push(
-      sectionHeader('site-search-header', 'Site Search'),
-      { id: 'search-sites', label: 'Search sites from the address bar', buttonLabel: 'Sites…', buttonEnabled: true,
-        actionPayload: { type: 'select-section', section: 'search-sites' } },
-    )
     panes['search-sites'] = {
-      id: 'search-sites', parentPaneId: 'general', label: 'Sites', title: 'Sites', toolbarLabel: 'General',
-      toolbarIcon: 'gearshape', kind: 'rows',
+      id: 'search-sites', parentPaneId: 'command-palette', label: 'Search', title: 'Search', toolbarLabel: 'Command Palette',
+      toolbarIcon: 'command', kind: 'rows',
       rows: [
         { id: 'site-search-shortcut', label: 'After a site name or alias', value: sites.space ? 'Space or Tab' : 'Tab',
           menuOptions: [true, false].map(space => ({ id: space ? 'space-tab' : 'tab', label: space ? 'Space or Tab' : 'Tab',

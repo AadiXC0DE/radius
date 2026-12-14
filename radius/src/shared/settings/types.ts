@@ -27,6 +27,7 @@ export type SettingsSectionId =
   | 'imports'
   | 'sync'
   | 'general'
+  | 'command-palette'
   | 'appearance'
   | 'extensions'
   | 'account'
@@ -48,6 +49,7 @@ export type SettingsSectionId =
 
 export type SettingsGroupId =
   | 'general'
+  | 'command-palette'
   | 'appearance'
   | 'extensions'
   | 'account'
