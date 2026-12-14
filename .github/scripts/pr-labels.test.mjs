@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { LABELS, QUALITY_AUTHORS, areaLabels, desiredLabels, diffLabels, isFirstPr, isQualityAuthor, sizeLabel, statusLabel } from './pr-labels.mjs'
+import { LABELS, TRUSTED_CONTRIBUTORS, areaLabels, desiredLabels, diffLabels, isFirstPr, isTrusted, sizeLabel, statusLabel } from './pr-labels.mjs'
 
 const file = (filename, additions, deletions = 0) => ({ filename, additions, deletions })
 
@@ -86,18 +86,18 @@ test('apps/MCP area stays narrow', () => {
   assert.deepEqual(areaLabels(['radius/src/renderer/app/App.tsx']), [])
 })
 
-test('quality: listed authors only, case-insensitive', () => {
-  assert.ok(Array.isArray(QUALITY_AUTHORS))
-  assert.equal(isQualityAuthor('Alice', ['alice']), true)
-  assert.equal(isQualityAuthor('bob', ['alice']), false)
-  assert.equal(isQualityAuthor(undefined, ['alice']), false)
+test('trusted: listed authors only, case-insensitive', () => {
+  assert.ok(Array.isArray(TRUSTED_CONTRIBUTORS))
+  assert.equal(isTrusted('Alice', ['alice']), true)
+  assert.equal(isTrusted('bob', ['alice']), false)
+  assert.equal(isTrusted(undefined, ['alice']), false)
   const pr = { draft: true, head: { sha: 'h' }, author_association: 'CONTRIBUTOR', user: { login: 'Alice', type: 'User' } }
-  assert.deepEqual(desiredLabels({ pr, files: [file('a.ts', 1)], reviews: [], qualityAuthors: ['alice'] }), ['size/XS', 'quality'])
-  assert.deepEqual(desiredLabels({ pr, files: [file('a.ts', 1)], reviews: [], qualityAuthors: [] }), ['size/XS'])
+  assert.deepEqual(desiredLabels({ pr, files: [file('a.ts', 1)], reviews: [], trustedContributors: ['alice'] }), ['size/XS', 'trusted'])
+  assert.deepEqual(desiredLabels({ pr, files: [file('a.ts', 1)], reviews: [], trustedContributors: [] }), ['size/XS'])
 })
 
-test('quality label is removed when an author leaves the list', () => {
-  assert.deepEqual(diffLabels(['quality', 'size/XS'], ['size/XS']).remove, ['quality'])
+test('trusted label is removed when an author leaves the list', () => {
+  assert.deepEqual(diffLabels(['trusted', 'size/XS'], ['size/XS']).remove, ['trusted'])
 })
 
 test('test-only PRs get areas from the radius/test/<topic>/ layout', () => {
