@@ -228,8 +228,22 @@ export class SubagentStore {
         const file = path.join(this.dir(conversationId), name)
         const selected = threadId && (name === `${hash(threadId)}.json` || name.startsWith(`${hash(threadId)}-`))
         let saved = JSON.parse(readFileSync(selected ? file : `${file}.summary`, 'utf8')) as StoredChild
-        if (visitSummary && !selected && !saved.detail?.runs.length && saved.runKeys?.length) {
-          saved = JSON.parse(readFileSync(file, 'utf8')) as StoredChild
+        if (visitSummary && !selected) {
+          const runs = saved.detail?.runs ?? []
+          if (!runs.length && saved.runKeys?.length) {
+            saved = JSON.parse(readFileSync(file, 'utf8')) as StoredChild
+          } else if (runs.some(run => run.changedFiles === undefined)) {
+            // Older writers kept run identities but stripped the only edit receipts.
+            // Recover just the missing runs. A concurrent write may have added others.
+            try {
+              const full = JSON.parse(readFileSync(file, 'utf8')) as StoredChild
+              const byRun = new Map(full.detail.runs.map(run => [runIdentity(run), run]))
+              for (const run of runs) {
+                const source = run.changedFiles === undefined && byRun.get(runIdentity(run))
+                if (source) run.changedFiles = capturedChildFiles(source)
+              }
+            } catch { /* The remaining compact runs are still usable. */ }
+          }
         }
         if (saved.version !== 1 || saved.conversationId !== conversationId || !saved.detail?.threadId) continue
         if (this.isDeleted(conversationId, saved.parentRequestId)) continue
