@@ -1,0 +1,39 @@
+# Tab-switch projection and observation
+
+This branch requires the companion fork's `getBrowserTabObservationToken()`.
+Do not merge the consumer until a release containing that API is pinned.
+There is no model-revision-only fallback: same-revision title, favicon, loading
+and lifecycle changes still require native invalidation.
+
+The window session remembers a token only after a successful read/clone. It
+reuses its own deeply immutable order/group/layout values and drops retained
+snapshots at disposal. The AppKit adapter owns an immutable copy of optional
+renderer presentation, reuses unchanged rows and caches structural projections.
+Closed rows and disposed-window caches are released. The adapter compares
+values before the bridge write instead of allocating a second full JSON string.
+
+Group-section projection builds membership once, preserves first-eligible
+native-state precedence, and no longer scans all tabs for every group. Group
+metadata is decoded once per projection; sort comparisons use indexed positions.
+No cache predicts ownership, selection, order or mutation results.
+
+## Reproduce the CPU-only adapter benchmark
+
+From the repository root:
+
+```sh
+node radius/scripts/bench-tab-switch-projection.mjs \
+  39caf54da7cb5c78642c66f1e44559d22289a05c /absolute/path/results.json
+```
+
+The benchmark bundles the actual baseline and candidate adapters, supplies
+immutable native models, switches between two tabs with 10/50/200/500 tabs,
+and simulates the required JSON bridge write. It measures 100 samples after
+20 warmups, both without a renderer and with retained renderer presentation.
+It excludes native command execution, the session read, AppKit rendering and
+input-to-paint latency. It is not a whole-browser latency or RSS claim.
+
+Focused regression coverage includes unchanged-token echoes, same-revision
+metadata, unavailable tokens, clone failures, immutable background-row reuse,
+theme/favicon invalidation, grouping ancestry, removals and disposal. The
+500-tab fixture reuses exactly 498 rows on a selection-only change.

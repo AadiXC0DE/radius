@@ -10,6 +10,9 @@ export interface BrowserWindowDriver {
   /** Preserve an application's permission epoch across lazy service loading. */
   captureAuthorization?(command: BrowserWindowCommand): () => boolean
   read(): BrowserWindowModel
+  /** Opaque native token covering topology, selection AND page metadata.
+   * Undefined means unavailable; never substitute model/layout revisions. */
+  observationToken?(): string | undefined
   observe(changed: () => void, closed: () => void): () => void
   execute(command: BrowserWindowCommand): Promise<unknown>
 }
@@ -73,6 +76,7 @@ export class BrowserWindowSession {
   private delivering = false
   private refreshing = false
   private refreshAgain = false
+  private observationToken: string | undefined
 
   constructor(private readonly driver: BrowserWindowDriver,
     private readonly onError: (error: unknown) => void = console.error,
@@ -138,6 +142,8 @@ export class BrowserWindowSession {
     this.release = null
     this.listeners.clear()
     this.queue.length = 0
+    this.snapshot = null
+    this.observationToken = undefined
     try { this.capabilities.dispose() } catch (error) { this.reportError(error) }
   }
 
@@ -148,13 +154,18 @@ export class BrowserWindowSession {
     try {
       do {
         this.refreshAgain = false
+        const token = this.driver.observationToken?.()
+        if (this.snapshot && token !== undefined && token === this.observationToken) continue
         const observed = this.driver.read()
         if (this.status !== 'running') return
         const previous = this.snapshot
         // Native observers can echo the state just read after a command. Compare
         // before allocating/freezing another whole window; revisions alone are
         // insufficient because page metadata may change independently.
-        if (previous && same(previous.model, observed)) continue
+        if (previous && same(previous.model, observed)) {
+          this.observationToken = token
+          continue
+        }
         const oldStates = new Map(previous?.model.states.map(state => [state.id, state]))
         // Reuse only records from our own deeply frozen snapshot, after a full
         // value comparison. Native revisions do not cover all page metadata.
@@ -164,15 +175,27 @@ export class BrowserWindowSession {
           const old = oldStates.get(state.id)
           return old && same(old, state) ? old : null
         })
+        const retainIds = previous && same(previous.model.ids, observed.ids)
+        const retainGroups = previous && same(previous.model.groups, observed.groups)
+        const retainLayout = previous && same(previous.model.layout, observed.layout)
         const copied = structuredClone({ ...observed,
+          ids: retainIds ? [] : observed.ids,
+          groups: retainGroups ? [] : observed.groups,
+          layout: retainLayout ? { slots: [], activeSlotId: null, focusedCellId: null } : observed.layout,
           states: observed.states.filter((_, index) => retained[index] === null) })
         const upserted = copied.states
         let changedIndex = 0
         const model = immutable({ ...copied,
+          ids: retainIds ? previous.model.ids : copied.ids,
+          groups: retainGroups ? previous.model.groups : copied.groups,
+          layout: retainLayout ? previous.model.layout : copied.layout,
           states: retained.map(state => state ?? upserted[changedIndex++]) })
         const snapshot = immutable({ sessionId: this.sessionId, capabilities: this.capabilities.descriptors,
           revision: (previous?.revision ?? 0) + 1, model })
         this.snapshot = snapshot
+        // Commit only after reading, cloning and freezing succeeded. A failed
+        // observation must remain retryable at the same native token.
+        this.observationToken = token
         if (!previous) continue
         const nextIds = new Set(model.ids)
         const event: BrowserWindowEvent = immutable({ type: 'change', change: {
@@ -181,9 +204,9 @@ export class BrowserWindowSession {
           activeTabId: model.activeTabId,
           upserted,
           removed: previous.model.ids.filter(id => !nextIds.has(id)),
-          ...(!same(previous.model.ids, model.ids) ? { ids: model.ids } : {}),
-          ...(!same(previous.model.groups, model.groups) ? { groups: model.groups } : {}),
-          ...(!same(previous.model.layout, model.layout) ? { layout: model.layout } : {}),
+          ...(!retainIds ? { ids: model.ids } : {}),
+          ...(!retainGroups ? { groups: model.groups } : {}),
+          ...(!retainLayout ? { layout: model.layout } : {}),
         } })
         const targets = [...this.listeners]
         this.deliver(() => {
