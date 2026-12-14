@@ -264,20 +264,8 @@
     NSDictionary* attrs = @{NSFontAttributeName : [NSFont systemFontOfSize:12],
       NSForegroundColorAttributeName : NSColor.labelColor};
     NSSize size = [label sizeWithAttributes:attrs];
-    CGFloat x = NSMidX(tile) - (size.width + (selected ? 16 : 0)) / 2;
+    CGFloat x = NSMidX(tile) - size.width / 2;
     CGFloat y = NSMaxY(tile) - 14;
-    if (selected) {
-      [accent setFill];
-      [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x, y - 6, 12, 12)] fill];
-      NSBezierPath* tick = [NSBezierPath bezierPath];
-      [tick moveToPoint:NSMakePoint(x + 3, y)];
-      [tick lineToPoint:NSMakePoint(x + 5, y + 2)];
-      [tick lineToPoint:NSMakePoint(x + 9, y - 2.5)];
-      tick.lineWidth = 1.4;
-      [NSColor.whiteColor setStroke];
-      [tick stroke];
-      x += 16;
-    }
     [label drawAtPoint:NSMakePoint(x, y - size.height / 2) withAttributes:attrs];
   }
 }
