@@ -11,16 +11,13 @@ struct RadiusNativeSpaceAddressPart {
 
   /// The live bar and its detached actions have different parents. Clip each
   /// translated layer to the same sidebar edges in its parent's coordinates.
-  static func translate(_ view: NSView, by x: CGFloat, within sidebar: NSView) {
+  static func translate(_ view: NSView, by x: CGFloat, within sidebar: NSView, leadingGutter: CGFloat) {
     guard let layer = view.layer else { return }
     layer.transform = CATransform3DMakeTranslation(x, 0, 0)
     guard x != 0, let parent = view.superview else { layer.mask = nil; return }
     let viewport = parent.convert(sidebar.bounds, from: sidebar)
-    let mask = layer.mask ?? CALayer()
-    mask.backgroundColor = NSColor.black.cgColor
-    mask.frame = CGRect(x: viewport.minX - view.frame.minX - x, y: layer.bounds.minY,
-      width: viewport.width, height: layer.bounds.height)
-    if layer.mask !== mask { layer.mask = mask }
+    layer.applySpaceSwipeClip(CGRect(x: viewport.minX - leadingGutter - view.frame.minX - x, y: layer.bounds.minY,
+      width: viewport.width + leadingGutter, height: layer.bounds.height))
   }
 
   func matches(_ other: Self, in left: NSView, and right: NSView) -> Bool {

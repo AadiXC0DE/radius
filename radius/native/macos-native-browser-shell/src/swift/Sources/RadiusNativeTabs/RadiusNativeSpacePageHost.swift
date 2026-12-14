@@ -77,6 +77,7 @@ final class RadiusNativeSpacePageHost {
     var slot: CGFloat = 0
     var eligible = true
     var spaceId: String?
+    var leadingGutter: CGFloat = 0
     var sidebarWidth: Double?
     let setSidebarWidth: ((Double) -> Void)?
     init(page: RadiusNativeSpacePageView, home: NSView, spacesView: RadiusNativeSpacesView?,
@@ -180,7 +181,7 @@ final class RadiusNativeSpacePageHost {
   }
 
   func update(_ page: RadiusNativeSpacePageView, eligible: Bool, spaceId: String? = nil,
-    spaces: [RadiusNativeSpace]? = nil, sidebarWidth: Double? = nil) {
+    spaces: [RadiusNativeSpace]? = nil, sidebarWidth: Double? = nil, leadingGutter: CGFloat? = nil) {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let id = ObjectIdentifier(page)
@@ -189,6 +190,7 @@ final class RadiusNativeSpacePageHost {
     if let spaceId { entry.spaceId = spaceId }
     if let spaces { spaceOrder = spaces.map(\.id) }
     if let sidebarWidth { entry.sidebarWidth = sidebarWidth }
+    if let leadingGutter { entry.leadingGutter = leadingGutter }
     prepareArtwork()
     if page.appearance?.name != home.effectiveAppearance.name { page.appearance = home.effectiveAppearance }
     if page.frame.size != home.bounds.size { page.setFrameSize(home.bounds.size) }
@@ -507,6 +509,7 @@ final class RadiusNativeSpacePageHost {
     swipeSlots = [:]
     updateSpaceIndicators()
     position = target
+    setCreationClip(leadingGutter: 0)
     motion = .interaction
     for entry in entries.values { entry.page.onCreationTranslation?(0) }
     commitPosition()
@@ -556,9 +559,28 @@ final class RadiusNativeSpacePageHost {
     }
   }
 
+  // The docked card has a gutter on its sidebar-facing edge. Let moving
+  // rows paint through it without widening their layout or their hit targets.
+  private func setCreationClip(leadingGutter: CGFloat) {
+    guard let layer = surface.layer else { return }
+    if leadingGutter > 0 {
+      surface.clipsToBounds = false
+      layer.masksToBounds = false
+      var clip = surface.bounds
+      clip.origin.x -= leadingGutter
+      clip.size.width += leadingGutter
+      layer.applySpaceSwipeClip(clip)
+    } else if layer.mask != nil {
+      layer.mask = nil
+      surface.clipsToBounds = true
+      layer.masksToBounds = true
+    }
+  }
+
   private func setPosition(_ value: CGFloat) {
     position = value
     let carriesHeader = motion == .creation || (creationEdgeEnabled && value > 0)
+    setCreationClip(leadingGutter: carriesHeader ? selected.flatMap { entries[$0]?.leadingGutter } ?? 0 : 0)
     for (id, entry) in entries {
       entry.page.onCreationTranslation?(carriesHeader && visible.contains(id)
         ? (entry.slot - value) * surface.bounds.width : 0)

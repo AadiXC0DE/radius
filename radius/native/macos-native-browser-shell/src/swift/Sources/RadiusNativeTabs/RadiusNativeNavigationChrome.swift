@@ -283,6 +283,15 @@ final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTa
   }
 }
 
+extension CALayer {
+  func applySpaceSwipeClip(_ frame: CGRect) {
+    let clip = mask ?? CALayer()
+    clip.backgroundColor = NSColor.black.cgColor
+    clip.frame = frame
+    if mask !== clip { mask = clip }
+  }
+}
+
 final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   var sidebarLayout = false { didSet { needsLayout = true } }
   var compactSplit = false { didSet { needsLayout = true } }
@@ -305,6 +314,7 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   private let reloadButton = RadiusNativeNavigationButton()
   private let sidebarGlass = RadiusNativeGlassEffectView(placement: .overlay)
   private let navigationGlass = RadiusNativeGlassEffectView(placement: .overlay)
+  private var creationViewport: CGRect?
   private var creationTranslation: CGFloat = 0
   private var creationPageVisible = false
   private var creationActionsEnabled = true
@@ -418,8 +428,9 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     applyCreationPresentation()
   }
 
-  func presentSpaceCreation(translation: CGFloat, hidden: Bool, interactive: Bool = true) {
+  func presentSpaceCreation(translation: CGFloat, viewport: CGRect? = nil, hidden: Bool, interactive: Bool = true) {
     let visibilityChanged = creationPageVisible != hidden
+    creationViewport = viewport
     creationTranslation = translation
     creationPageVisible = hidden
     creationActionsEnabled = interactive
@@ -437,7 +448,15 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     defer { CATransaction.commit() }
     // Carry the entire download control, including its progress layers, with
     // the page actions while keeping the sidebar toggle stationary.
-    layer?.masksToBounds = sidebarLayout && creationTranslation != 0
+    if let layer, sidebarLayout && creationTranslation != 0 {
+      clipsToBounds = false
+      layer.masksToBounds = false
+      let viewport = creationViewport ?? bounds
+      layer.applySpaceSwipeClip(CGRect(x: viewport.minX, y: bounds.minY,
+        width: viewport.width, height: bounds.height))
+    } else {
+      layer?.mask = nil
+    }
     for view in pageActionViews + [navigationGlass] {
       view.layer?.transform = CATransform3DMakeTranslation(creationTranslation, 0, 0)
       if creationPageVisible { view.isHidden = true }

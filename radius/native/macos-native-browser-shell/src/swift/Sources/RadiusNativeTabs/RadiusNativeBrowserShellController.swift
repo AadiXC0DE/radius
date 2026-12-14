@@ -3052,8 +3052,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   private func updateSpacePageEligibility() {
     spacePageHost?.update(sidebarPageView, eligible: !state.contentFullscreen,
       spaceId: state.spaces.first(where: \.active)?.id, spaces: state.spaces,
-      sidebarWidth: Double(metrics.sidebarWidth))
-    spacePageHost?.update(spaceCreationPage, eligible: !state.contentFullscreen)
+      sidebarWidth: Double(metrics.sidebarWidth), leadingGutter: sidebarLeadingGutter)
+    spacePageHost?.update(spaceCreationPage, eligible: !state.contentFullscreen, leadingGutter: sidebarLeadingGutter)
   }
 
   private func prepareSidebarWidthForSwipe(_ width: Double) {
@@ -3595,6 +3595,10 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var floatingSidebarInset: CGFloat {
     !state.pagePopup && sidebarCollapsed && !state.contentFullscreen
       ? RadiusNativeFloatingSidebarBackdrop.windowInset : 0
+  }
+
+  private var sidebarLeadingGutter: CGFloat {
+    state.sidebarOnRight && !sidebarCollapsed ? RadiusNativeBrowserGeometryEngine.outerInset : 0
   }
 
   private var revealedSidebarFrame: CGRect {
@@ -5534,7 +5538,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     let creationTop = RadiusNativeSidebarBrowserGeometry.headerHeight - RadiusNativeSpaceCreationLayout.topInset
     // On the right the docked page gutter precedes the sidebar. A floating
     // card already contains the entire visible form area within its bounds.
-    let pageGutter = state.sidebarOnRight && !sidebarCollapsed ? RadiusNativeBrowserGeometryEngine.outerInset : 0
+    let pageGutter = sidebarLeadingGutter
     spaceCreationView.frame = CGRect(x: -pageGutter, y: creationTop,
       width: revealedSidebarFrame.width + pageGutter,
       height: max(0, sidebarView.bounds.height - creationTop - RadiusNativeSidebarBrowserGeometry.footerHeight))
@@ -6183,12 +6187,15 @@ final class RadiusNativeBrowserShellController: NSObject {
     creationHeaderTranslation = x
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    navigationControlsView.presentSpaceCreation(translation: x,
+    var viewport = navigationControlsView.convert(sidebarView.bounds, from: sidebarView)
+    viewport.origin.x -= sidebarLeadingGutter
+    viewport.size.width += sidebarLeadingGutter
+    navigationControlsView.presentSpaceCreation(translation: x, viewport: viewport,
       hidden: spaceCreationActive && !spaceCreationEntering, interactive: !spaceCreationActive)
     for view in [sidebarSearchContainer, sidebarCopyButton, sidebarPageButton] {
-      RadiusNativeSpaceAddressPart.translate(view, by: x, within: sidebarView)
+      RadiusNativeSpaceAddressPart.translate(view, by: x, within: sidebarView, leadingGutter: sidebarLeadingGutter)
     }
-    urlBarSurfaces.translateSidebarForSpaceCreation(x, within: sidebarView,
+    urlBarSurfaces.translateSidebarForSpaceCreation(x, within: sidebarView, leadingGutter: sidebarLeadingGutter,
       interactive: abs(x) < 0.01 && !spaceCreationActive)
   }
 
