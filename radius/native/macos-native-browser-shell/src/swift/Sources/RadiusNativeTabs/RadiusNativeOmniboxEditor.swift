@@ -43,6 +43,14 @@ private func radiusImage(fromDataURI dataURI: String) -> NSImage? {
   return data.flatMap(NSImage.init(data:))
 }
 
+private final class RadiusNativeOmniboxKeycapCell: NSTextFieldCell {
+  override func drawingRect(forBounds bounds: NSRect) -> NSRect {
+    let rect = super.drawingRect(forBounds: bounds)
+    let lineHeight = min(rect.height, cellSize.height)
+    return rect.insetBy(dx: 0, dy: (rect.height - lineHeight) / 2)
+  }
+}
+
 @MainActor
 private final class RadiusNativeOmniboxTextField: RadiusNativeTextField {
   var onExternalText: ((String) -> Void)?
@@ -913,6 +921,11 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     siteOfferTitle.textColor = .secondaryLabelColor
     siteOfferTitle.maximumNumberOfLines = 1
     siteOfferTitle.setAccessibilityIdentifier("radius.omnibar.site-offer")
+    siteOfferKey.cell = RadiusNativeOmniboxKeycapCell(textCell: siteOfferKey.stringValue)
+    siteOfferKey.isEditable = false
+    siteOfferKey.isSelectable = false
+    siteOfferKey.isBordered = false
+    siteOfferKey.drawsBackground = false
     siteOfferKey.font = .systemFont(ofSize: 12, weight: .medium)
     siteOfferKey.setAccessibilityLabel("Tab key")
     siteOfferKey.alignment = .center
