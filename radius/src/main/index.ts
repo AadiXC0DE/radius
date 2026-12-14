@@ -5235,6 +5235,7 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
       { descriptor: { id: 'splits', title: 'Split panes', commands: [
         { id: 'show', title: 'Split with tab' }, { id: 'split', title: 'Split existing tabs' }, { id: 'drop', title: 'Drop split pane' },
         { id: 'open', title: 'New split pane' }, { id: 'open-url', title: 'Open URL in split' }, { id: 'move', title: 'Move split pane' },
+        { id: 'focus-adjacent', title: 'Focus adjacent split pane' },
         { id: 'open-picker', title: 'Choose new split pane' },
         { id: 'separate', title: 'Separate split pane' },
       ] }, load: async () => {
