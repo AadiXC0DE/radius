@@ -1755,30 +1755,27 @@ html, body, #app {
   border: 0;
   border-radius: var(--browser-pane-corner-radius, var(--browser-pane-radius-normal));
   background: var(--pane-bg-solid);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07), 0 5px 16px rgba(0, 0, 0, 0.08);
+}
+
+:root.dark .browser-split-cell {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 5px 16px rgba(0, 0, 0, 0.24);
+}
+
+.window-frame[data-native-sidebar-mode='native'] .browser-split-cell {
+  box-shadow: none;
 }
 
 .browser-split-cell[data-split='true'] {
   border: 1px solid color-mix(in srgb, var(--theme-border-subtle) 55%, transparent);
   border-radius: var(--browser-pane-radius-normal);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.035),
-    0 3px 10px rgba(0, 0, 0, 0.04);
 }
 
-:root.dark .browser-split-cell[data-split='true'] {
-  box-shadow:
-    1px 0 3px rgba(0, 0, 0, 0.1),
-    0 1px 3px rgba(0, 0, 0, 0.12),
-    0 2px 6px rgba(0, 0, 0, 0.08);
-}
-
-.browser-split-cell[data-focused='true'][data-split='true'],
-:root.dark .browser-split-cell[data-focused='true'][data-split='true'] {
+.browser-split-cell[data-focused='true'][data-split='true'] {
   border-color: transparent;
   /* Keep the focus ring flush with the pane's rounded edge. */
   outline: 3px solid color-mix(in srgb, var(--profile-loader-color, var(--profile-color, var(--theme-accent))) 54%, transparent);
   outline-offset: 0;
-  box-shadow: none;
 }
 
 /* The attached AppKit shell now paints the focused split-pane rings from the
@@ -1787,7 +1784,6 @@ html, body, #app {
 .window-frame[data-native-sidebar-mode='native']
   .browser-split-cell[data-focused='true'][data-split='true'] {
   outline: none;
-  box-shadow: none;
 }
 
 .browser-split-content {
