@@ -16,6 +16,7 @@ final class RadiusSidebarDrawerMotion {
   private var elapsed: Double = 0
   private var duration: Double = 0
   private var revealing = false
+  private var pinningHorizontalSlope: CGFloat?
   private var completion: (() -> Void)?
 
   init(view: NSView, clock: RadiusRowAnimationClock) {
@@ -43,7 +44,10 @@ final class RadiusSidebarDrawerMotion {
       isAnimating && target == frame { return }
     let current = view.frame
     let pinningPeek = target.minY > frame.minY && current.intersects(view.superview?.bounds ?? .zero)
-    clock.stop(self)
+    let revealVelocity = pinningPeek && revealing && isAnimating
+      ? (presentationTarget.minX - fromFrame.minX) * CGFloat(spring.velocity) : nil
+    // start replaces this owner on the existing display link when retargeting.
+    pinningHorizontalSlope = nil
     target = frame
     guard animated && !configuration.reducedMotion && view.window != nil && current != frame else {
       finish(); return
@@ -77,6 +81,11 @@ final class RadiusSidebarDrawerMotion {
     } else {
       duration = configuration.fastDurationMilliseconds / 1_000
     }
+    if let revealVelocity, frame.minX != current.minX {
+      // Match the reveal velocity at handoff. Limiting the normalized tangent
+      // to [0, 3] keeps the cubic monotone even when pinning during overshoot.
+      pinningHorizontalSlope = min(3, max(0, revealVelocity * duration / (frame.minX - current.minX)))
+    }
     spring.updateValue(to: 0); spring.velocity = 0; spring.toValue = 1
     ease.fromValue = 0; ease.toValue = 1; ease.duration = duration; ease.reset()
     guard clock.start(self, view: view, tick: { [weak self] delta in
@@ -90,8 +99,14 @@ final class RadiusSidebarDrawerMotion {
 
   private func present(_ value: Double) {
     let t = CGFloat(value)
+    var horizontalProgress = t
+    if let slope = pinningHorizontalSlope {
+      let u = CGFloat(elapsed / duration)
+      let remaining = 1 - u
+      horizontalProgress = u * u * (3 - 2 * u) + slope * u * remaining * remaining
+    }
     view?.frame = CGRect(
-      x: fromFrame.minX + (presentationTarget.minX - fromFrame.minX) * t,
+      x: fromFrame.minX + (presentationTarget.minX - fromFrame.minX) * horizontalProgress,
       y: fromFrame.minY + (presentationTarget.minY - fromFrame.minY) * t,
       width: fromFrame.width + (presentationTarget.width - fromFrame.width) * t,
       height: fromFrame.height + (presentationTarget.height - fromFrame.height) * t)

@@ -833,6 +833,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         controls.map { $0.convert($0.bounds, to: canvas).midX }
       }
       @MainActor func tick() { now += 1.0 / 120; clock.advance(); canvas.layoutSubtreeIfNeeded() }
+      let backdrop = try XCTUnwrap(descendants(canvas).first { $0 is RadiusNativeFloatingSidebarBackdrop })
       let docked = columns()
       controller.debugSetReducedMotion(false)
       toggle.performClick(nil)
@@ -841,10 +842,21 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       for _ in 0..<120 { tick() }
       XCTAssertEqual(columns(), docked)
       toggle.performClick(nil)
+      XCTAssertFalse(backdrop.isHidden)
+      XCTAssertEqual(backdrop.alphaValue, 1, accuracy: 0.001)
+      var opacity = backdrop.alphaValue
+      var intermediateSamples = 0
       for _ in 0..<20 {
         XCTAssertEqual(columns(), docked)
         tick()
+        let next = backdrop.isHidden ? 0 : backdrop.alphaValue
+        XCTAssertLessThanOrEqual(next, opacity)
+        if next > 0 && next < opacity { intermediateSamples += 1 }
+        opacity = next
       }
+      XCTAssertGreaterThan(intermediateSamples, 2)
+      XCTAssertTrue(backdrop.isHidden)
+
       XCTAssertFalse(controller.debugSidebarCollapsed)
 
       // Pin as soon as the toggle enters the window during the reveal spring.
@@ -855,9 +867,21 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         tick()
         if toggle.convert(toggle.bounds, to: canvas).midX < canvas.bounds.maxX { break }
       }
+      let sample = 0.0001
+      @MainActor func drawerX() -> CGFloat { controller.debugSidebarFrameInRoot.minX }
+      let before = drawerX()
+      now += sample; clock.advance()
+      let atClick = drawerX()
       var remaining = abs(columns()[1] - docked[1])
       XCTAssertGreaterThan(remaining, 0.01)
       toggle.performClick(nil)
+      now += sample; clock.advance()
+      let incomingSpeed = (before - atClick) / sample
+      let outgoingSpeed = (atClick - drawerX()) / sample
+      let pinDuration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+      let expectedSpeed = min(incomingSpeed, 3 * remaining / pinDuration)
+      XCTAssertGreaterThan(expectedSpeed, 0)
+      XCTAssertEqual(outgoingSpeed, expectedSpeed, accuracy: expectedSpeed * 0.05)
       for _ in 0..<30 {
         tick()
         let distance = abs(columns()[1] - docked[1])

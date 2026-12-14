@@ -2406,6 +2406,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   private var spacePageRootBounds: CGRect?
   private let pageTopWindowDragView = RadiusNativePageTopWindowDragView(frame: .zero)
   private let floatingSidebarBackdrop = RadiusNativeFloatingSidebarBackdrop(frame: .zero)
+  private var dockingFloatingSidebar = false
   private var dismissingDockedSidebar = false
   private var sidebarChromeWasFloating = false
   private let sidebarRevealEdge = RadiusNativeSidebarRevealEdge(frame: .zero)
@@ -2933,6 +2934,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     collapsedSidebarOverlayCanResumeOnHover = false
     // An old destination hide/reveal animation must not resume after handoff.
     // Only settle the outer chrome; the live space pager retains its own motion.
+    dockingFloatingSidebar = false
     motionCoordinator.remove(key: "chrome:sidebar")
     return collapsedChanged
   }
@@ -3702,6 +3704,8 @@ final class RadiusNativeBrowserShellController: NSObject {
 
   private func setSidebarCollapsed(_ collapsed: Bool, animated: Bool) {
     guard !state.pagePopup, sidebarPresentationState.sidebarCollapsed != collapsed else { return }
+    dockingFloatingSidebar = !collapsed && animated && !reducedMotion && floatingSidebarPresented
+      && sidebarView.frame.intersects(rootView.bounds) && sidebarView.frame.minY > 0
     dismissingDockedSidebar = collapsed && animated && !reducedMotion
     sidebarPresentationState.sidebarCollapsed = collapsed
     sidebarPreferenceStore.save(sidebarPresentationState)
@@ -5120,6 +5124,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   func detach(preservingSidebar: Bool = false) {
+    dockingFloatingSidebar = false
     endDisclosureClip()
     paneColorClient?.onPaneColor = nil
     try? paneColorClient?.close()
@@ -5522,9 +5527,15 @@ final class RadiusNativeBrowserShellController: NSObject {
       configuration: motion,
       preserveActiveAnimation: preserveSidebarMotion
     ) { [weak self] in
-      self?.collapsedSidebarOverlayCanResumeOnHover = false
-      self?.presentSidebarChrome()
-      self?.presentPendingSidebarPageActions()
+      guard let self else { return }
+      self.collapsedSidebarOverlayCanResumeOnHover = false
+      if self.dockingFloatingSidebar {
+        self.dockingFloatingSidebar = false
+        self.layoutChrome(animated: false)
+      } else {
+        self.presentSidebarChrome()
+      }
+      self.presentPendingSidebarPageActions()
     }
     sidebarView.isHidden = state.pagePopup
     let creatingSpace = spaceCreationActive && !spaceCreationEntering
@@ -5553,8 +5564,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     }
     let accent = NSColor.radiusHex(creatingSpace ? spaceCreationView.colorHex : state.accentColor,
       fallback: .controlAccentColor)
-    let floatingSidebar = sidebarCollapsed && sidebarVisuallyPresented
-    let floatingSidebarMode = !state.pagePopup && sidebarCollapsed && !state.contentFullscreen
+    let floatingSidebar = (sidebarCollapsed || dockingFloatingSidebar) && sidebarVisuallyPresented
+    let floatingSidebarMode = !state.pagePopup && (sidebarCollapsed || dockingFloatingSidebar) && !state.contentFullscreen
     sidebarRevealEdge.frame = CGRect(x: state.sidebarOnRight ? rootView.bounds.maxX - 4 : 0,
       y: 8, width: 4, height: max(0, rootView.bounds.height - 16))
     sidebarRevealEdge.isHidden = state.pagePopup || !sidebarCollapsed || sidebarPresented || state.contentFullscreen
@@ -5704,7 +5715,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       paneToolbarPresentation = nil
       paneToolbarGeometry = nil
     }
-    if floatingSidebarMode, paneToolbarPresentation != nil {
+    if sidebarCollapsed, floatingSidebarMode, paneToolbarPresentation != nil {
       paneToolbarGeometry = RadiusNativeSidebarBrowserGeometry.toolbar(
         sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight, floating: sidebarCollapsed, origin: revealedSidebarFrame.origin)
     }
@@ -6218,7 +6229,11 @@ final class RadiusNativeBrowserShellController: NSObject {
       y: sidebarView.frame.minY - floatingSidebarInset)
     sidebarView.alphaValue = visible ? 1 : 0
     floatingSidebarBackdrop.frame = sidebarView.frame
-    floatingSidebarBackdrop.alphaValue = visible ? 1 : 0
+    // Use the presented inset so the material and its shadow settle on exactly
+    // the same frame as the controls, including a pin partway through reveal.
+    let materialOpacity = dockingFloatingSidebar
+      ? min(1, max(0, sidebarView.frame.minY / RadiusNativeFloatingSidebarBackdrop.windowInset)) : 1
+    floatingSidebarBackdrop.alphaValue = visible ? materialOpacity : 0
     // Carry both ends of the navigation row with the address field throughout drawer travel.
     navigationControlsView.frame = state.pagePopup ? sidebarNavigationFrame : sidebarNavigationFrame.offsetBy(
       dx: sidebarView.frame.minX, dy: sidebarView.frame.minY)
@@ -6370,7 +6385,7 @@ final class RadiusNativeBrowserShellController: NSObject {
         shortcuts: context.pane.focused && state.activeTabId == target.tabID)
     }
     urlBarSurfaces.update(root: rootView, above: browserCardChromeView, snapshots: snapshots,
-      floatingSidebar: sidebarCollapsed && sidebarVisuallyPresented)
+      floatingSidebar: (sidebarCollapsed || dockingFloatingSidebar) && sidebarVisuallyPresented)
     refreshURLBarPopoverSources()
   }
 
