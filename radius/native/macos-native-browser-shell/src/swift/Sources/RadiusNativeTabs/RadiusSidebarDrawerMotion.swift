@@ -42,6 +42,7 @@ final class RadiusSidebarDrawerMotion {
     if preserveActiveAnimation && !configuration.reducedMotion && view.window != nil,
       isAnimating && target == frame { return }
     let current = view.frame
+    let pinningPeek = target.minY > frame.minY && current.intersects(view.superview?.bounds ?? .zero)
     clock.stop(self)
     target = frame
     guard animated && !configuration.reducedMotion && view.window != nil && current != frame else {
@@ -67,7 +68,7 @@ final class RadiusSidebarDrawerMotion {
     }
     // Pin/unpin changes only the card's inset. Reserve the bounce for a reveal
     // from offscreen; reversals start at the actual frame without extra travel.
-    revealing = !dismissing && (current.minX < 0 || current.maxX > rightEdge)
+    revealing = !dismissing && !pinningPeek && (current.minX < 0 || current.maxX > rightEdge)
     elapsed = 0
     if revealing {
       duration = RadiusNativeMotionConfiguration.sidebarRevealDurationMilliseconds / 1_000

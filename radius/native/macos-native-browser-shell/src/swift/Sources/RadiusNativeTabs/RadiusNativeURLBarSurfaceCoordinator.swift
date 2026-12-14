@@ -53,10 +53,10 @@ final class RadiusNativeURLBarSurfaceCoordinator {
     }
   }
 
-  func translateSidebarForSpaceCreation(_ x: CGFloat, within sidebar: NSView, leadingGutter: CGFloat, interactive: Bool) {
+  func translateSidebarForSpaceCreation(_ x: CGFloat, within sidebar: NSView, interactive: Bool) {
     for target in sidebarFrames.keys {
       guard let surface = surfaces[target] else { continue }
-      RadiusNativeSpaceAddressPart.translate(surface, by: x, within: sidebar, leadingGutter: leadingGutter)
+      RadiusNativeSpaceAddressPart.translate(surface, by: x, within: sidebar)
       surface.acceptsSpaceInput = interactive
     }
   }

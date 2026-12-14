@@ -290,7 +290,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             }
             @MainActor func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: canvas) }
             let field = try frame(view("radius.toolbar.address"))
-            XCTAssertEqual(field.minX, card.minX + (right && !floating ? 0 : 8))
+            XCTAssertEqual(field.minX, card.minX + (right ? 6 : 8))
             XCTAssertEqual(field.maxX, card.maxX - (right && floating ? 6 : 8))
             if right {
               let toggle = try frame(view("radius.toolbar.toggle-sidebar"))
@@ -347,8 +347,8 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         canvas.layoutSubtreeIfNeeded()
         let pinnedToggle = toggle.convert(toggle.bounds, to: canvas)
         XCTAssertEqual(pinnedToggle.maxX, 992)
-        XCTAssertEqual(controller.debugSidebarAddressFrame.minX, 0)
-        XCTAssertEqual(controller.debugSidebarAddressFrame.maxX, 312)
+        XCTAssertEqual(controller.debugSidebarAddressFrame.minX, 6)
+        XCTAssertEqual(controller.debugSidebarAddressFrame.maxX, 318)
         XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
         let collapsed = try XCTUnwrap(readGeometry())
         XCTAssertEqual(collapsed.mainRendererFrame.cgRect, CGRect(x: 0, y: 0, width: 1000, height: 720))
@@ -816,6 +816,55 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
         advanceTransition()
       }
+    }
+  }
+
+  func testPinningRightPeekKeepsControlColumnsFixedThroughoutTheAnimation() throws {
+    var now = 0.0
+    let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+    try withShell(sidebarOnRight: true, motionCoordinator: RadiusTabMotionCoordinator(rowClock: clock)) {
+      controller, _, canvas, _, _ in
+      let controls = try ["radius.toolbar.navigate-back", "radius.toolbar.toggle-sidebar",
+        "radius.toolbar.address", "radius.native-shell.add-space"].map { id in
+          try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == id })
+        }
+      let toggle = try XCTUnwrap(controls[1] as? NSButton)
+      @MainActor func columns() -> [CGFloat] {
+        controls.map { $0.convert($0.bounds, to: canvas).midX }
+      }
+      @MainActor func tick() { now += 1.0 / 120; clock.advance(); canvas.layoutSubtreeIfNeeded() }
+      let docked = columns()
+      controller.debugSetReducedMotion(false)
+      toggle.performClick(nil)
+      for _ in 0..<120 { tick() }
+      XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
+      for _ in 0..<120 { tick() }
+      XCTAssertEqual(columns(), docked)
+      toggle.performClick(nil)
+      for _ in 0..<20 {
+        XCTAssertEqual(columns(), docked)
+        tick()
+      }
+      XCTAssertFalse(controller.debugSidebarCollapsed)
+
+      // Pin as soon as the toggle enters the window during the reveal spring.
+      toggle.performClick(nil)
+      for _ in 0..<120 { tick() }
+      XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
+      for _ in 0..<30 {
+        tick()
+        if toggle.convert(toggle.bounds, to: canvas).midX < canvas.bounds.maxX { break }
+      }
+      var remaining = abs(columns()[1] - docked[1])
+      XCTAssertGreaterThan(remaining, 0.01)
+      toggle.performClick(nil)
+      for _ in 0..<30 {
+        tick()
+        let distance = abs(columns()[1] - docked[1])
+        XCTAssertLessThanOrEqual(distance, remaining + 0.001)
+        remaining = distance
+      }
+      XCTAssertEqual(remaining, 0, accuracy: 0.001)
     }
   }
 

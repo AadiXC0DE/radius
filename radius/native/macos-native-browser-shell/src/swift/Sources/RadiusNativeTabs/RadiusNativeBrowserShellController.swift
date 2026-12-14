@@ -3052,8 +3052,8 @@ final class RadiusNativeBrowserShellController: NSObject {
   private func updateSpacePageEligibility() {
     spacePageHost?.update(sidebarPageView, eligible: !state.contentFullscreen,
       spaceId: state.spaces.first(where: \.active)?.id, spaces: state.spaces,
-      sidebarWidth: Double(metrics.sidebarWidth), leadingGutter: sidebarLeadingGutter)
-    spacePageHost?.update(spaceCreationPage, eligible: !state.contentFullscreen, leadingGutter: sidebarLeadingGutter)
+      sidebarWidth: Double(metrics.sidebarWidth))
+    spacePageHost?.update(spaceCreationPage, eligible: !state.contentFullscreen)
   }
 
   private func prepareSidebarWidthForSwipe(_ width: Double) {
@@ -3597,21 +3597,14 @@ final class RadiusNativeBrowserShellController: NSObject {
       ? RadiusNativeFloatingSidebarBackdrop.windowInset : 0
   }
 
-  private var sidebarLeadingGutter: CGFloat {
-    state.sidebarOnRight && !sidebarCollapsed ? RadiusNativeBrowserGeometryEngine.outerInset : 0
-  }
-
   private var revealedSidebarFrame: CGRect {
     let inset = floatingSidebarInset
-    // Moving pages paint through the transparent gutter up to the browser
-    // card. Rows and fixed controls still use metrics.sidebarWidth; clipping
-    // at that logical width would cut a rightward swipe off six points early.
-    let gutter = state.sidebarOnRight ? 0 : (inset > 0
-      ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : RadiusNativeBrowserGeometryEngine.outerInset)
-    let width = CGFloat(metrics.sidebarWidth) + gutter
-    let rightInset: CGFloat = inset > 0 ? RadiusNativeFloatingSidebarBackdrop.rightWindowInset : 0
-    return CGRect(x: state.sidebarOnRight ? rootView.bounds.maxX - rightInset - width : inset, y: inset,
-      width: width,
+    let width = CGFloat(metrics.sidebarWidth) + RadiusNativeFloatingSidebarBackdrop.trailingSpace
+    // Anchor the page-side edge in both modes. The right floating border
+    // moves inward independently of the content columns.
+    let x = state.sidebarOnRight ? rootView.bounds.maxX - width : inset
+    let rightInset = state.sidebarOnRight && inset > 0 ? RadiusNativeFloatingSidebarBackdrop.rightWindowInset : 0
+    return CGRect(x: x, y: inset, width: width - rightInset,
       height: max(0, rootView.bounds.height - inset * 2))
   }
 
@@ -5549,11 +5542,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Center the form in the visible sidebar, including the gutter before
     // the browser card. Keep the title at the top and actions above the dock.
     let creationTop = RadiusNativeSidebarBrowserGeometry.headerHeight - RadiusNativeSpaceCreationLayout.topInset
-    // On the right the docked page gutter precedes the sidebar. A floating
-    // card already contains the entire visible form area within its bounds.
-    let pageGutter = sidebarLeadingGutter
-    spaceCreationView.frame = CGRect(x: -pageGutter, y: creationTop,
-      width: revealedSidebarFrame.width + pageGutter,
+    spaceCreationView.frame = CGRect(x: 0, y: creationTop, width: revealedSidebarFrame.width,
       height: max(0, sidebarView.bounds.height - creationTop - RadiusNativeSidebarBrowserGeometry.footerHeight))
     // The form includes the browser gutter for visual centering, but its
     // scrollbar must end before the overlaid sidebar resize target.
@@ -5629,7 +5618,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarResizeHandle.maximumWidth = CGFloat(metrics.sidebarMaximumWidth)
     sidebarResizeHandle.isHidden = sidebarCollapsed
     sidebarResizeHandle.frame = RadiusNativeSidebarResizeHandle.hitFrame(
-      sidebarWidth: state.sidebarOnRight ? revealedSidebarFrame.minX - RadiusNativeBrowserGeometryEngine.outerInset / 2 : sidebarWidth,
+      sidebarWidth: state.sidebarOnRight ? revealedSidebarFrame.minX + RadiusNativeBrowserGeometryEngine.outerInset / 2 : sidebarWidth,
       height: rootView.bounds.height
     )
     let activeSlot = state.splitLayout.slots.first(where: {
@@ -5875,7 +5864,8 @@ final class RadiusNativeBrowserShellController: NSObject {
         : RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight,
           floating: sidebarCollapsed, hasWindowButtons: !originalTrafficLightVisibility.isEmpty)
       sidebarNavigationFrame = navigationFrame
-      navigationControlsView.frame = navigationFrame
+      navigationControlsView.frame = state.pagePopup ? navigationFrame : navigationFrame.offsetBy(
+        dx: sidebarView.frame.minX, dy: sidebarView.frame.minY)
       navigationControlsView.isHidden = state.pagePopup || !sidebarVisuallyPresented
       navigationControlsView.update(
         activeTab: creatingSpace ? nil : activeTab,
@@ -6202,17 +6192,15 @@ final class RadiusNativeBrowserShellController: NSObject {
     CATransaction.begin(); CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     var viewport = navigationControlsView.convert(sidebarView.bounds, from: sidebarView)
-    viewport.origin.x -= sidebarLeadingGutter
-    viewport.size.width += sidebarLeadingGutter
     if !state.sidebarOnRight && !originalTrafficLightVisibility.isEmpty {
       viewport = viewport.intersection(navigationControlsView.bounds)
     }
     navigationControlsView.presentSpaceCreation(translation: x, viewport: viewport,
       hidden: spaceCreationActive && !spaceCreationEntering, interactive: !spaceCreationActive)
     for view in [sidebarSearchContainer, sidebarCopyButton, sidebarPageButton] {
-      RadiusNativeSpaceAddressPart.translate(view, by: x, within: sidebarView, leadingGutter: sidebarLeadingGutter)
+      RadiusNativeSpaceAddressPart.translate(view, by: x, within: sidebarView)
     }
-    urlBarSurfaces.translateSidebarForSpaceCreation(x, within: sidebarView, leadingGutter: sidebarLeadingGutter,
+    urlBarSurfaces.translateSidebarForSpaceCreation(x, within: sidebarView,
       interactive: abs(x) < 0.01 && !spaceCreationActive)
   }
 

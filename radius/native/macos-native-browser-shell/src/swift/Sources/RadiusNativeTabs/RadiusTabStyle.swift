@@ -490,19 +490,17 @@ public struct RadiusNativeTabStyle: Equatable, Sendable {
     return .init(metrics: metrics, motion: .radiusDefaults, appearance: .radiusDefaults)
   }()
 
-  public func metrics(sidebarWidth: Double, sidebarOnRight: Bool = false, floating: Bool = false) -> RadiusNativeTabMetrics {
+  public func metrics(sidebarWidth: Double, sidebarOnRight: Bool = false, floating _: Bool = false) -> RadiusNativeTabMetrics {
     var resolved = metrics
     resolved.sidebarWidth = min(
       metrics.sidebarMaximumWidth,
       max(metrics.sidebarMinimumWidth, sidebarWidth)
     )
     if sidebarOnRight {
-      // The browser card already supplies the full page-side gap when docked.
-      resolved.normalLeftInset = floating ? metrics.normalLeftInset : 0
-      resolved.normalRightInset = floating ? 6 : 8
+      // The drawer frame includes the page gutter. Keep a single content
+      // coordinate system while its material changes between peek and docked.
+      resolved.normalLeftInset = Double(RadiusNativeBrowserGeometryEngine.outerInset)
       resolved.groupedLeftInset += resolved.normalLeftInset - metrics.normalLeftInset
-      resolved.groupedRightInset += resolved.normalRightInset - metrics.normalRightInset
-      resolved.groupHeaderRightInset += resolved.normalRightInset - metrics.normalRightInset
     }
     return resolved
   }

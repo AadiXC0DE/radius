@@ -608,7 +608,7 @@ public enum RadiusNativeBrowserGeometryEngine {
     }
 
     if sidebarNavigation && !pagePopup {
-      let origin = CGPoint(x: sidebarOnRight ? bounds.width - clampedSidebarWidth : 0, y: 0)
+      let origin = CGPoint(x: sidebarOnRight ? bounds.width - clampedSidebarWidth - outerInset : 0, y: 0)
       let chrome = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: clampedSidebarWidth, sidebarOnRight: sidebarOnRight, floating: sidebarCollapsed, origin: origin)
       return RadiusNativeBrowserGeometryLayout(
         enabled: true, targetWebContentsId: targetWebContentsId,
