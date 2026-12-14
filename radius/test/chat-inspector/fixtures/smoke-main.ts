@@ -28,14 +28,19 @@ store.add('inspector-smoke', { kind: 'file', key: '/fixture/report.md', target: 
 store.add('inspector-smoke', { kind: 'link', key: 'https://example.com/notes', target: 'https://example.com/notes', label: 'Example notes', createdAt: Date.now() })
 const service = new ChatInspectorService({ store, revealFolder: async folder => { actions.push({ folder }) }, threadId: () => null, projectPath: () => '/fixture/worktree',
   readWorkspace: async () => ({ path: '/fixture/worktree', branch: 'codex/chat-inspector', repository: 'github.com/example/project', isWorktree: true, headSha: 'head', changedFiles: 8, additions: 214, deletions: 37 }),
-  readChanges: async () => [
-    { path: '/fixture/logos', isGit: false, files: [{ path: '/fixture/logos/logo.svg', additions: 3, deletions: 1, reviews: [] }] },
-    ...(failing ? [{ path: '/fixture/feature', isGit: true, files: [{
-      path: '/fixture/feature/logo.svg', additions: 7, deletions: 0, reviews: [{
+  readChanges: async (_id, selection) => {
+    const folders = [
+    { path: '/fixture/logos', isGit: false, outputOnly: false, additions: 3, deletions: 1, files: [{ path: '/fixture/logos/logo.svg', reviewCount: 0, additions: 3, deletions: 1, reviews: [] }] },
+    ...(failing ? [{ path: '/fixture/feature', isGit: true, outputOnly: false, additions: 7, deletions: 0, files: [{
+      path: '/fixture/feature/logo.svg', reviewCount: 1, additions: 7, deletions: 0, reviews: [{
         projectPath: '/fixture/feature', path: 'logo.svg', turnId: 'turn-feature', label: 'Turn 1', additions: 7, deletions: 0,
       }],
     }] }] : []),
-  ],
+    ]
+    if (selection.reviewPath) return { fileReviews: folders.flatMap(f => f.files).find(f => f.path === selection.reviewPath)?.reviews }
+    return { changedFolders: folders.map(folder => ({ ...folder, files: selection.folders.includes(folder.path)
+      ? folder.files.map(file => ({ ...file, reviews: selection.files.includes(file.path) ? file.reviews : [] })) : [] })) }
+  },
   readReviewStats: async (_path, _chat, review) => review.mode === 'staged' ? { changedFiles: 2, additions: 214, deletions: 37 } : null,
   discover: async () => [identity], readPullRequest: async pr => normalizeGitHubPullRequest(pr, {
     title: 'Add chat inspector and tab status', state: 'OPEN', isDraft: false, headRefName: 'codex/chat-inspector', baseRefName: 'nightly', headRefOid: 'head', baseRefOid: 'base',
@@ -398,11 +403,15 @@ try {
   await toggleNative()
   await waitFor('document.querySelector(".chat-inspector").dataset.expanded === "true"')
   assert.equal(await win.webContents.executeJavaScript('document.body.innerText.includes("Attach a resource")'), false)
+  await waitFor('[...document.querySelectorAll("summary")].some(el => el.textContent.includes("feature"))')
   await toggleSection('feature')
+  await waitFor('document.querySelector(' + JSON.stringify('button[title="/fixture/feature/logo.svg"]') + ') !== null')
   await win.webContents.executeJavaScript(`document.querySelector('button[title="/fixture/feature/logo.svg"]').click()`)
+  for (let i = 0; i < 100 && (actions.at(-1) as { turnId?: string })?.turnId !== 'turn-feature'; i++) await new Promise(resolve => setTimeout(resolve, 10))
   assert.deepEqual(actions.at(-1), { diff: '/fixture/feature', turnId: 'turn-feature', file: 'logo.svg' })
   await toggleSection('feature')
   await toggleSection('logos')
+  await waitFor('document.querySelector(' + JSON.stringify('button[title="/fixture/logos/logo.svg"]') + ') !== null')
   await win.webContents.executeJavaScript(`document.querySelector('button[title="/fixture/logos/logo.svg"]').click()`)
   assert.deepEqual(actions.at(-1), { target: '/fixture/logos/logo.svg' })
   await toggleSection('logos')

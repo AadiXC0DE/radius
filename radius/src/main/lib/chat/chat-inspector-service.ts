@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { realpath, stat } from 'node:fs/promises'
-import { chatTabIndicators, parsePullRequestUrl, selectPrimaryPullRequest, type ChatInspectorRequest, type ChatInspectorSnapshot, type InspectorAttachment, type InspectorPullRequest, type InspectorReviewSelection, type InspectorWorkspace, type PullRequestIdentity } from '@shared/chat/inspector'
+import { chatTabIndicators, parsePullRequestUrl, selectPrimaryPullRequest, type ChatInspectorRequest, type ChatInspectorSnapshot, type InspectorChangeSelection, type InspectorChangesPage, type InspectorAttachment, type InspectorPullRequest, type InspectorReviewSelection, type InspectorWorkspace, type PullRequestIdentity } from '@shared/chat/inspector'
 import type { InspectorAttachmentState, InspectorOwedChange } from './inspector-attachments'
 import { chatStorage } from './chat-storage-runtime'
 import { getCodexBridgeThreadStore } from '../codex/thread-map'
@@ -63,7 +63,7 @@ export interface ChatInspectorDependencies {
   /** Whether the conversation's Codex thread runs on another Mac right now. */
   runsElsewhere: (conversationId: string) => boolean
   projectPath: (conversationId: string) => string | null | Promise<string | null>
-  readChanges: (id: string, attachments: InspectorAttachment[]) => Promise<NonNullable<ChatInspectorSnapshot['changedFolders']>>
+  readChanges: (id: string, selection: InspectorChangeSelection) => Promise<InspectorChangesPage>
   readWorkspace: typeof readInspectorWorkspace
   revealFolder: (target: string) => Promise<void>
   readReviewStats: typeof readInspectorReviewStats
@@ -86,10 +86,7 @@ export class ChatInspectorService {
       threadId: id => getCodexBridgeThreadStore().getCodexThreadId(id),
       runsElsewhere: id => getCodexBridgeThreadStore().getLocation(id) !== null,
       projectPath: async id => (await chatStorage.lookupConversation(id))?.projectPath ?? null,
-      readChanges: async (id, attachments) => {
-        const [{ getChatTurnService }, { readInspectorChanges }] = await Promise.all([import('./chat-turn-runtime'), import('./inspector-changes')])
-        return readInspectorChanges(id, await getChatTurnService(), attachments)
-      },
+      readChanges: chatStorage.readInspectorChanges,
       revealFolder: async target => {
         const { shell } = await import('electron')
         shell.showItemInFolder(target)
@@ -111,6 +108,14 @@ export class ChatInspectorService {
 
   async request(request: ChatInspectorRequest, { allowOpenWorktree = false } = {}): Promise<ChatInspectorSnapshot> {
     if (!request || typeof request.conversationId !== 'string' || !request.conversationId.trim() || request.conversationId.length > 512) throw new Error('Invalid chat identity.')
+    if (request.action === 'changes') {
+      const id = request.conversationId
+      const selection = request.selection
+      if (!selection || ![selection.folders, selection.files].every(list => Array.isArray(list) && list.every(p => typeof p === 'string'))) throw new Error('Invalid change selection.')
+      const away = this.dependencies.threadId(id) !== null && this.dependencies.runsElsewhere(id)
+      const changes = away ? { changedFolders: [] } : await this.dependencies.readChanges(id, selection)
+      return { conversationId: id, ...changes, attachments: [], pullRequests: [], primaryPullRequestKey: null, workspace: null, updatedAt: Date.now() }
+    }
     if (!['get', 'attach', 'detach', 'primary'].includes(request.action)
       && !(request.action === 'open-worktree' && allowOpenWorktree)) throw new Error('Invalid inspector action.')
     return this.serialize(request.conversationId, () => this.perform(request))
@@ -129,7 +134,7 @@ export class ChatInspectorService {
     const cwd = (await this.dependencies.projectPath(id)) ?? request.workspacePath ?? null
     if (cwd !== null && (typeof cwd !== 'string' || !path.isAbsolute(cwd))) throw new Error('Invalid workspace path.')
     const review = normalizeReviewSelection(request.review)
-    const key = JSON.stringify([cwd, review, request.includeChanges === true])
+    const key = JSON.stringify([cwd, review, request.identityOnly === true])
     const snapshotKey = `${id}\0${key}`
     const prior = this.snapshots.get(snapshotKey)
     const conversationThreadId = this.dependencies.threadId(id)
@@ -173,8 +178,10 @@ export class ChatInspectorService {
             await this.store.setPreferences(id, prefs.primary, prefs.dismissed)
           }
         }
+        if (synced !== threadId || JSON.stringify(native) !== JSON.stringify(attachments)) {
+          await this.store.saveSnapshot(id, native, threadId)
+        }
         attachments = native
-        await this.store.saveSnapshot(id, attachments, threadId)
       } catch (error) {
         if (error instanceof CodexAttachmentHomeUnavailableError) {
           threadId = null
@@ -221,7 +228,7 @@ export class ChatInspectorService {
     }
     const errors = metadataError ? [metadataError] : []
     let workspace: InspectorWorkspace | null = null
-    try { workspace = await this.workspace.read(cwd ?? '', () => this.bounded(() => this.dependencies.readWorkspace(cwd)), request.action === 'get' && request.refresh) }
+    try { workspace = await this.workspace.read(JSON.stringify([cwd, request.identityOnly === true]), () => this.bounded(() => this.dependencies.readWorkspace(cwd, request.identityOnly === true)), request.action === 'get' && request.refresh) }
     catch { errors.push('Local Git status unavailable.') }
     const attachedIdentities = new Map(attachments.flatMap(attachment => {
       const pr = attachment.kind === 'pull_request' ? parsePullRequestUrl(attachment.target) : null
@@ -253,10 +260,7 @@ export class ChatInspectorService {
     }))
     const pullRequests = allPullRequests.filter(pr => attachedIdentities.has(pr.key))
     const discoveredPullRequests = allPullRequests.filter(pr => !attachedIdentities.has(pr.key))
-    const changedFolders = request.includeChanges && !away
-      ? await this.dependencies.readChanges(id, attachments).catch(() => { errors.push('Chat file changes unavailable.'); return undefined })
-      : undefined
-    const value: ChatInspectorSnapshot = { conversationId: id, workspace, attachments, pullRequests, discoveredPullRequests, changedFolders,
+    const value: ChatInspectorSnapshot = { conversationId: id, workspace, attachments, pullRequests, discoveredPullRequests,
       ...(review ? { reviewStats: await reviewStats } : {}),
       primaryPullRequestKey: selectPrimaryPullRequest(pullRequests, workspace, prefs.primary), updatedAt: Date.now(),
       ...(errors.length ? { error: [...new Set(errors)].join(' ') } : {}) }

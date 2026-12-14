@@ -10,7 +10,7 @@ export function childFileChanges(changes: readonly { path: string; linesAdded: n
     if (!file.path || file.path.includes('\0') || (!path.isAbsolute(file.path) && !cwd)) return []
     return [{ path: path.resolve(cwd ?? '/', file.path), additions: file.linesAdded, deletions: file.linesRemoved, kind: file.kind, patch: file.patch }]
   })
-  return changedFiles.length ? { changedFiles } : {}
+  return { changedFiles }
 }
 
 // Older child captures kept the tool receipts in the transcript only. Recover

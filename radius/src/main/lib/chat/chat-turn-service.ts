@@ -2167,7 +2167,7 @@ export class ChatTurnService {
           toolName: 'TurnWorktreeDiff',
           label: files.length === 1 ? 'Edited 1 file' : `Edited ${files.length} files`,
           args: {},
-          result: { success: { files, ...snapshotMetadata } },
+          result: { success: { files, snapshotScope: snapshotMetadata.snapshotScope, snapshotSource: snapshotMetadata.snapshotSource } },
           tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
         },
       },
@@ -2183,7 +2183,7 @@ export class ChatTurnService {
               ...snapshotMetadata,
             },
           }]
-        : files.map((file): RuntimeAgentCanonicalEventInput => ({
+        : files.map((file, index): RuntimeAgentCanonicalEventInput => ({
             kind: 'file.patch.updated',
             status: 'completed',
             parentId: toolId,
@@ -2191,7 +2191,7 @@ export class ChatTurnService {
               toolId,
               toolName: 'TurnWorktreeDiff',
               file,
-              ...snapshotMetadata,
+              ...(index === 0 ? snapshotMetadata : { snapshotScope: snapshotMetadata.snapshotScope, snapshotSource: snapshotMetadata.snapshotSource }),
             },
           }))),
     ]

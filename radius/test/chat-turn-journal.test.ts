@@ -834,6 +834,7 @@ test('chat turn journal backfills full-content new-file events without a patch',
       }),
     ])
 
+    db.prepare('UPDATE turns SET file_index_current = 0 WHERE id = ?').run('turn-1')
     db.prepare(`
       INSERT INTO turn_file_changes (
         turn_id, seq, event_id, run_id, project_path, tool_id, path, status,
@@ -1784,19 +1785,22 @@ test('overview follows parent and child edits outside a dirty starting checkout'
       updatedAt: 1, runs: projectSubagentTurns('child', [{ id: 'child-turn', status: 'completed', cwd: output,
         items: [{ id: 'edit', type: 'fileChange', status: 'completed',
           changes: [logo, 'child.svg'].map(path => ({ path, kind: { type: 'add', content: '<svg/>' } })) }] }], 1) })
-    const folders = await readInspectorChanges('conversation-1', journal, [], children)
+    const changes = await readInspectorChanges('conversation-1', journal, [], children, {
+      folders: [worktree, output], files: [join(worktree, 'logo.svg'), childOnly],
+    })
+    const folders = changes.changedFolders!
     assert.deepEqual(folders.map(folder => folder.path).sort(), [output, worktree].sort())
     const git = folders.find(folder => folder.isGit)!
     assert.equal(git.path, worktree)
     assert.deepEqual(git.files[0].reviews, [{ turnId: 'turn-1', projectPath: worktree, path: 'logo.svg', label: 'Turn 1', additions: 5, deletions: 0 }])
     assert.deepEqual(folders.find(folder => !folder.isGit)?.files.map(file => [file.path, file.additions]),
-      [[logo, 5], [childOnly, 1]])
+      [[childOnly, 1], [logo, 5]])
     const childReview = folders.find(folder => !folder.isGit)!.files.find(file => file.path === childOnly)!.reviews[0]
     const sourceForChild = childTurnDiffDataSource('conversation-1', childReview.turnId, children)!
     assert.equal(sourceForChild.getConversationIdForTurn(childReview.turnId), 'conversation-1')
     assert.match(sourceForChild.getFileChangesForTurn(childReview.turnId, output).find(file => file.path === 'child.svg')?.patch ?? '', /<svg\/>/)
     assert.equal(childTurnDiffDataSource('unrelated-chat', childReview.turnId, children)?.getConversationIdForTurn(childReview.turnId), null)
     assert.deepEqual(journal.getFileChangesForTurn('turn-1', home), [])
-    assert.deepEqual(await readInspectorChanges('unrelated-chat', journal, [], children), [])
+    assert.deepEqual((await readInspectorChanges('unrelated-chat', journal, [], children)).changedFolders, [])
   })
 })
