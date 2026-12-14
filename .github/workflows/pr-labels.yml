@@ -1,6 +1,6 @@
 name: PR Labels
 
-# Size, area, first-PR, and whose-turn (needs-maintainer / waiting-on-author)
+# Size, first-PR, trusted, maintainer, and whose-turn (needs-maintainer / needs-author)
 # labels on pull requests. Logic and tests live in .github/scripts/pr-labels.mjs.
 #
 # pull_request_target runs in the base repo with a write token so fork PRs can be
