@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { execFileSync } from 'node:child_process'
+import { readInspectorChanges } from '../src/main/lib/chat/inspector-changes.ts'
+import { projectSubagentTurns } from '../src/main/lib/codex/subagent-tracker.ts'
 import { ChatTurnHydration } from '../src/main/lib/chat/chat-turn-hydration.ts'
 import { CodexSubagentStore } from '../src/main/lib/codex/subagent-store.ts'
 
@@ -1751,5 +1754,44 @@ test('a pending write hides only the incomplete turn and leaves its rich history
     assert.equal(recovered.ok, true)
     assert.equal(recovered.hydratedEventCount, 2)
     assert.deepEqual((await reader.hydrateConversation(exact)).turns[0].events.map(e => e.seq), [1, 2])
+  })
+})
+
+test('overview follows parent and child edits outside a dirty starting checkout', async () => {
+  await withJournal(async (journal, _db, dir) => {
+    const home = join(dir, 'starting-checkout')
+    const worktree = join(dir, 'feature')
+    const output = join(dir, 'logos')
+    await mkdir(output)
+    execFileSync('git', ['init', '-q', home])
+    execFileSync('git', ['-C', home, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+      '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'initial'])
+    execFileSync('git', ['-C', home, 'worktree', 'add', '-q', '-b', 'feature', worktree])
+    await writeFile(join(home, 'unrelated.txt'), 'unrelated\n'.repeat(1000))
+    const logo = join(output, 'logo.svg')
+    const source = join(worktree, 'logo.svg')
+    const childOnly = join(output, 'child.svg')
+    journal.createTurn({ id: 'turn-1', conversationId: 'conversation-1', requestId: 'parent',
+      status: 'running', model: 'codex', activeTurnIndex: 0, createdAt: 1 })
+    journal.appendEvents([
+      event(1, 'tool.completed', { projectPath: home, toolName: 'CodexApplyPatch', toolId: 'patch',
+        result: { success: { files: [logo, source].map(path => ({ path, kind: 'add', linesAdded: 5, afterFullFileContent: '<svg/>' })) } } }),
+      event(2, 'file.patch.updated', { projectPath: home, toolId: 'turn-worktree:turn-1',
+        snapshotScope: 'turn', snapshotComplete: true, snapshotSource: 'worktree-final', snapshotPaths: [] }),
+    ])
+    const children = new CodexSubagentStore(join(dir, 'codex-subagents'))
+    children.write('conversation-1', 'parent', { threadId: 'child', name: 'Fold', agentPath: '/root/fold', status: 'completed',
+      updatedAt: 1, runs: projectSubagentTurns('child', [{ id: 'child-turn', status: 'completed', cwd: output,
+        items: [{ id: 'edit', type: 'fileChange', status: 'completed',
+          changes: [logo, 'child.svg'].map(path => ({ path, kind: { type: 'add', content: '<svg/>' } })) }] }], 1) })
+    const folders = await readInspectorChanges('conversation-1', journal, [], children)
+    assert.deepEqual(folders.map(folder => folder.path).sort(), [output, worktree].sort())
+    const git = folders.find(folder => folder.isGit)!
+    assert.equal(git.path, worktree)
+    assert.deepEqual(git.files[0].review, { turnId: 'turn-1', projectPath: worktree, path: 'logo.svg' })
+    assert.deepEqual(folders.find(folder => !folder.isGit)?.files.map(file => [file.path, file.additions]),
+      [[logo, 5], [childOnly, 1]])
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', home), [])
+    assert.deepEqual(await readInspectorChanges('unrelated-chat', journal, [], children), [])
   })
 })

@@ -179,7 +179,7 @@ export class SubagentStore {
     try {
       writeAtomic(file, saved, durable)
       // The main process polls lightweight summaries, not every child's output.
-      try { writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs: [], error: undefined, userMessages: undefined } }) } catch (error) {
+      try { writeAtomic(`${file}.summary`, { ...saved, detail: { ...detail, runs: detail.runs.map(run => ({ ...run, items: [] })), error: undefined, userMessages: undefined } }) } catch (error) {
         // Once the authoritative acceptance is durable, a lightweight summary
         // failure must not turn it into a failed send or erase that receipt.
         if (!durable) throw error
@@ -196,7 +196,7 @@ export class SubagentStore {
     if (durable && this.isDeleted(conversationId, parentRequestId)) throw new Error('The child conversation was removed before acceptance.')
   }
 
-  read(conversationId: string, threadId?: string): SubagentsResponse {
+  read(conversationId: string, threadId?: string, visitSummary?: (detail: SubagentDetail, parentRequestId: string) => void): SubagentsResponse {
     const agents: SubagentsResponse['agents'] = []
     if (this.isDeleted(conversationId)) return { ok: true, agents }
     const byThread = new Map<string, StoredChild>()
@@ -234,7 +234,7 @@ export class SubagentStore {
           child.error = scoped.error
         }
         child.updatedAt = Math.max(child.updatedAt, scoped.updatedAt)
-        if (child.threadId !== threadId || !followup.message) continue
+        if ((!visitSummary && child.threadId !== threadId) || !followup.message) continue
         for (const run of scoped.runs.slice(followup.message.baseRunCount)) {
           const index = child.runs.findIndex(existing => runIdentity(existing) === runIdentity(run))
           if (index >= 0) child.runs[index] = { ...run, turnIndex: index }
@@ -248,6 +248,7 @@ export class SubagentStore {
         }
       }
       const { runs: _runs, error: _error, userMessages: _messages, messaging: _messaging, ...summary } = child
+      visitSummary?.(child, capture.parentRequestId)
       agents.push(summary)
       if (child.threadId === threadId) detail = child
     }

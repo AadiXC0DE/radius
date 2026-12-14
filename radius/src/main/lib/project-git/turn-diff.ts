@@ -215,6 +215,11 @@ function aggregateNormalizedTurnFileChanges(records: FileChangeWithContent[]): A
  * size (sections plus their '\n' separators); returns null when a file would
  * have to synthesize its patch from a display diff, which needs the text.
  */
+export function summarizeTurnEdits(records: ChatTurnFileChangeSummary[]) {
+  const authoritative = normalizeAndDedupeTurnFileChanges(selectAuthoritativeTurnFileChanges(records))
+  return groupNormalizedTurnFileChanges(authoritative).map(({ path, sorted }) => summarizeTurnFile(path, sorted))
+}
+
 function aggregateNormalizedTurnFileSummaries(records: ChatTurnFileChangeSummary[]): AggregatedTurnFileSummary[] | null {
   const files: AggregatedTurnFileSummary[] = []
   for (const { path, sorted } of groupNormalizedTurnFileChanges(records)) {

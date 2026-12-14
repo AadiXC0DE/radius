@@ -1,3 +1,4 @@
+import { childFileChanges } from '../chat/subagent-file-changes.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as chatCoreModule from '@inspector/chat-core'
 import * as canonicalModule from '@inspector/chat-core/agent/canonical-radius-events'
@@ -61,7 +62,8 @@ export async function sendCodexSubagentMessage(request: SubagentMessageRequest, 
       reducer.apply(events.map(event => createCanonicalRadiusAgentEvent({ ...event, raw: undefined,
         conversationId: request.threadId, runId: requestId, turnId: turnId ?? requestId, seq: ++seq, createdAt: Date.now(),
       })), { isStreaming: !finished })
-      run.detail.runs = [...priorRuns, { key: requestId, runId: requestId, turnId, turnIndex: priorRuns.length, items: reducer.getState().agentItems }]
+      const { agentItems, fileChanges } = reducer.getState()
+      run.detail.runs = [...priorRuns, { key: requestId, runId: requestId, turnId, turnIndex: priorRuns.length, items: agentItems, ...childFileChanges(fileChanges, context.cwd) }]
       run.save()
     }
     const unregister = registerSubagentPermissionRoute(requestId, request.conversationId, payload => {

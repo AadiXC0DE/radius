@@ -176,6 +176,7 @@ import {
   type TurnWorktreeSnapshot,
 } from './turn-worktree-snapshot'
 import { buildPostTurnPlanResolutionEvent } from './plan-reply-persistence'
+import { getCodexBridgeThreadStore } from '../codex/thread-map'
 import { remoteProjectOf } from '@main/lib/remote-macs/remote-project.ts'
 import { journalSafePermissionAnswers } from './permission-reply-persistence'
 import {
@@ -487,6 +488,12 @@ function isTerminalTurnEventKind(kind: RadiusAgentEventKind): kind is ActiveTurn
   return kind === 'turn.completed' || kind === 'turn.error'
 }
 
+function remoteHostForTurn(source: BrowserShellRuntimeProvider, id: string, cwd: string): string | undefined {
+  if (source !== 'codex-bridge') return undefined
+  const store = getCodexBridgeThreadStore()
+  return store.getLocation(id)?.host ?? (store.getCodexThreadId(id) ? undefined : remoteProjectOf(cwd)?.host)
+}
+
 function eventUsesProjectWorktree(kind: RadiusAgentEventKind): boolean {
   return kind === 'file.patch.updated'
     || kind === 'tool.started'
@@ -759,7 +766,7 @@ export class ChatTurnService {
       })
     }
     request = stampTurnOnLatestUserMessage(request, turnId, activeTurnIndex)
-    const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
+    const remoteHost = remoteHostForTurn(source, request.conversationId, cwd)
     const active: ActiveTurn = {
       requestId: request.requestId,
       conversationId: request.conversationId,
@@ -783,11 +790,11 @@ export class ChatTurnService {
       controlLeaseExpiry: null,
       controlDetachedHold: null,
       pendingPermissions: new Map(),
-      worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch((error) => {
+      worktreeBaselinePromise: remoteHost ? Promise.resolve(null) : captureTurnWorktreeSnapshot(cwd).catch((error) => {
         warnChatSendDebug('chat-turn-service:worktree-baseline-failed', {
           requestId: request.requestId,
           turnId,
-          projectPath: snapshotProjectPath,
+          projectPath: cwd,
           message: error instanceof Error ? error.message : String(error),
         })
         return null
@@ -801,6 +808,7 @@ export class ChatTurnService {
     active.heartbeat.unref()
 
     this.journal.createTurn({
+      remoteHost,
       id: turnId,
       conversationId: request.conversationId,
       requestId: request.requestId,
@@ -897,7 +905,7 @@ export class ChatTurnService {
       request: { ...base.request, messages: [], activeTurnIndex },
     }
     const controlLease = createBrowserHarnessControlLease({ requestId, turnId, now, provider: args.source })
-    const snapshotProjectPath = request.context.identity.projectPath?.trim() || cwd
+    const remoteHost = remoteHostForTurn(args.source, args.conversationId, cwd)
     const active: ActiveTurn = {
       requestId,
       conversationId: args.conversationId,
@@ -919,7 +927,7 @@ export class ChatTurnService {
       controlLeaseExpiry: null,
       controlDetachedHold: null,
       pendingPermissions: new Map(),
-      worktreeBaselinePromise: captureTurnWorktreeSnapshot(snapshotProjectPath).catch(() => null),
+      worktreeBaselinePromise: remoteHost ? Promise.resolve(null) : captureTurnWorktreeSnapshot(cwd).catch(() => null),
       heartbeat: setInterval(() => {
         this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
         checkTurnStall(active.stall, turnStallContext(active), reportTurnStallToSentry)
@@ -929,6 +937,7 @@ export class ChatTurnService {
     active.heartbeat.unref()
 
     this.journal.createTurn({
+      remoteHost,
       id: turnId,
       conversationId: args.conversationId,
       requestId,
@@ -1154,6 +1163,10 @@ export class ChatTurnService {
 
   hydrateConversation(request: BrowserShellChatTurnHydrateRequest): Promise<BrowserShellChatTurnHydrateResponse> {
     return this.hydration.hydrateConversation(request)
+  }
+
+  listConversationTurns(conversationId: string) {
+    return this.journal.listConversationTurns(conversationId)
   }
 
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[] {
@@ -1872,7 +1885,7 @@ export class ChatTurnService {
       })
       return []
     }
-    const projectPath = active.request.context.identity.projectPath ?? active.cwd
+    const projectPath = active.cwd
     const events = inputs.map((input) => createCanonicalRadiusAgentEvent({
       conversationId: active.conversationId,
       turnId: active.turnId,
@@ -1925,7 +1938,7 @@ export class ChatTurnService {
       })
       return []
     }
-    const projectPath = active.request.context.identity.projectPath ?? active.cwd
+    const projectPath = active.cwd
     const events = agentEventToCanonicalRadiusEvents(event, {
       conversationId: active.conversationId,
       turnId: active.turnId,

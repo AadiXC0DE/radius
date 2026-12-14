@@ -35,6 +35,7 @@ import { restorationSourceJsonFromProjection } from './chat-turn-restoration-lay
 export type ChatTurnStatus = 'running' | 'completed' | 'failed' | 'cancelled'
 
 export interface ChatTurnRecord {
+  remoteHost?: string
   id: string
   conversationId: string
   requestId: string
@@ -407,6 +408,7 @@ function normalizeFileChangeStatus(
 }
 
 interface JournalFileChangePayload {
+  projectPath: string | null
   path: string
   status: ChatTurnFileChangeRecord['status']
   additions: number
@@ -444,15 +446,22 @@ function journalFileChangeFromNormalizedPatch(
   file: NormalizedFilePatch,
   projectPath?: unknown,
 ): JournalFileChangePayload | null {
-  const path = normalizeFileChangePath(file.path, projectPath)
-  if (!path) return null
+  const origin = normalizeProjectPathForFileChange(projectPath)
+  const source = file.sourcePath ?? file.path
+  const absolute = path.isAbsolute(source) ? path.normalize(source) : null
+  // Keep external keys absolute in SQLite: two outputs from one tool event
+  // can have the same basename. Readers return paths relative to their owner.
+  const external = absolute && origin && normalizeFileChangePath(absolute, origin) === null
+  const storedPath = external ? absolute : normalizeFileChangePath(source, origin)
+  if (!storedPath || storedPath.includes('\0') || storedPath.split('/').includes('..')) return null
   return {
-    path,
+    projectPath: external ? path.dirname(absolute) : origin,
+    path: storedPath,
     status: file.kind === 'add' ? 'added' : file.kind === 'delete' ? 'deleted' : 'modified',
     additions: file.linesAdded ?? 0,
     deletions: file.linesRemoved ?? 0,
-    patch: normalizeFileChangePatchPath(file.patch, file.path, path) ?? null,
-    displayDiff: normalizeFileChangePatchPath(file.displayDiff, file.path, path) ?? null,
+    patch: normalizeFileChangePatchPath(file.patch, source, storedPath) ?? null,
+    displayDiff: normalizeFileChangePatchPath(file.displayDiff, source, storedPath) ?? null,
     firstChangedLine: file.firstChangedLine ?? null,
     isBinary: file.isBinary === true,
   }
@@ -634,6 +643,7 @@ interface TurnEndRow {
 }
 
 interface TurnRow extends TurnEndRow {
+  remote_host?: string | null
   id: string
   conversation_id: string
   request_id: string
@@ -662,6 +672,7 @@ function turnEnd(row?: TurnEndRow): BrowserShellChatEndPayload | undefined {
 
 function turnRecord(row: TurnRow): ChatTurnRecord {
   return {
+    ...(row.remote_host ? { remoteHost: row.remote_host } : {}),
     id: row.id, conversationId: row.conversation_id, requestId: row.request_id,
     status: row.status, model: row.model, activeTurnIndex: row.active_turn_index ?? 0,
     createdAt: row.created_at,
@@ -744,8 +755,8 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     this.visualizations = new ChatVisualizationStore(this.db)
 
     this.insertTurn = this.db.prepare(`
-      INSERT INTO turns (id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO turns (id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error, remote_host)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO NOTHING
     `)
     this.completeTurnStmt = this.db.prepare(`
@@ -780,11 +791,11 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     this.selectSnapshotFileChanges = this.db.prepare(`
-      SELECT path
+      SELECT path, project_path
       FROM turn_file_changes
       WHERE turn_id = ?
         AND snapshot_scope = ?
-        AND project_path IS ?
+        AND (project_path IS ? OR (? AND substr(path, 1, 1) = '/'))
         AND (snapshot_scope = 'turn' OR tool_id IS ?)
     `)
     this.deleteSnapshotFileChange = this.db.prepare(`
@@ -820,7 +831,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       ORDER BY seq ASC
       LIMIT ?
     `)
-    const turns = `SELECT id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error, reported_run_id
+    const turns = `SELECT remote_host, id, conversation_id, request_id, status, model, active_turn_index, created_at, completed_at, error, reported_run_id
       FROM turns WHERE conversation_id = ?`
     const newest = 'ORDER BY created_at DESC, id DESC LIMIT ?'
     this.selectTurnPage = this.db.prepare(`${turns} ${newest}`)
@@ -983,6 +994,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       record.createdAt,
       record.completedAt ?? null,
       record.error ?? null,
+      record.remoteHost ?? null,
     )
   }
 
@@ -1515,7 +1527,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     const snapshotPaths = rawSnapshotPaths
       ? new Set(rawSnapshotPaths.flatMap((rawPath) => {
           if (typeof rawPath !== 'string') return []
-          const path = normalizeFileChangePath(rawPath, projectPath)
+          const path = normalizeFileChangePath(rawPath, projectPath) ?? (rawPath.startsWith('/') ? rawPath : null)
           return path ? [path] : []
         }))
       : null
@@ -1532,8 +1544,9 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         event.turnId,
         snapshotScope,
         projectPath,
+        event.payload.snapshotSource === 'worktree-final' ? 0 : 1,
         toolId,
-      ) as Array<{ path?: unknown }>
+      ) as Array<{ path: string; project_path: string | null }>
       for (const row of existingRows) {
         if (typeof row.path !== 'string') continue
         if (snapshotPaths && snapshotPaths.has(row.path)) continue
@@ -1541,7 +1554,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         this.deleteSnapshotFileChange.run(
           event.turnId,
           snapshotScope,
-          projectPath,
+          row.project_path,
           toolId,
           row.path,
         )
@@ -1549,8 +1562,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     }
 
     for (const file of extractJournalFileChanges(event)) {
-      const path = normalizeFileChangePath(file.path, projectPath)
-      if (!path) continue
+      const { path, projectPath } = file
 
       if (snapshotScope && (snapshotScope === 'turn' || toolId)) {
         this.deleteSnapshotFileChange.run(

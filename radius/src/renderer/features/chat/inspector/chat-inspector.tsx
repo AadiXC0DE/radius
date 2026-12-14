@@ -1,11 +1,11 @@
 import { projectFolderIconDataUri } from '@inspector/brand-icons/file-icons'
 import * as React from 'react'
-import { GitBranch, Layers, ChevronRight, ExternalLink, X, Paperclip, ListChecks, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Workflow } from 'lucide-react'
+import { Folder, GitBranch, Layers, ChevronRight, ExternalLink, X, Paperclip, ListChecks, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Workflow } from 'lucide-react'
 import type { SubagentSummary } from '@inspector/chat-core'
 import type { ActivePlanProgress } from '../plan-progress/plan-progress-model'
 import type { CitationSourceSnapshot } from '../components/citation-hydration-helpers'
-import { pullRequestIndicator, pullRequestStatusLabel, type ChatInspectorApi, type InspectorAttachment, type InspectorPullRequest, type InspectorReviewSelection } from '@shared/chat/inspector'
-import { parseProjectGitDiffPageUrl, type ProjectGitDiffPageUrlPayload } from '@shared/internal-pages/urls'
+import { pullRequestIndicator, pullRequestStatusLabel, type ChatInspectorApi, type InspectorAttachment, type InspectorPullRequest } from '@shared/chat/inspector'
+import type { ProjectGitDiffPageUrlPayload } from '@shared/internal-pages/urls'
 import { getSubagentFaviconDataUri } from '@shared/tabs/page-favicon'
 import { projectLabelForRootPath } from '@shared/workspaces/project-record'
 import { useChatInspector } from './inspector-client'
@@ -40,7 +40,6 @@ export interface ChatInspectorProps {
   onOpenSubagent: (threadId: string) => void
   isStreaming?: boolean
   onOpenTarget: (target: string, kind: 'url' | 'file') => void | Promise<unknown>
-  reviewTabs?: readonly { url: string }[]
   onOpenChanges?: (projectPath: string, review: ProjectGitDiffPageUrlPayload | undefined) => void
   plan?: ActivePlanProgress | null
   backgroundTasks?: React.ReactNode
@@ -48,17 +47,8 @@ export interface ChatInspectorProps {
 }
 export function ChatInspector(props: ChatInspectorProps) {
   const { conversationId, api, workspacePath, agents } = props
-  const reviewTarget = React.useMemo(() => props.reviewTabs
-    ?.map(tab => parseProjectGitDiffPageUrl(tab.url))
-    .findLast(target => target?.conversationId === conversationId && target.projectPath === workspacePath) ?? undefined,
-  [props.reviewTabs, conversationId, workspacePath])
-  const hasTurn = Boolean(reviewTarget?.turnId || reviewTarget?.turnFiles?.length)
-  const mode = reviewTarget?.mode ?? (hasTurn ? 'last-turn' : 'branch')
-  const baseBranch = reviewTarget?.baseBranch
-  const turnId = reviewTarget?.turnId ?? null
-  const review = React.useMemo<InspectorReviewSelection>(() => mode === 'last-turn' ? { mode, turnId } : { mode, baseBranch }, [mode, baseBranch, turnId])
-  const { snapshot, loading, error, client } = useChatInspector(api, conversationId, workspacePath, review)
   const [expanded, setExpanded] = React.useState(false)
+  const { snapshot, loading, error, client } = useChatInspector(api, conversationId, workspacePath, undefined, expanded)
   const panel = React.useRef<HTMLElement>(null)
   const panelBody = React.useRef<HTMLDivElement>(null)
   const [actionError, setActionError] = React.useState<string | null>(null)
@@ -134,12 +124,6 @@ export function ChatInspector(props: ChatInspectorProps) {
   const attachments = snapshot?.attachments.filter(attachment => attachment.kind !== 'pull_request') ?? []
   const workspace = snapshot?.workspace
   const branchLabel = workspace ? workspace.branch ?? 'Detached HEAD' : 'Summary'
-  const turnFiles = reviewTarget?.turnFiles
-  const stats = snapshot?.reviewStats ?? (mode === 'last-turn' && turnFiles?.length ? {
-    changedFiles: turnFiles.length,
-    additions: turnFiles.reduce((total, file) => total + file.additions, 0),
-    deletions: turnFiles.reduce((total, file) => total + file.deletions, 0),
-  } : null)
   const pullRequests = snapshot?.pullRequests ?? []
   const discoveredPullRequests = snapshot?.discoveredPullRequests ?? []
   const renderPullRequest = (pr: InspectorPullRequest) => {
@@ -160,8 +144,7 @@ export function ChatInspector(props: ChatInspectorProps) {
   }
   const branchContent = <>
     {workspace?.isWorktree ? <Workflow size={16} aria-hidden="true" /> : workspace ? <GitBranch size={14} aria-hidden="true" /> : <Layers size={14} aria-hidden="true" />}
-    <span>{branchLabel}</span>
-    {stats ? <small><span data-diff="addition">+{stats.additions}</span>{' '}<span data-diff="deletion">−{stats.deletions}</span></small> : null}
+    <span>{workspace ? `Review branch · ${branchLabel}` : branchLabel}</span>
   </>
   const chatTitle = props.chatTitle?.trim() || 'New Chat'
   const folderName = workspacePath ? projectLabelForRootPath(workspacePath) : null
@@ -208,13 +191,36 @@ export function ChatInspector(props: ChatInspectorProps) {
     </header> : null}
     <aside ref={panel} className="chat-inspector" data-pane={props.inSplitPane === true} data-expanded={expanded} aria-label="Chat details">
     <div ref={panelBody} id={panelId} className="chat-inspector-body">
+      {snapshot?.changedFolders?.map(folder => {
+        const label = projectLabelForRootPath(folder.path)
+        const additions = folder.files.reduce((sum, file) => sum + file.additions, 0)
+        const deletions = folder.files.reduce((sum, file) => sum + file.deletions, 0)
+        return <Section key={folder.path} title={label} icon={<Folder size={15} aria-hidden="true" />}
+          count={folder.files.every(file => file.outputOnly) ? undefined : <><span data-diff="addition">+{additions}</span>{' '}<span data-diff="deletion">−{deletions}</span></>}>
+          {folder.files.map(file => {
+            const review = file.review
+            const openFile = () => {
+              if (folder.isGit && review && props.onOpenChanges) {
+                props.onOpenChanges(review.projectPath, { projectPath: review.projectPath, conversationId, turnId: review.turnId, initialFilePath: review.path })
+              } else openTarget(file.path, 'file')
+            }
+            return <button type="button" className="chat-inspector-row" key={file.path} title={file.path} onClick={openFile}>
+              <span>{file.path.slice(folder.path.replace(/\/$/, '').length + 1)}</span>
+              <small>{file.outputOnly ? 'Output' : `+${file.additions} −${file.deletions}`}</small>
+            </button>
+          })}
+          {folder.isGit && folder.path !== workspace?.path && props.onOpenChanges
+            ? <button type="button" className="chat-inspector-row" onClick={() => props.onOpenChanges?.(folder.path, { projectPath: folder.path, mode: 'branch' })}>Review branch</button>
+            : null}
+        </Section>
+      })}
       {workspace && props.onOpenChanges ? (
         <button
           type="button"
           className="chat-inspector-heading"
           title={workspace.path}
-          aria-label={`Open changes for ${branchLabel}.${stats ? ` ${stats.changedFiles} changed files, ${stats.additions} additions, ${stats.deletions} deletions` : ''}`}
-          onClick={() => props.onOpenChanges?.(workspace.path, reviewTarget)}
+          aria-label={`Review branch ${branchLabel}`}
+          onClick={() => props.onOpenChanges?.(workspace.path, { projectPath: workspace.path, mode: 'branch' })}
         >
           {branchContent}
         </button>

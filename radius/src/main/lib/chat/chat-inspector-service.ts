@@ -63,6 +63,7 @@ export interface ChatInspectorDependencies {
   /** Whether the conversation's Codex thread runs on another Mac right now. */
   runsElsewhere: (conversationId: string) => boolean
   projectPath: (conversationId: string) => string | null | Promise<string | null>
+  readChanges: (id: string, attachments: InspectorAttachment[]) => Promise<NonNullable<ChatInspectorSnapshot['changedFolders']>>
   readWorkspace: typeof readInspectorWorkspace
   revealFolder: (target: string) => Promise<void>
   readReviewStats: typeof readInspectorReviewStats
@@ -85,6 +86,10 @@ export class ChatInspectorService {
       threadId: id => getCodexBridgeThreadStore().getCodexThreadId(id),
       runsElsewhere: id => getCodexBridgeThreadStore().getLocation(id) !== null,
       projectPath: async id => (await chatStorage.lookupConversation(id))?.projectPath ?? null,
+      readChanges: async (id, attachments) => {
+        const [{ getChatTurnService }, { readInspectorChanges }] = await Promise.all([import('./chat-turn-runtime'), import('./inspector-changes')])
+        return readInspectorChanges(id, await getChatTurnService(), attachments)
+      },
       revealFolder: async target => {
         const { shell } = await import('electron')
         shell.showItemInFolder(target)
@@ -124,7 +129,7 @@ export class ChatInspectorService {
     const cwd = (await this.dependencies.projectPath(id)) ?? request.workspacePath ?? null
     if (cwd !== null && (typeof cwd !== 'string' || !path.isAbsolute(cwd))) throw new Error('Invalid workspace path.')
     const review = normalizeReviewSelection(request.review)
-    const key = JSON.stringify([cwd, review])
+    const key = JSON.stringify([cwd, review, request.includeChanges === true])
     const snapshotKey = `${id}\0${key}`
     const prior = this.snapshots.get(snapshotKey)
     const conversationThreadId = this.dependencies.threadId(id)
@@ -248,7 +253,10 @@ export class ChatInspectorService {
     }))
     const pullRequests = allPullRequests.filter(pr => attachedIdentities.has(pr.key))
     const discoveredPullRequests = allPullRequests.filter(pr => !attachedIdentities.has(pr.key))
-    const value: ChatInspectorSnapshot = { conversationId: id, workspace, attachments, pullRequests, discoveredPullRequests,
+    const changedFolders = request.includeChanges && !away
+      ? await this.dependencies.readChanges(id, attachments).catch(() => { errors.push('Chat file changes unavailable.'); return undefined })
+      : undefined
+    const value: ChatInspectorSnapshot = { conversationId: id, workspace, attachments, pullRequests, discoveredPullRequests, changedFolders,
       ...(review ? { reviewStats: await reviewStats } : {}),
       primaryPullRequestKey: selectPrimaryPullRequest(pullRequests, workspace, prefs.primary), updatedAt: Date.now(),
       ...(errors.length ? { error: [...new Set(errors)].join(' ') } : {}) }

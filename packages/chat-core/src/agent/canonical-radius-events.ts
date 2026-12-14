@@ -178,6 +178,8 @@ function normalizeToolResult(result: unknown, status?: CanonicalRadiusEventStatu
 }
 
 export type NormalizedFilePatch = {
+  /** Original absolute tool path before display normalization. */
+  sourcePath?: string
   path: string
   kind: 'add' | 'modify' | 'delete'
   patch?: string
@@ -452,7 +454,8 @@ export function filePatchFromPayload(payload: Record<string, unknown>): Normaliz
   const displayDiff = stringPayload(mergedPayload.displayDiff)
     || stringPayload(mergedPayload.diff)
     || stringPayload(mergedPayload.diffString)
-  const path = normalizePatchPath(mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath)
+  const sourcePath = mergedPayload.sourcePath ?? mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath
+  const path = normalizePatchPath(sourcePath)
     || inferPatchPathFromUnifiedPatch(explicitPatch)
     || inferPatchPathFromToolText(stringPayload(mergedPayload.text) || textFromToolContent(mergedPayload.content))
   if (!path) return null
@@ -483,6 +486,7 @@ export function filePatchFromPayload(payload: Record<string, unknown>): Normaliz
   return {
     path,
     kind,
+    ...(typeof sourcePath === 'string' && sourcePath.startsWith('/') ? { sourcePath } : {}),
     ...(patch ? { patch } : {}),
     ...(displayDiff && displayDiff !== patch ? { displayDiff } : {}),
     ...(firstChangedLine !== undefined ? { firstChangedLine } : {}),

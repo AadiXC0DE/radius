@@ -56,7 +56,23 @@ export type InspectorReviewSelection =
 
 export type InspectorDiffStats = Pick<InspectorWorkspace, 'changedFiles' | 'additions' | 'deletions'>
 
+export interface InspectorChangedFile {
+  outputOnly?: boolean
+  path: string
+  additions: number
+  deletions: number
+  /** Journal review for the latest recorded parent edit. */
+  review?: { projectPath: string; path: string; turnId: string }
+  threadId?: string
+}
+export interface InspectorChangedFolder {
+  path: string
+  isGit: boolean
+  files: InspectorChangedFile[]
+}
+
 export interface ChatInspectorSnapshot {
+  changedFolders?: InspectorChangedFolder[]
   conversationId: string
   workspace: InspectorWorkspace | null
   attachments: InspectorAttachment[]
@@ -70,6 +86,7 @@ export interface ChatInspectorSnapshot {
 export type ChatInspectorRequest = {
   conversationId: string
   workspacePath?: string | null
+  includeChanges?: boolean
   review?: InspectorReviewSelection
 } & (
   | { action: 'get'; refresh?: boolean }
