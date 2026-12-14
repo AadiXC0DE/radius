@@ -308,7 +308,6 @@ export type NativeSettingsTabLayoutOptionSnapshot = {
 }
 
 export type NativeSettingsTabsPaneSnapshot = {
-  layoutOptions: NativeSettingsTabLayoutOptionSnapshot[]
   appIconOptions?: NativeSettingsTabLayoutOptionSnapshot[]
 }
 

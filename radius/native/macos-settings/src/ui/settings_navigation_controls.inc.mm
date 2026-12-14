@@ -183,8 +183,76 @@
 // Snapshot updates may rebuild a row synchronously with its action. Carry the
 // visible lens position across that rebuild so an immediate backend response
 // doesn't erase the animation. Never extend an in-flight animation's deadline.
+// Keep native segmented-control tracking, keyboard selection and accessibility.
+@interface RadiusSidebarPositionControl : NSSegmentedControl
+@end
+
+@implementation RadiusSidebarPositionControl
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  CGFloat width = NSWidth(self.bounds) / 2;
+  NSColor* accent = NSColor.controlAccentColor;
+  for (NSInteger i = 0; i < self.segmentCount; i++) {
+    BOOL selected = self.selectedSegment == i;
+    NSRect tile = NSInsetRect(NSMakeRect(i * width, 0, width, NSHeight(self.bounds)), 3, 2);
+    NSBezierPath* border = [NSBezierPath bezierPathWithRoundedRect:tile xRadius:9 yRadius:9];
+    [NSColor.controlBackgroundColor setFill];
+    [border fill];
+    [(selected ? accent : NSColor.separatorColor) setStroke];
+    border.lineWidth = selected ? 2 : 1;
+    [border stroke];
+
+    NSRect window = NSMakeRect(NSMinX(tile) + 9, NSMinY(tile) + 8, NSWidth(tile) - 18, NSHeight(tile) - 36);
+    NSBezierPath* outline = [NSBezierPath bezierPathWithRoundedRect:window xRadius:5 yRadius:5];
+    [NSGraphicsContext saveGraphicsState];
+    [outline addClip];
+    [NSColor.textBackgroundColor setFill];
+    NSRectFill(window);
+    CGFloat railWidth = round(NSWidth(window) * 0.28);
+    CGFloat railX = i == 0 ? NSMinX(window) : NSMaxX(window) - railWidth;
+    [[accent colorWithAlphaComponent:0.14] setFill];
+    NSRectFill(NSMakeRect(railX, NSMinY(window), railWidth, NSHeight(window)));
+    for (NSInteger row = 0; row < 3; row++) {
+      [[accent colorWithAlphaComponent:row == 0 ? 0.65 : 0.3] setFill];
+      NSRect bar = NSMakeRect(railX + 4, NSMinY(window) + 8 + row * 7, railWidth - 8, 3);
+      [[NSBezierPath bezierPathWithRoundedRect:bar xRadius:1.5 yRadius:1.5] fill];
+    }
+    CGFloat pageX = i == 0 ? railX + railWidth : NSMinX(window);
+    [NSColor.separatorColor setFill];
+    NSRectFill(NSMakeRect(pageX + 6, NSMinY(window) + 9, NSWidth(window) * 0.36, 2));
+    NSRectFill(NSMakeRect(pageX + 6, NSMinY(window) + 16, NSWidth(window) * 0.48, 2));
+    [NSGraphicsContext restoreGraphicsState];
+    [NSColor.separatorColor setStroke];
+    [outline stroke];
+
+    NSString* label = [self labelForSegment:i];
+    NSDictionary* attrs = @{NSFontAttributeName : [NSFont systemFontOfSize:12],
+      NSForegroundColorAttributeName : NSColor.labelColor};
+    NSSize size = [label sizeWithAttributes:attrs];
+    CGFloat x = NSMidX(tile) - (size.width + (selected ? 16 : 0)) / 2;
+    CGFloat y = NSMaxY(tile) - 14;
+    if (selected) {
+      [accent setFill];
+      [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x, y - 6, 12, 12)] fill];
+      NSBezierPath* tick = [NSBezierPath bezierPath];
+      [tick moveToPoint:NSMakePoint(x + 3, y)];
+      [tick lineToPoint:NSMakePoint(x + 5, y + 2)];
+      [tick lineToPoint:NSMakePoint(x + 9, y - 2.5)];
+      tick.lineWidth = 1.4;
+      [NSColor.whiteColor setStroke];
+      [tick stroke];
+      x += 16;
+    }
+    [label drawAtPoint:NSMakePoint(x, y - size.height / 2) withAttributes:attrs];
+  }
+}
+@end
+
 static void RadiusSettingsCollectSegmentControls(NSView* view, NSMutableDictionary* controls) {
-  if ([view isKindOfClass:RadiusSettingsSegmentedControl.class] && view.identifier.length) controls[view.identifier] = view;
+  if ([view isKindOfClass:NSSegmentedControl.class] && view.identifier.length) controls[view.identifier] = view;
   for (NSView* child in view.subviews) RadiusSettingsCollectSegmentControls(child,controls);
 }
 static void RadiusSettingsCaptureSegmentMotion(NSView* view, NSMutableDictionary* states) {

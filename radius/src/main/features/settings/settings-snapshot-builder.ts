@@ -1370,36 +1370,20 @@ export async function buildNativeSettingsSnapshot(
           toolbarIcon: pane.toolbarIcon,
           tabs: {
             appIconOptions: process.platform === 'darwin' ? buildAppIconOptions(preferences.appIcon, resolveBrowserShellAssetPath) : [],
-            layoutOptions: [
-              {
-                id: 'top-of-window',
-                label: 'Top of Window',
-                imagePath: resolveBrowserShellAssetPath('settings/tabs/top_window_tabs.png'),
-                disabled: true,
-                badgeLabel: 'Coming soon',
-              },
-              {
-                id: 'sidebar',
-                label: 'Sidebar',
-                imagePath: resolveBrowserShellAssetPath('settings/tabs/sidebar_tabs.png'),
-                selected: preferences.tabLayout === 'sidebar',
-                actionPayload: {
-                  type: 'update-preference',
-                  key: 'tabLayout',
-                  value: 'sidebar',
-                },
-              },
-            ],
           },
           rows: [
-            infoRow('sidebar-on-right', 'Show sidebar on the right', {
-              checkboxValue: preferences.sidebarOnRight,
-              actionPayload: {
-                type: 'update-preference',
-                key: 'sidebarOnRight',
-                value: !preferences.sidebarOnRight,
-              },
-            }),
+            {
+              id: 'sidebar-position',
+              kind: 'info',
+              label: 'Sidebar position',
+              segmentControlWidth: 236,
+              segmentOptions: [
+                { id: 'left', label: 'Left', selected: !preferences.sidebarOnRight,
+                  actionPayload: { type: 'update-preference', key: 'sidebarOnRight', value: false } },
+                { id: 'right', label: 'Right', selected: preferences.sidebarOnRight,
+                  actionPayload: { type: 'update-preference', key: 'sidebarOnRight', value: true } },
+              ],
+            },
             sectionHeader('split-tabs-header', 'Split Tabs'),
             infoRow('stack-split-tab-favicons', 'Stack split tab favicons', {
               checkboxValue: preferences.stackSplitTabFavicons,

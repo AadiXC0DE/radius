@@ -178,7 +178,7 @@
   // Detail pages and unsupported row layouts follow the normal rebuild path.
   for (NSString* identifier in selections) if (!controls[identifier]) return NO;
   for (NSString* identifier in selections) {
-    RadiusSettingsSegmentedControl* control = controls[identifier];
+    NSSegmentedControl* control = controls[identifier];
     NSInteger selected = [selections[identifier] integerValue];
     if (control.selectedSegment != selected) control.selectedSegment = selected;
   }
@@ -244,6 +244,7 @@
       self.appIconPicker.options=nextIcons;
     } else if (retainAppearance) {
       [self selectAppearancePreference:NativeString(snapshot[@"appearance"],@"system")];
+      [self updateSegmentedRowsInPlace:pane];
       [self updateCheckboxRowsInPlace:pane];
     } else if (retainSegments) {
       BOOL segmentsUpdated = [self updateSegmentedRowsInPlace:pane];
