@@ -39,6 +39,7 @@ export interface MainOmniboxHost {
   show(request: OmnibarOverlayShowRequest, input: (event: OmnibarOverlayInputEvent) => void): Promise<OmnibarOverlayShowResponse>
   update(request: OmnibarOverlayUpdateRequest): Promise<boolean>
   hide(promptId: string): void
+  siteIconDirectory?: string
   favicons: OmniboxResultMapperHost
   report(error: unknown): void
 }
@@ -173,7 +174,7 @@ export class MainOmniboxService {
       selectInitialText: launch.selectInitialText, placeholder: launch.placeholder,
       actions: ports.readActions ? [...ports.readActions()] : undefined,
       actionsTabEnabled: target.actionsTabEnabled ?? Boolean(ports.readActions), initialActionsMode: ports.initialActionsMode,
-      siteSearch: target.siteSearch?.catalog(),
+      siteSearch: target.siteSearch?.catalog(this.host.siteIconDirectory, this.host.favicons.getCachedFavicon),
       initialSubaction: target.initialSubaction,
       scope: this.controller.scope,
       suggestions: launch.suggestions, defaultActions: ports.defaultActions ? [...ports.defaultActions] : undefined,

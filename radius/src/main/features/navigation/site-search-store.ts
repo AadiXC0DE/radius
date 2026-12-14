@@ -3,6 +3,20 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { builtInSites, siteKeywords, validSearchTemplate, type SearchSite } from '@shared/navigation/site-search'
 
+const bundledIconCache = new Map<string, string>()
+function bundledIcon(directory: string, siteId: string): string | undefined {
+  const path = join(directory, siteId + '.png')
+  const cached = bundledIconCache.get(path)
+  if (cached) return cached
+  try {
+    const icon = 'data:image/png;base64,' + readFileSync(path).toString('base64')
+    bundledIconCache.set(path, icon)
+    return icon
+  } catch {
+    return undefined
+  }
+}
+
 interface State {
   space: boolean
   overrides: Record<string, SearchSite>
@@ -38,11 +52,16 @@ export class SiteSearchStore {
     return [...new Map([...builtInSites, ...Object.values(this.state.overrides)].map(site => [site.id, site])).values()]
   }
   get space() { return this.state.space }
-  catalog() {
-    return { space: this.space, sites: this.sites.filter(site => site.enabled).map(site => ({
-      minimumPrefixLength: builtInSites.some(builtin => builtin.id === site.id) ? 2 : 3,
-      id: site.id, name: site.name, keywords: siteKeywords(site), color: site.color, recent: this.state.recent[site.id] ?? [],
-    })) }
+  catalog(iconDirectory?: string, cachedFavicon?: (url: string) => string | undefined) {
+    return { space: this.space, sites: this.sites.filter(site => site.enabled).map(site => {
+      const bundled = builtInSites.some(builtin => builtin.id === site.id)
+      const icon = bundled && iconDirectory ? bundledIcon(iconDirectory, site.id) : undefined
+      return {
+        minimumPrefixLength: bundled ? 2 : 3,
+        faviconDataUri: icon ?? cachedFavicon?.(site.home),
+        id: site.id, name: site.name, keywords: siteKeywords(site), color: site.color, recent: this.state.recent[site.id] ?? [],
+      }
+    }) }
   }
   private save(next: State) {
     if (this.file) {

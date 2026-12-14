@@ -11,7 +11,7 @@ import { nativeProductGroups } from './tab-creation-policy'
 import { createWindowActions, type WindowActionsEnvironment } from './window-actions'
 import { captureWindowSplitPlaceholder } from './window-split-placeholder'
 
-export interface WindowOmniboxPort extends Pick<MainOmniboxHost, 'show' | 'update' | 'hide' | 'favicons' | 'report'> {
+export interface WindowOmniboxPort extends Pick<MainOmniboxHost, 'show' | 'update' | 'hide' | 'favicons' | 'report' | 'siteIconDirectory'> {
   read(): BrowserWindowModel
   /** Command-time authority; the subscription projection can lag a queued
    * native observer delivery. Never use its revision as a new command fence. */

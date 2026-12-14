@@ -767,6 +767,8 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private let actionPreviewFileIcon = RadiusNativeFileIconView(frame: .zero)
   private var actionPreviewIdentity: String?
   private let scopeLabel = RadiusNativeTextField(labelWithString: "")
+  private let siteOfferIcon = NSImageView()
+  private var displayedSiteIconURI: String?
   private let siteOfferTitle = RadiusNativeTextField(labelWithString: "")
   private let siteOfferKey = RadiusNativeTextField(labelWithString: "Tab")
   private let scopeSeparator = NSView()
@@ -902,6 +904,11 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     textField.cell?.isScrollable = true
     textField.onExternalText = { [weak self] value in self?.commitExternalText(value) }
     cardView.addSubview(textField)
+    siteOfferIcon.imageScaling = .scaleProportionallyUpOrDown
+    siteOfferIcon.setAccessibilityElement(false)
+    siteOfferIcon.setAccessibilityIdentifier("radius.omnibar.site-offer-icon")
+    siteOfferIcon.isHidden = true
+    cardView.addSubview(siteOfferIcon)
     siteOfferTitle.font = .systemFont(ofSize: 13)
     siteOfferTitle.textColor = .secondaryLabelColor
     siteOfferTitle.maximumNumberOfLines = 1
@@ -1081,14 +1088,17 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       func labelWidth(_ title: String) -> CGFloat {
         ceil((title as NSString).size(withAttributes: [.font: siteOfferTitle.font!]).width) + 6
       }
-      let available = field.width - max(64, field.width * 0.32) - keyWidth - 2 * gap
+      let iconSize: CGFloat = 16
+      let iconGap: CGFloat = 4
+      let available = field.width - iconSize - iconGap - max(64, field.width * 0.32) - keyWidth - 2 * gap
       let title = labelWidth(fullTitle) <= available ? fullTitle : "Site search"
       if siteOfferTitle.stringValue != title { siteOfferTitle.stringValue = title }
       siteOfferTitle.toolTip = title == fullTitle ? nil : fullTitle
       let titleWidth = labelWidth(title)
       siteOfferKey.frame = CGRect(x: field.maxX - keyWidth, y: field.midY - 9, width: keyWidth, height: 18)
       siteOfferTitle.frame = CGRect(x: siteOfferKey.frame.minX - gap - titleWidth, y: field.midY - 9, width: titleWidth, height: 18)
-      textField.frame.size.width = max(1, siteOfferTitle.frame.minX - gap - field.minX)
+      siteOfferIcon.frame = CGRect(x: siteOfferTitle.frame.minX - iconGap - iconSize, y: field.midY - iconSize / 2, width: iconSize, height: iconSize)
+      textField.frame.size.width = max(1, siteOfferIcon.frame.minX - gap - field.minX)
     }
     textField.font = .systemFont(ofSize: commandPalette ? 16 : 13)
     updatePassiveCaret()
@@ -1571,7 +1581,14 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private func updateScopePresentation() {
     scopeLabel.stringValue = session?.scope?.label ?? ""
     scopeLabel.textColor = .secondaryLabelColor
-    actionsBadge.update(title: session?.activeSite?.name ?? session?.scope?.label ?? "Actions", accent: panelAccent,
+    let site = session?.activeSite ?? session?.matchingSite
+    if displayedSiteIconURI != site?.faviconDataUri || siteOfferIcon.image == nil {
+      displayedSiteIconURI = site?.faviconDataUri
+      siteOfferIcon.image = displayedSiteIconURI.flatMap(radiusImage(fromDataURI:))
+        ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+    }
+    siteOfferIcon.isHidden = session?.matchingSite == nil
+    actionsBadge.update(title: session?.activeSite?.name ?? session?.scope?.label ?? "Actions", icon: session?.activeSite == nil ? nil : siteOfferIcon.image, accent: panelAccent,
       accessibility: currentAccessibilityAppearance)
   }
 

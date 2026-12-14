@@ -5191,6 +5191,7 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
           },
           read: () => runtime.session.getSnapshot().model,
           readForCommand: () => (nativeWindow as import('./browser-runtime/electron-window-driver').NativeSessionWindow).getBrowserTabModelSnapshot(),
+          siteIconDirectory: resolveBrowserShellAssetPath('settings/search-sites'),
           siteSearch: () => {
             const profile = currentProfile()
             return siteSearchStore(profile.offTheRecord ? null : session.fromPartition(profile.partition).storagePath)

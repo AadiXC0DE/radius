@@ -12,6 +12,7 @@ export interface AddressFieldSite {
   id: string
   name: string
   minimumPrefixLength?: number
+  faviconDataUri?: string
   keywords: string[]
   color: string
   recent: string[]

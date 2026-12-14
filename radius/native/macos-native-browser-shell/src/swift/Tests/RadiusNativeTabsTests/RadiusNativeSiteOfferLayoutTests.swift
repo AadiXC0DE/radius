@@ -20,7 +20,12 @@ final class RadiusNativeSiteOfferLayoutTests: XCTestCase {
     editor.commandPalette = true
     window.contentView?.addSubview(editor)
     let alias = siteName == "YouTube" ? "yt" : "kb"
-    let site = RadiusAddressFieldSite(id: alias, name: siteName, keywords: [alias], color: "#FF0033", recent: [])
+    var site = RadiusAddressFieldSite(id: alias, name: siteName, keywords: [alias], color: "#FF0033", recent: [])
+    if siteName == "YouTube" {
+      let assets = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../../../../assets/settings/search-sites/www.youtube.com.png")
+      site.faviconDataUri = "data:image/png;base64," + (try Data(contentsOf: assets)).base64EncodedString()
+    }
     let request = RadiusNativeOmniboxShowRequest(promptId: capture,
       siteSearch: .init(space: true, sites: [site]), anchorRect: .init(x: 20, y: 20, width: width, height: 350),
       initialValue: "", appearance: dark ? "dark" : "light")
@@ -41,7 +46,13 @@ final class RadiusNativeSiteOfferLayoutTests: XCTestCase {
       XCTAssertFalse(label.isHiddenOrHasHiddenAncestor)
       XCTAssertGreaterThanOrEqual(label.bounds.width, ceil(label.attributedStringValue.size().width) + 5)
     }
-    XCTAssertLessThanOrEqual(input.frame.maxX + 7, title.frame.minX)
+    let icon = try XCTUnwrap(title.superview?.subviews.compactMap { $0 as? NSImageView }.first {
+      $0.accessibilityIdentifier() == "radius.omnibar.site-offer-icon"
+    })
+    XCTAssertNotNil(icon.image)
+    XCTAssertFalse(icon.isHiddenOrHasHiddenAncestor)
+    XCTAssertLessThanOrEqual(input.frame.maxX + 7, icon.frame.minX)
+    XCTAssertLessThanOrEqual(icon.frame.maxX + 4, title.frame.minX)
     XCTAssertLessThanOrEqual(title.frame.maxX + 7, key.frame.minX)
     XCTAssertGreaterThanOrEqual(input.frame.width, 64)
     try snapshot(editor, capture)
@@ -49,6 +60,11 @@ final class RadiusNativeSiteOfferLayoutTests: XCTestCase {
       XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.insertTab(_:))))
       editor.layoutSubtreeIfNeeded()
       XCTAssertTrue(key.isHidden)
+      XCTAssertTrue(icon.isHidden)
+      let pill = try XCTUnwrap(title.superview?.subviews.compactMap { $0 as? RadiusNativeOmniboxActionsBadge }.first)
+      let pillIcon = try XCTUnwrap(pill.subviews.compactMap { $0 as? NSImageView }.first)
+      XCTAssertFalse(pillIcon.isHiddenOrHasHiddenAncestor)
+      XCTAssertTrue(pillIcon.image === icon.image)
       XCTAssertEqual(editor.debugTextValue, "")
       try snapshot(editor, "active")
     }

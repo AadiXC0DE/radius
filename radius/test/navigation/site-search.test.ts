@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import test from 'node:test'
 import { SiteSearchStore } from '../../src/main/features/navigation/site-search-store'
 import { siteDestination, validSearchTemplate } from '../../src/shared/navigation/site-search'
 
 test('a fresh profile ships the site search shortcuts and alternate hostnames', () => {
-  const catalog = new SiteSearchStore(null).catalog()
+  const iconDirectory = fileURLToPath(new URL('../../assets/settings/search-sites/', import.meta.url))
+  const catalog = new SiteSearchStore(null).catalog(iconDirectory)
+  for (const site of catalog.sites) assert.match(site.faviconDataUri ?? '', /^data:image\/png;base64,iVBOR/)
   assert.equal(catalog.space, true)
   assert.equal(catalog.sites.length, 30)
   for (const [keyword, expected] of Object.entries({

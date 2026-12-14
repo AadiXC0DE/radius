@@ -233,6 +233,7 @@ public struct RadiusAddressFieldSite: Codable, Equatable, Sendable {
   public let name: String
   public let keywords: [String]
   public var minimumPrefixLength: Int? = nil
+  public var faviconDataUri: String? = nil
   public let color: String
   public let recent: [String]
 }
