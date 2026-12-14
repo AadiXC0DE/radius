@@ -17,7 +17,7 @@ final class RadiusNativeChatIndicatorsView: NSButton {
   func apply(_ state: RadiusNativeChatIndicators?) {
     guard self.annotation != state else { return }
     self.annotation = state
-    isHidden = state == nil || (state?.worktree != true && state?.pullRequest == nil)
+    isHidden = state?.pullRequest == nil
     toolTip = state?.tooltip
     setAccessibilityLabel("Open chat details. \(state?.tooltip ?? "")")
     needsDisplay = true
@@ -36,19 +36,14 @@ final class RadiusNativeChatIndicatorsView: NSButton {
     return CGRect(x: title.minX, y: title.minY, width: max(0, frame.minX - title.minX - 4), height: title.height)
   }
   override func draw(_ dirtyRect: NSRect) {
-    guard let state = annotation, let context = NSGraphicsContext.current?.cgContext else { return }
+    guard let state = annotation, let status = state.pullRequest, let context = NSGraphicsContext.current?.cgContext else { return }
     if isHighlighted {
       NSColor.controlAccentColor.withAlphaComponent(0.12).setFill()
       NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
     }
     let rect = compact ? bounds.insetBy(dx: 1, dy: 1) : CGRect(x: 1, y: 3, width: 14, height: 14)
-    if let status = state.pullRequest {
-      let prGlyph = Self.pullRequestGlyph(state: state.pullRequestState, status: status)
-      let glyph: RadiusNativeTabChromeGlyph = state.worktree && prGlyph == .gitPullRequest ? .chatBranch : prGlyph
-      drawPullRequest(in: rect, glyph: glyph, status: status, context: context)
-    } else {
-      drawGlyph(.chatBranch, in: rect, context: context)
-    }
+    let glyph = Self.pullRequestGlyph(state: state.pullRequestState, status: status)
+    drawPullRequest(in: rect, glyph: glyph, status: status, context: context)
   }
 
   nonisolated static func pullRequestGlyph(state: String?, status: String) -> RadiusNativeTabChromeGlyph {

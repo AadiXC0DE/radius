@@ -10,7 +10,6 @@ import { getSubagentFaviconDataUri } from '@shared/tabs/page-favicon'
 import { projectLabelForRootPath } from '@shared/workspaces/project-record'
 import { useChatInspector } from './inspector-client'
 import { subscribeChatInspectorOpen } from './inspector-navigation'
-import { ChatBranch } from '../../../shared/icons/chat-branch'
 import './chat-inspector.css'
 
 export function InspectorPrIcon({ pr }: { pr: InspectorPullRequest }) {
@@ -144,7 +143,14 @@ export function ChatInspector(props: ChatInspectorProps) {
     </button>
   }
   const branchContent = <>
-    {workspace ? <ChatBranch size={16} aria-hidden="true" /> : <Layers size={14} aria-hidden="true" />}
+    {workspace ? (
+      <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.35} aria-hidden="true">
+        <path d="M4 4.5v7M4 11.5c0-5 8-1.5 8-7" />
+        <circle cx="4" cy="3" r="1.5" />
+        <circle cx="4" cy="13" r="1.5" />
+        <circle cx="12" cy="3" r="1.5" />
+      </svg>
+    ) : <Layers size={14} aria-hidden="true" />}
     <span>{branchLabel}</span>
   </>
   const chatTitle = props.chatTitle?.trim() || 'New Chat'

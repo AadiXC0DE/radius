@@ -6,7 +6,7 @@
 import CoreGraphics
 
 enum RadiusNativeTabChromeGlyph: CaseIterable, Sendable {
-  case sidebarClose, chevronDown, folderOpen, folderClosed, squarePen, groupClose, worktreeSplit, addressSplit, addressBookmark, addressDownload, addressSearch, profileUserRound, gitPullRequest, gitPullRequestDraft, gitPullRequestClosed, gitMerge, addressSettings, privateHatGlasses, chatBranch
+  case sidebarClose, chevronDown, folderOpen, folderClosed, squarePen, groupClose, worktreeSplit, addressSplit, addressBookmark, addressDownload, addressSearch, profileUserRound, gitPullRequest, gitPullRequestDraft, gitPullRequestClosed, gitMerge, workflow, addressSettings, privateHatGlasses
   var viewBox: CGFloat {
     switch self { case .sidebarClose: 8; case .addressSettings: 256; default: 24 }
   }
@@ -212,6 +212,31 @@ enum RadiusNativeTabChromeGlyph: CaseIterable, Sendable {
       path.move(to: CGPoint(x: 6, y: 21))
       path.addLine(to: CGPoint(x: 6, y: 9))
       path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 1.5707963267948966, clockwise: true, transform: CGAffineTransform(a: 9, b: 0, c: 0, d: 9, tx: 15, ty: 9))
+    case .workflow:
+      path.move(to: CGPoint(x: 5, y: 3))
+      path.addLine(to: CGPoint(x: 9, y: 3))
+      path.addArc(center: .zero, radius: 1, startAngle: -1.5707963267948966, endAngle: 0, clockwise: false, transform: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 9, ty: 5))
+      path.addLine(to: CGPoint(x: 11, y: 9))
+      path.addArc(center: .zero, radius: 1, startAngle: 0, endAngle: 1.5707963267948966, clockwise: false, transform: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 9, ty: 9))
+      path.addLine(to: CGPoint(x: 5, y: 11))
+      path.addArc(center: .zero, radius: 1, startAngle: 1.5707963267948966, endAngle: 3.141592653589793, clockwise: false, transform: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 5, ty: 9))
+      path.addLine(to: CGPoint(x: 3, y: 5))
+      path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 4.71238898038469, clockwise: false, transform: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 5, ty: 5))
+      path.closeSubpath()
+      path.move(to: CGPoint(x: 7, y: 11))
+      path.addLine(to: CGPoint(x: 7, y: 15))
+      path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 1.5707963267948966, clockwise: true, transform: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 9, ty: 15))
+      path.addLine(to: CGPoint(x: 13, y: 17))
+      path.move(to: CGPoint(x: 15, y: 13))
+      path.addLine(to: CGPoint(x: 19, y: 13))
+      path.addArc(center: .zero, radius: 1, startAngle: -1.5707963267948966, endAngle: 0, clockwise: false, transform: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 19, ty: 15))
+      path.addLine(to: CGPoint(x: 21, y: 19))
+      path.addArc(center: .zero, radius: 1, startAngle: 0, endAngle: 1.5707963267948966, clockwise: false, transform: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 19, ty: 19))
+      path.addLine(to: CGPoint(x: 15, y: 21))
+      path.addArc(center: .zero, radius: 1, startAngle: 1.5707963267948966, endAngle: 3.141592653589793, clockwise: false, transform: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 15, ty: 19))
+      path.addLine(to: CGPoint(x: 13, y: 15))
+      path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 4.71238898038469, clockwise: false, transform: CGAffineTransform(a: 2, b: 0, c: 0, d: 2, tx: 15, ty: 15))
+      path.closeSubpath()
     case .addressSettings:
       path.move(to: CGPoint(x: 40, y: 88))
       path.addLine(to: CGPoint(x: 73, y: 88))
@@ -261,23 +286,6 @@ enum RadiusNativeTabChromeGlyph: CaseIterable, Sendable {
       path.move(to: CGPoint(x: 10, y: 18))
       path.addArc(center: .zero, radius: 1, startAngle: 0, endAngle: 3.141592653589793, clockwise: false, transform: CGAffineTransform(a: 3, b: 0, c: 0, d: 3, tx: 7, ty: 18))
       path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 6.283185307179586, clockwise: false, transform: CGAffineTransform(a: 3, b: 0, c: 0, d: 3, tx: 7, ty: 18))
-      path.closeSubpath()
-    case .chatBranch:
-      path.move(to: CGPoint(x: 6, y: 6.75))
-      path.addLine(to: CGPoint(x: 6, y: 17.25))
-      path.move(to: CGPoint(x: 6, y: 17.25))
-      path.addCurve(to: CGPoint(x: 18, y: 6.75), control1: CGPoint(x: 6, y: 9.75), control2: CGPoint(x: 18, y: 15))
-      path.move(to: CGPoint(x: 8.25, y: 4.5))
-      path.addArc(center: .zero, radius: 1, startAngle: 0, endAngle: 3.141592653589793, clockwise: false, transform: CGAffineTransform(a: 2.25, b: 0, c: 0, d: 2.25, tx: 6, ty: 4.5))
-      path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 6.283185307179586, clockwise: false, transform: CGAffineTransform(a: 2.25, b: 0, c: 0, d: 2.25, tx: 6, ty: 4.5))
-      path.closeSubpath()
-      path.move(to: CGPoint(x: 8.25, y: 19.5))
-      path.addArc(center: .zero, radius: 1, startAngle: 0, endAngle: 3.141592653589793, clockwise: false, transform: CGAffineTransform(a: 2.25, b: 0, c: 0, d: 2.25, tx: 6, ty: 19.5))
-      path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 6.283185307179586, clockwise: false, transform: CGAffineTransform(a: 2.25, b: 0, c: 0, d: 2.25, tx: 6, ty: 19.5))
-      path.closeSubpath()
-      path.move(to: CGPoint(x: 20.25, y: 4.5))
-      path.addArc(center: .zero, radius: 1, startAngle: 0, endAngle: 3.141592653589793, clockwise: false, transform: CGAffineTransform(a: 2.25, b: 0, c: 0, d: 2.25, tx: 18, ty: 4.5))
-      path.addArc(center: .zero, radius: 1, startAngle: 3.141592653589793, endAngle: 6.283185307179586, clockwise: false, transform: CGAffineTransform(a: 2.25, b: 0, c: 0, d: 2.25, tx: 18, ty: 4.5))
       path.closeSubpath()
     }
     return path

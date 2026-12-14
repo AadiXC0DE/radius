@@ -37,7 +37,7 @@ provenance.push({path:sourcePath,commit:reference,sha256:hash(source)})
 glyphs.push({name:'sidebarClose',viewBox:8,filled:true,paths:[close]})
 for(const [name,file]of [['chevronDown','chevron-down'],['folderOpen','folder-open'],['folderClosed','folder-closed'],['squarePen','square-pen'],['groupClose','x'],['worktreeSplit','split'],['addressSplit','columns-2'],['addressBookmark','bookmark'],['addressDownload','download'],['addressSearch','search'],['profileUserRound','user-round'],
   ['gitPullRequest','git-pull-request'],['gitPullRequestDraft','git-pull-request-draft'],
-  ['gitPullRequestClosed','git-pull-request-closed'],['gitMerge','git-merge']]){
+  ['gitPullRequestClosed','git-pull-request-closed'],['gitMerge','git-merge'],['workflow','workflow']]){
   const path=`dist/esm/icons/${file}.js`,source=readFileSync(resolve(lucide,path),'utf8')
   const array=source.match(/const __iconNode = ([\s\S]*?);\nconst /)?.[1]
   assert(array,file);const nodes=parseNodes(array)
@@ -56,12 +56,6 @@ const hatSource=execFileSync('git',['show',reference+':'+hatPath],{cwd:root,enco
 const hatNodes=parseNodes(hatSource.match(/createLucideIcon\('hat-glasses', ([\s\S]+)\)/)?.[1])
 provenance.push({path:hatPath,commit:reference,sha256:hash(hatSource)})
 glyphs.push({name:'privateHatGlasses',viewBox:24,filled:false,paths:hatNodes.flatMap(shapePaths),nodes:hatNodes})
-
-const branchPath='radius/src/renderer/shared/icons/chat-branch.ts'
-const branchSource=readFileSync(resolve(root,branchPath),'utf8')
-const branchNodes=parseNodes(branchSource.match(/createLucideIcon\('chat-branch', ([\s\S]+)\)/)?.[1])
-provenance.push({path:branchPath,sha256:hash(branchSource)})
-glyphs.push({name:'chatBranch',viewBox:24,filled:false,paths:branchNodes.flatMap(shapePaths),nodes:branchNodes})
 
 function parseNodes(array){
   assert.equal(typeof array,'string')
@@ -119,9 +113,6 @@ export function pathCommands(source){
     }else if(op==='H'||op==='V'){
       const axis=op==='H'?0:1,to=[...at];to[axis]=read()+(relative?at[axis]:0)
       lines.push(`path.addLine(to: ${point(to)})`);at=to
-    }else if(op==='C'){
-      const first=pair(),second=pair(),to=pair()
-      lines.push(`path.addCurve(to: ${point(to)}, control1: ${point(first)}, control2: ${point(second)})`);at=to
     }else if(op==='A'){
       let rx=Math.abs(read()),ry=Math.abs(read());const phi=read()*Math.PI/180,large=read(),sweep=read(),to=pair()
       assert([0,1].includes(large)&&[0,1].includes(sweep))
