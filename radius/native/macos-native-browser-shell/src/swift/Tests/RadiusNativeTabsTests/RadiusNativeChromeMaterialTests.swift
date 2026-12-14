@@ -25,8 +25,8 @@ final class RadiusNativeChromeMaterialTests: XCTestCase {
         controls.update(activeTab: .init(tabId: 1, title: "Page", canGoBack: true),
           sidebarCollapsed: collapsed, dark: dark)
         controls.layoutSubtreeIfNeeded()
-        XCTAssertEqual(sidebar.frame, controls.debugSidebarFrame)
-        XCTAssertEqual(navigation.frame, controls.debugVisiblePageActionFrames.reduce(CGRect.null) { $0.union($1) })
+        XCTAssertEqual(sidebar.frame, controls.debugSidebarFrame.insetBy(dx: 0, dy: 2))
+        XCTAssertEqual(navigation.frame, controls.debugVisiblePageActionFrames.reduce(CGRect.null) { $0.union($1) }.insetBy(dx: 0, dy: 2))
         XCTAssertFalse(sidebar.frame.intersects(navigation.frame))
         XCTAssertEqual(navigation.cornerRadius, min(10, min(navigation.frame.width, navigation.frame.height) / 2))
         XCTAssertEqual(sidebar.cornerRadius, 10)

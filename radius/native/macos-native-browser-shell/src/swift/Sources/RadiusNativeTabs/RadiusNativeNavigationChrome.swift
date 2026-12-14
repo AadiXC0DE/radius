@@ -13,12 +13,17 @@ private enum RadiusNativeNavigationGlyphs {
     "arrow.left": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M10 6L4 12L10 18" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12H20" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
     "arrow.right": ##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M14 6L20 12L14 18" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 12H4" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"##,
   ]
-  private static let images: [String: NSImage] = artwork.compactMapValues { svg in
-    guard let image = NSImage(data: Data(svg.utf8)) else { return nil }
-    image.size = NSSize(width: side, height: side)
-    image.isTemplate = true
-    return image
-  }
+  private static let images: [String: NSImage] = {
+    var glyphs = artwork
+    glyphs["sidebar.right"] = artwork["sidebar.left"]?
+      .replacingOccurrences(of: "<path", with: "<path transform=\"translate(24 0) scale(-1 1)\"")
+    return glyphs.compactMapValues { svg in
+      guard let image = NSImage(data: Data(svg.utf8)) else { return nil }
+      image.size = NSSize(width: side, height: side)
+      image.isTemplate = true
+      return image
+    }
+  }()
 
   static func image(_ name: String, label: String) -> NSImage? {
     images[name] ?? NSImage(systemSymbolName: name, accessibilityDescription: label)
@@ -222,9 +227,28 @@ final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTa
     updatePresentation(animated: true)
   }
 
+  // The sidebar row includes vertical click padding around the original glass.
+  private var visualBounds: CGRect {
+    guard (superview as? RadiusNativeNavigationControlsView)?.sidebarLayout == true else { return bounds }
+    let padding = max(0, bounds.height - RadiusNativeNavigationChromeGeometry.buttonSize) / 2
+    return bounds.insetBy(dx: 0, dy: padding)
+  }
+
+  var visualFrame: CGRect { convert(visualBounds, to: superview) }
+
   override func layout() {
     super.layout()
-    layer?.cornerRadius = min(RadiusNativeNavigationChromeGeometry.controlCornerRadius, min(bounds.width, bounds.height) / 2)
+    let rect = visualBounds
+    let radius = min(RadiusNativeNavigationChromeGeometry.controlCornerRadius, min(rect.width, rect.height) / 2)
+    layer?.cornerRadius = radius
+    if rect.height < bounds.height {
+      let clip = (layer?.mask as? CAShapeLayer) ?? CAShapeLayer()
+      clip.frame = bounds
+      clip.path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+      layer?.mask = clip
+    } else {
+      layer?.mask = nil
+    }
   }
 
   private func reconcileCurrentPointer() {
@@ -393,10 +417,10 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     }
     if sidebarLayout {
       let side = bounds.height
-      sidebarButton.frame = CGRect(x: bounds.maxX - side, y: 0, width: side, height: side)
+      sidebarButton.frame = CGRect(x: bounds.maxX - size, y: 0, width: size, height: side)
       let showsDownloads = downloadsControlView?.isHidden == false
       let gap = RadiusNativeNavigationChromeGeometry.gap
-      let trailingWidth = showsDownloads ? side + gap + side : side
+      let trailingWidth = showsDownloads ? size + gap + side : size
       let clusterGap = showsDownloads ? gap : 2
       let availableWidth = max(0, bounds.width - trailingWidth - clusterGap)
       // At the minimum sidebar width, retain Downloads and Reload without
@@ -406,7 +430,7 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       backButton.isHidden = !navigationButtons.contains(backButton)
       forwardButton.isHidden = !navigationButtons.contains(forwardButton)
       reloadButton.isHidden = false
-      let compactSize = min(36, availableWidth / CGFloat(navigationButtons.count))
+      let compactSize = min(size, availableWidth / CGFloat(navigationButtons.count))
       downloadsControlView?.frame = CGRect(x: sidebarButton.frame.minX - gap - side, y: 0, width: side, height: side)
       for (index, button) in navigationButtons.enumerated() {
         button.frame = CGRect(x: CGFloat(index) * compactSize, y: 0, width: compactSize, height: side)
@@ -417,10 +441,10 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       reloadButton.isHidden = compactSplit
     }
     sidebarGlass.isHidden = sidebarButton.isHidden || compactSplit
-    sidebarGlass.setControlFrame(sidebarButton.frame)
+    sidebarGlass.setControlFrame(sidebarButton.visualFrame)
     sidebarGlass.setCornerRadius(RadiusNativeNavigationChromeGeometry.controlCornerRadius)
     // One material for the visible navigation cluster, never one per arrow.
-    let navigationFrames = [backButton, forwardButton, reloadButton].filter { !$0.isHidden }.map(\.frame)
+    let navigationFrames = [backButton, forwardButton, reloadButton].filter { !$0.isHidden }.map(\.visualFrame)
     navigationGlass.isHidden = navigationFrames.isEmpty
     navigationGlass.setControlFrame(navigationFrames.reduce(CGRect.null) { $0.union($1) })
     navigationGlass.setCornerRadius(min(RadiusNativeNavigationChromeGeometry.controlCornerRadius,
