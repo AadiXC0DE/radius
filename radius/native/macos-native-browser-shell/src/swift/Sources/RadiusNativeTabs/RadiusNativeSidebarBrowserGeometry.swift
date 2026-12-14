@@ -18,7 +18,7 @@ enum RadiusNativeSidebarBrowserGeometry {
 
   static func navigation(sidebarWidth: CGFloat, sidebarOnRight: Bool = false, floating: Bool = false) -> CGRect {
     let field = address(sidebarWidth: sidebarWidth, sidebarOnRight: sidebarOnRight, floating: floating)
-    return CGRect(x: field.minX, y: 12, width: field.width, height: 28)
+    return CGRect(x: field.minX, y: 8, width: field.width, height: 32)
   }
 
   static func splitToolbar(address: CGRect, close: Bool) -> RadiusNativeToolbarGeometryLayout {

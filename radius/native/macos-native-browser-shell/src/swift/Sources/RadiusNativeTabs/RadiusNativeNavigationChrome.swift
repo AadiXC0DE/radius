@@ -382,10 +382,11 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       button.frame = CGRect(x: CGFloat(index) * step, y: 0, width: size, height: size)
     }
     if sidebarLayout {
-      sidebarButton.frame = CGRect(x: bounds.maxX - size, y: 0, width: size, height: size)
+      let side = bounds.height
+      sidebarButton.frame = CGRect(x: bounds.maxX - side, y: 0, width: side, height: side)
       let showsDownloads = downloadsControlView?.isHidden == false
       let gap = RadiusNativeNavigationChromeGeometry.gap
-      let trailingWidth = showsDownloads ? size + gap + size : size
+      let trailingWidth = showsDownloads ? side + gap + side : side
       let clusterGap = showsDownloads ? gap : 2
       let availableWidth = max(0, bounds.width - trailingWidth - clusterGap)
       // At the minimum sidebar width, retain Downloads and Reload without
@@ -395,10 +396,10 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       backButton.isHidden = !navigationButtons.contains(backButton)
       forwardButton.isHidden = !navigationButtons.contains(forwardButton)
       reloadButton.isHidden = false
-      let compactSize = min(size, availableWidth / CGFloat(navigationButtons.count))
-      downloadsControlView?.frame = CGRect(x: sidebarButton.frame.minX - gap - size, y: 0, width: size, height: size)
+      let compactSize = min(36, availableWidth / CGFloat(navigationButtons.count))
+      downloadsControlView?.frame = CGRect(x: sidebarButton.frame.minX - gap - side, y: 0, width: side, height: side)
       for (index, button) in navigationButtons.enumerated() {
-        button.frame = CGRect(x: CGFloat(index) * compactSize, y: 0, width: compactSize, height: size)
+        button.frame = CGRect(x: CGFloat(index) * compactSize, y: 0, width: compactSize, height: side)
       }
     } else {
       backButton.isHidden = false
@@ -436,6 +437,7 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     defer { CATransaction.commit() }
     // Carry the entire download control, including its progress layers, with
     // the page actions while keeping the sidebar toggle stationary.
+    layer?.masksToBounds = sidebarLayout && creationTranslation != 0
     for view in pageActionViews + [navigationGlass] {
       view.layer?.transform = CATransform3DMakeTranslation(creationTranslation, 0, 0)
       if creationPageVisible { view.isHidden = true }

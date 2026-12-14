@@ -147,6 +147,7 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
   var sidebarWidth: CGFloat = 220
   var minimumWidth: CGFloat = 180
   var maximumWidth: CGFloat = 360
+  weak var navigation: RadiusNativeNavigationControlsView?
   var onResize: ((CGFloat) -> Void)?
   var onResizeEnded: (() -> Void)?
   private var dragStartX: CGFloat = 0
@@ -193,6 +194,15 @@ final class RadiusNativeSidebarResizeHandle: RadiusNativeInteractiveView {
       owner: self, userInfo: nil)
     addTrackingArea(tracking)
     trackingAreaRef = tracking
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let hit = super.hitTest(point) else { return nil }
+    // The resize target straddles the sidebar edge, including the last few
+    // points of the toolbar. Give the visible button its entire target.
+    if let navigation, let parent = navigation.superview,
+      navigation.hitTest(parent.convert(point, from: superview)) != nil { return nil }
+    return hit
   }
 
   override func mouseEntered(with event: NSEvent) {
@@ -4110,6 +4120,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     selectedTabIndicator.layer?.zPosition = 2
     selectedTabIndicator.onReveal = { [weak self] in self?.revealSelectedTab() }
 
+    sidebarResizeHandle.navigation = navigationControlsView
     sidebarResizeHandle.onResize = { [weak self] width in
       guard let self else { return }
       self.sidebarPresentationState.sidebarWidth = Double(width)
@@ -6175,9 +6186,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     navigationControlsView.presentSpaceCreation(translation: x,
       hidden: spaceCreationActive && !spaceCreationEntering, interactive: !spaceCreationActive)
     for view in [sidebarSearchContainer, sidebarCopyButton, sidebarPageButton] {
-      view.layer?.transform = CATransform3DMakeTranslation(x, 0, 0)
+      RadiusNativeSpaceAddressPart.translate(view, by: x, within: sidebarView)
     }
-    urlBarSurfaces.translateSidebarForSpaceCreation(x,
+    urlBarSurfaces.translateSidebarForSpaceCreation(x, within: sidebarView,
       interactive: abs(x) < 0.01 && !spaceCreationActive)
   }
 

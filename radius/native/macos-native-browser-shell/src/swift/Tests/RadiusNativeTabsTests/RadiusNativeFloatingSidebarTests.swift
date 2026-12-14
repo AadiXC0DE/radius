@@ -179,6 +179,31 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
+  func testCreationSwipeClipsHeaderToSidebarAndRestoresAtRest() throws {
+    for right in [false, true] {
+      try withShell(sidebarOnRight: right) { controller, _, canvas, _, _ in
+        XCTAssertTrue(controller.setSpacePresented(true))
+        let views = descendants(canvas)
+        let page = try XCTUnwrap(views.compactMap { $0 as? RadiusNativeSpacePageView }.first { $0.onCreationTranslation != nil })
+        let navigation = try XCTUnwrap(views.compactMap { $0 as? RadiusNativeNavigationControlsView }.first { $0.sidebarLayout })
+        let surface = try XCTUnwrap(views.compactMap { $0 as? RadiusNativeURLBarSurfaceView }.first { !$0.isHidden })
+        let sidebar = controller.debugSidebarFrameInRoot
+        let baseX = surface.convert(surface.bounds, to: canvas).minX
+        for x: CGFloat in [-80, -240, -40] {
+          page.onCreationTranslation?(x)
+          let mask = try XCTUnwrap(surface.layer?.mask)
+          XCTAssertEqual(baseX + x + mask.frame.minX, sidebar.minX, accuracy: 0.01)
+          XCTAssertEqual(mask.frame.width, sidebar.width)
+          XCTAssertTrue(navigation.layer?.masksToBounds == true)
+          XCTAssertFalse(surface.acceptsSpaceInput)
+        }
+        page.onCreationTranslation?(0)
+        XCTAssertNil(surface.layer?.mask)
+        XCTAssertTrue(surface.acceptsSpaceInput)
+      }
+    }
+  }
+
   func testSidebarContentSharesDockedAndFloatingGutters() throws {
     for right in [false, true] {
       for width in [180.0, 220, 360] {
