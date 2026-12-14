@@ -191,6 +191,15 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       XCTAssertTrue(buttons.allSatisfy(\.isHidden))
       XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
       XCTAssertTrue(buttons.allSatisfy { !$0.isHidden })
+      for floating in [true, false] {
+        if !floating { XCTAssertTrue(controller.requestSidebarToggleFromShortcut()) }
+        canvas.layoutSubtreeIfNeeded()
+        let center = controller.debugSidebarFrameInRoot.minY + 26
+        XCTAssertEqual(back.convert(back.bounds, to: canvas).midY, center, accuracy: 0.01)
+        for button in buttons {
+          XCTAssertEqual(button.convert(button.bounds, to: canvas).midY, center, accuracy: 0.01)
+        }
+      }
     }
   }
 
@@ -285,7 +294,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             XCTAssertEqual(field.maxX, card.maxX - (right && floating ? 6 : 8))
             if right {
               let toggle = try frame(view("radius.toolbar.toggle-sidebar"))
-              XCTAssertEqual(field.minY - toggle.maxY, 6)
+              XCTAssertEqual(field.minY - toggle.maxY, 4)
               XCTAssertEqual(canvas.bounds.maxX - field.maxX, 8)
             }
             XCTAssertEqual(try frame(view("radius.toolbar.navigate-back")).minX, field.minX)
@@ -651,7 +660,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
               let shift = frames[3].minX - originalFrames[3].minX
               XCTAssertGreaterThan(shift, 0)
               for index in 1...3 {
-                XCTAssertEqual(frames[index], originalFrames[index].offsetBy(dx: shift, dy: 0),
+                XCTAssertEqual(frames[index], originalFrames[index].offsetBy(dx: shift, dy: controller.debugSidebarFrameInRoot.minY),
                   "Only translate the navigation controls; preserve their size and spacing")
                 let point = CGPoint(x: frames[index].maxX - 1, y: frames[index].midY)
                 XCTAssertTrue(hit(canvas, at: point) === controls[index],

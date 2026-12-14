@@ -376,9 +376,9 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
       let navigation = RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: width)
       XCTAssertEqual(navigation.minX, address.minX)
       XCTAssertEqual(navigation.maxX, address.maxX)
-      XCTAssertEqual(navigation.minY, 8)
+      XCTAssertEqual(navigation.midY, 26)
       XCTAssertEqual(navigation.height, 32)
-      XCTAssertEqual(address.minY - navigation.maxY, 6)
+      XCTAssertEqual(address.minY - navigation.maxY, 4)
       let chrome = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: width)
       let metrics = RadiusNativeTabMetrics.radiusDefaults
       XCTAssertEqual(address.minX, CGFloat(metrics.normalLeftInset))
@@ -403,9 +403,9 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
             $0.accessibilityIdentifier() == "radius.toolbar.\(id)"
           } as? NSButton)
           let frame = button.convert(button.bounds, to: canvas)
-          XCTAssertEqual(frame.minY, 8, id)
+          XCTAssertEqual(frame.minY, 10, id)
           XCTAssertEqual(frame.height, 32, id)
-          XCTAssertEqual(frame.width, id == "toggle-sidebar" ? 28 : 36, id)
+          XCTAssertEqual(frame.width, 28, id)
           XCTAssertEqual((button as? RadiusNativeNavigationButton)?.visualFrame.size, CGSize(width: 28, height: 28))
           for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
             for y in [frame.minY + 1, frame.midY, frame.maxY - 1] {

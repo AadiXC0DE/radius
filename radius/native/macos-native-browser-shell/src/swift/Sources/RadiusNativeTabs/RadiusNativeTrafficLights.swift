@@ -27,7 +27,7 @@ final class RadiusNativeTrafficLights: NSObject {
   private weak var titlebarContainer: NSView?
   private var originalTitlebarHeight: CGFloat = 0
   private var originalContainerHeight: CGFloat = 0
-  private var horizontalOffset: CGFloat = 0
+  private var offset: CGPoint = .zero
   private var visible = true
   private var applying = false
   private var repairScheduled = false
@@ -70,9 +70,9 @@ final class RadiusNativeTrafficLights: NSObject {
 
   deinit { NotificationCenter.default.removeObserver(self) }
 
-  func present(in root: NSView, horizontalOffset: CGFloat, visible: Bool) {
+  func present(in root: NSView, horizontalOffset: CGFloat, verticalOffset: CGFloat = 0, visible: Bool) {
     presentingRoot = root
-    self.horizontalOffset = horizontalOffset
+    offset = CGPoint(x: horizontalOffset, y: verticalOffset)
     self.visible = visible
     applyPresentation()
   }
@@ -99,8 +99,8 @@ final class RadiusNativeTrafficLights: NSObject {
     }
     for original in originals {
       guard let parent = original.parent, original.button.superview === parent else { continue }
-      let frame = CGRect(x: horizontalOffset + 16 + CGFloat(original.index) * 23,
-        y: 26 - original.frame.height / 2,
+      let frame = CGRect(x: offset.x + 16 + CGFloat(original.index) * 23,
+        y: offset.y + 26 - original.frame.height / 2,
         width: original.frame.width, height: original.frame.height)
       let target = parent.convert(frame, from: root)
       if original.button.frame != target { original.button.frame = target }

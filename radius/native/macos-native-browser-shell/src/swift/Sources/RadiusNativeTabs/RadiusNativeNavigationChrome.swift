@@ -417,11 +417,11 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       button.frame = CGRect(x: CGFloat(index) * step, y: 0, width: size, height: size)
     }
     if sidebarLayout {
-      let side = bounds.height
-      sidebarButton.frame = CGRect(x: bounds.maxX - size, y: 0, width: size, height: side)
+      let hitHeight = bounds.height
+      sidebarButton.frame = CGRect(x: bounds.maxX - size, y: 0, width: size, height: hitHeight)
       let showsDownloads = downloadsControlView?.isHidden == false
       let gap = RadiusNativeNavigationChromeGeometry.gap
-      let trailingWidth = showsDownloads ? size + gap + side : size
+      let trailingWidth = showsDownloads ? size + gap + size : size
       let clusterGap = showsDownloads ? gap : 2
       let availableWidth = max(0, bounds.width - trailingWidth - clusterGap)
       // At the minimum sidebar width, retain Downloads and Reload without
@@ -431,11 +431,11 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       backButton.isHidden = !navigationButtons.contains(backButton)
       forwardButton.isHidden = !navigationButtons.contains(forwardButton)
       reloadButton.isHidden = false
-      // Keep the 28pt glyph backgrounds separate inside one continuous click region.
-      let buttonPitch = min(size + 8, availableWidth / CGFloat(navigationButtons.count))
-      downloadsControlView?.frame = CGRect(x: sidebarButton.frame.minX - gap - side, y: 0, width: side, height: side)
+      // Adjacent hit targets tile the same compact pill as the visible controls.
+      let buttonPitch = min(size, availableWidth / CGFloat(navigationButtons.count))
+      downloadsControlView?.frame = CGRect(x: sidebarButton.frame.minX - gap - size, y: (hitHeight - size) / 2, width: size, height: size)
       for (index, button) in navigationButtons.enumerated() {
-        button.frame = CGRect(x: CGFloat(index) * buttonPitch, y: 0, width: buttonPitch, height: side)
+        button.frame = CGRect(x: CGFloat(index) * buttonPitch, y: 0, width: buttonPitch, height: hitHeight)
       }
     } else {
       backButton.isHidden = false

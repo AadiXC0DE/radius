@@ -5399,7 +5399,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       return
     }
-    trafficLights?.present(in: rootView, horizontalOffset: state.sidebarOnRight ? 0 : sidebarView.frame.minX,
+    trafficLights?.present(in: rootView, horizontalOffset: state.sidebarOnRight ? 0 : sidebarView.frame.minX, verticalOffset: sidebarView.frame.minY,
       visible: !state.sidebarOnRight && sidebarVisuallyPresented)
   }
 
@@ -6233,7 +6233,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     floatingSidebarBackdrop.alphaValue = visible ? 1 : 0
     // Carry both ends of the navigation row with the address field throughout drawer travel.
     navigationControlsView.frame = state.pagePopup ? sidebarNavigationFrame : sidebarNavigationFrame.offsetBy(
-      dx: sidebarView.frame.minX, dy: state.sidebarOnRight ? sidebarView.frame.minY : 0)
+      dx: sidebarView.frame.minX, dy: sidebarView.frame.minY)
     sidebarCopyButton.frame = sidebarCopyFrame.offsetBy(dx: offset.x, dy: offset.y)
     urlBarSurfaces.presentSidebar(offset: offset, hidden: !visible)
     updateNativeWindowChrome()

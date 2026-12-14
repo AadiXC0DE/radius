@@ -124,11 +124,12 @@ final class RadiusNativeNavigationChromeTests: XCTestCase {
         XCTAssertTrue(downloads.superview === controls)
         XCTAssertEqual(downloads.frame.maxX + RadiusNativeNavigationChromeGeometry.gap, controls.debugSidebarFrame.minX)
         XCTAssertEqual(controls.debugSidebarFrame.maxX, controls.bounds.width)
-        XCTAssertEqual(downloads.frame.size, CGSize(width: 32, height: 32))
+        XCTAssertEqual(downloads.frame.size, CGSize(width: 28, height: 28))
         XCTAssertEqual(downloads.frame.midY, controls.debugSidebarFrame.midY)
         let actions = controls.debugVisiblePageActionFrames
         XCTAssertFalse(actions.isEmpty, "Reload must remain available")
         XCTAssertEqual(actions[0].minX, 0)
+        XCTAssertEqual(actions.last?.maxX, 84)
         XCTAssertLessThanOrEqual(actions.last!.maxX + RadiusNativeNavigationChromeGeometry.gap, downloads.frame.minX)
         XCTAssertLessThanOrEqual(actions.last!.maxX, controls.bounds.width)
         for action in actions { XCTAssertGreaterThanOrEqual(action.width, 18) }

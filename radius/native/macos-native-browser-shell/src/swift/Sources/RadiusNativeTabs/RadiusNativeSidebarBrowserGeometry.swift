@@ -23,7 +23,7 @@ enum RadiusNativeSidebarBrowserGeometry {
     // center the navigation row on the native buttons' 26pt centerline.
     let withLights = hasWindowButtons && !sidebarOnRight
     let left = withLights ? 82 : field.minX
-    return CGRect(x: left, y: withLights ? 10 : 8, width: max(0, field.maxX - left), height: 32)
+    return CGRect(x: left, y: 10, width: max(0, field.maxX - left), height: 32)
   }
 
   static func splitToolbar(address: CGRect, close: Bool) -> RadiusNativeToolbarGeometryLayout {
