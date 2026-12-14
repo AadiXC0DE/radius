@@ -1,3 +1,4 @@
+import { verticalSplitNeighbor } from '../lib/split-pane-layout'
 import { adjacentSplitPane } from '@shared/tabs/adjacent-split-pane'
 import { rendererChatRuntimeService } from '@renderer/features/chat/host/renderer-chat-runtime-service'
 import { rendererContentFullscreenStore } from '@renderer/features/native-shell/renderer-content-fullscreen-store'
@@ -37,6 +38,8 @@ import type {
   WorkspaceSplitOutcome,
   WorkspaceSnapshot,
 } from '../workspace/tab-workspace-model'
+
+export type SplitPaneFocusDirection = 'previous' | 'next' | 'up' | 'down'
 
 export type RendererSplitRevisionOptions = {
   expectedLayoutRevision?: number
@@ -628,7 +631,7 @@ export class RendererTabSplitService {
     return await binding.closeTab(tabId, nativeSnapshot.layoutRevision)
   }
 
-  readonly focusAdjacentSplitPane = async (direction: 'previous' | 'next'): Promise<void> => {
+  readonly focusAdjacentSplitPane = async (direction: SplitPaneFocusDirection): Promise<void> => {
     const binding = this.binding
     if (!binding || !this.owner) return
     // Main registration is not the only entry point: pages can forward keys
@@ -637,14 +640,23 @@ export class RendererTabSplitService {
     if (rendererContentFullscreenStore.getSnapshot()) return
     // Resolve on every key press, not from a React render closure: repeated
     // commands can arrive before the previous activation has rendered.
-    const snapshot = binding.workspaceModel.getLatest()
-    if (snapshot.activeTabId === null) return
-    const slot = findSlotContainingTab(snapshot.splits, snapshot.activeTabId)
-    if (!slot || slot.id !== snapshot.splits.activeSlotId) return
-    // Native tree order is left-to-right, then top-to-bottom for nested splits.
-    // Never use tab-strip order or leave the current split at either edge.
-    const target = adjacentSplitPane(flattenLeaves(slot.root), snapshot.activeTabId, direction === 'previous' ? -1 : 1)
+    const client = isMainOwnedWindow() ? getMainWindowClient() : null
+    const model = client?.getSnapshot().model
+    const snapshot = model ?? binding.workspaceModel.getLatest()
+    const layout = 'layout' in snapshot ? snapshot.layout : snapshot.splits
+    const activeTabId = snapshot.activeTabId
+    if (activeTabId === null) return
+    const slot = layout.slots.find(slot => slot.id === layout.activeSlotId)
+    if (!slot) return
+    const target = direction === 'up' || direction === 'down'
+      ? verticalSplitNeighbor(slot.root, activeTabId, direction)
+      : adjacentSplitPane(flattenLeaves(slot.root), activeTabId, direction === 'previous' ? -1 : 1)
     if (!target) return
+    if (client && model) {
+      await client.execute({ type: 'select', target: { kind: 'tab', tabId: target.tabId, cellId: target.id },
+        expectedRevision: model.revision })
+      return
+    }
     await this.focusSplitCell(target.id)
   }
 

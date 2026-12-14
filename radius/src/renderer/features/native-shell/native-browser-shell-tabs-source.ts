@@ -26,6 +26,7 @@ import type {
   WorkspaceSnapshot,
 } from '@renderer/features/tabs/workspace/tab-workspace-model'
 import type {
+  SplitPaneFocusDirection,
   RendererSeparateTabOptions,
   RendererSplitRevisionOptions,
   RendererSplitTabWithNewTabOptions,
@@ -140,7 +141,7 @@ export interface NativeBrowserShellTabsSourceSnapshot {
   ) => Promise<MoveTabToSidebarSlotResult | null>
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
   focusSplitCell: (cellId: string) => Promise<void>
-  focusAdjacentSplitPane: (direction: 'previous' | 'next') => Promise<void>
+  focusAdjacentSplitPane: (direction: SplitPaneFocusDirection) => Promise<void>
   closeSplitCell: (cellId: string) => Promise<ElectronWebContentsCloseResult>
   setSplitSizes: (splitId: string, sizes: readonly number[]) => ReturnType<
     TabWorkspaceModel['setSplitSizes']
