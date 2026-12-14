@@ -1604,6 +1604,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
         ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
     }
     siteOfferIcon.isHidden = site == nil
+    if session?.activeSite == nil || currentAccessibilityAppearance.reduceMotion {
+      actionsBadge.stopSiteActivation()
+    }
     actionsBadge.update(title: session?.activeSite?.name ?? session?.scope?.label ?? "Actions", accent: panelAccent,
       accessibility: currentAccessibilityAppearance)
   }
@@ -2018,6 +2021,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       self.session = session
       setEditorValue(session.displayValue, selection: NSRange(location: 0, length: 0))
       render(selectInitialText: false)
+      if !currentAccessibilityAppearance.reduceMotion { actionsBadge.animateSiteActivation() }
       onInput?(event)
       return true
     }

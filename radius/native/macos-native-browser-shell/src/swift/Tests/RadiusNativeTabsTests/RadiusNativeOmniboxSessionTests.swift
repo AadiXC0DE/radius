@@ -24,6 +24,10 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
       let editor = RadiusNativeOmniboxEditorView(frame: .zero)
       editor.commandPalette = palette
       window.contentView?.addSubview(editor)
+      // AppKit attaches the backing layer tree when the window is ordered.
+      window.setFrameOrigin(NSPoint(x: -2000, y: -2000))
+      window.orderBack(nil)
+      window.displayIfNeeded()
       let wiki = RadiusAddressFieldSite(id: "wiki", name: "Wikipedia", keywords: ["wikipedia", "wikipedia.org"],
         color: "#445566", recent: [])
       var response: RadiusNativeOmniboxResponse?
@@ -48,6 +52,13 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
       editor.layoutSubtreeIfNeeded()
       let badge = try XCTUnwrap(descendants(editor).compactMap { $0 as? RadiusNativeOmniboxActionsBadge }.first)
       XCTAssertFalse(badge.isHiddenOrHasHiddenAncestor)
+      let hop = badge.layer?.animation(forKey: "siteActivation") as? CAKeyframeAnimation
+      if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        XCTAssertNil(hop)
+      } else {
+        XCTAssertTrue(try XCTUnwrap(hop).isAdditive)
+        XCTAssertEqual(hop?.values?.last as? Int, 0)
+      }
       XCTAssertTrue(offer.isHidden)
       XCTAssertEqual((window.firstResponder as? NSTextView)?.string, "")
       XCTAssertEqual(badge.accessibilityLabel(), "Wikipedia mode")
@@ -55,7 +66,7 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
       XCTAssertNil(response)
       XCTAssertEqual(editor.debugTextValue, "")
       XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
-      editor.debugReplaceText("Ada Lovelace")
+      fieldEditor.insertText("Ada Lovelace", replacementRange: fieldEditor.selectedRange())
       XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.insertNewline(_:))))
       XCTAssertEqual(response?.siteId, "wiki")
       XCTAssertEqual(response?.value, "Ada Lovelace")
