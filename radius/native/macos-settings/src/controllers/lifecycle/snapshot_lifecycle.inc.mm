@@ -238,7 +238,9 @@
     [self applyAppearanceFromSnapshot];
     [self rebuildToolbar];
     NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"account");
-    if (retainShortcuts) {
+    if (pane[@"siteSearch"] && self.searchSitesView.superview && [self.searchSitesView.catalog[@"profileId"] isEqual:pane[@"siteSearch"][@"profileId"]]) {
+      [self.searchSitesView updateCatalog:pane[@"siteSearch"]];
+    } else if (retainShortcuts) {
       // Background settings/auth refreshes must not tear down the live filter.
     } else if (retainAppIcons) {
       self.appIconPicker.options=nextIcons;
