@@ -1,5 +1,5 @@
 import { DEFAULT_APP_ICON_ID, normalizeAppIconId, type AppIconId } from '@shared/settings/app-icons'
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
 
 import { app } from 'electron'
@@ -13,6 +13,7 @@ import {
 import type {
   BookmarkBarVisibilityPreference,
   ChatEnterDuringTurnPreference,
+  LocalePreference,
   PreferredEditor,
   TabLayoutPreference,
   ThemePreference,
@@ -24,6 +25,7 @@ import {
   type AgentHarnessModelCatalogsByProvider,
 } from '@shared/agent-runtime/harness-model-catalog'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
+import { radiusReleaseKitProduct } from '@main/lib/updates/release-kit-product'
 import { getRadiusConfig } from './radius-config'
 import { preferenceConfigPath, RUNTIME_PREFERENCE_KEYS } from './radius-config-file'
 import { mergeModelFavorites, parseModelFavorites } from '@shared/chat/model-favorites'
@@ -36,6 +38,7 @@ import {
 export type NativeSettingsPreferences = {
   chatModelFavorites: Record<string, boolean>
   appIcon: AppIconId
+  language: LocalePreference
   themePreference: ThemePreference
   tabLayout: TabLayoutPreference
   devToolsMode: 'inline' | 'popout'
@@ -45,7 +48,6 @@ export type NativeSettingsPreferences = {
   keepMacAwake: boolean
   warnBeforeQuitting: boolean
   spaceSwipeHaptics: boolean
-  animatePaneInsertion: boolean
   stackSplitTabFavicons: boolean
   fitPdfsInSplitView: boolean
   updateAutomatically: boolean
@@ -122,8 +124,9 @@ function parsePreferredEditor(value: unknown): PreferredEditor {
     : DEFAULT_PREFERRED_EDITOR
 }
 
+// Without the product's channels only stable and nightly would survive a save.
 function parseUpdateChannel(value: unknown): DesktopUpdateChannel {
-  return normalizeReleaseKitSelectableUpdateChannel(value)
+  return normalizeReleaseKitSelectableUpdateChannel(value, { appConfig: radiusReleaseKitProduct.appConfig })
 }
 
 function parseStringRecord(value: unknown): Record<string, string> {
@@ -140,6 +143,7 @@ function parseStringRecord(value: unknown): Record<string, string> {
 const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   chatModelFavorites: {},
   appIcon: DEFAULT_APP_ICON_ID,
+  language: 'en',
   themePreference: 'system',
   tabLayout: 'sidebar',
   devToolsMode: 'inline',
@@ -149,7 +153,6 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   keepMacAwake: false,
   warnBeforeQuitting: true,
   spaceSwipeHaptics: true,
-  animatePaneInsertion: true,
   stackSplitTabFavicons: false,
   fitPdfsInSplitView: true,
   updateAutomatically: false,
@@ -196,6 +199,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
   return {
     chatModelFavorites: parseModelFavorites(next.chatModelFavorites),
     appIcon: normalizeAppIconId(next.appIcon),
+    language: next.language === 'zh-CN' || next.language === 'system' ? next.language : 'en',
     themePreference: parseThemePreference(input?.themePreference ?? next.themePreference ?? 'system'),
     tabLayout: parseTabLayoutPreference(input?.tabLayout ?? next.tabLayout),
     devToolsMode: next.devToolsMode === 'popout' ? 'popout' : 'inline',
@@ -207,7 +211,6 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     keepMacAwake: next.keepMacAwake === true,
     warnBeforeQuitting: next.warnBeforeQuitting !== false,
     spaceSwipeHaptics: next.spaceSwipeHaptics !== false,
-    animatePaneInsertion: next.animatePaneInsertion !== false,
     stackSplitTabFavicons: next.stackSplitTabFavicons === true,
     fitPdfsInSplitView: next.fitPdfsInSplitView !== false,
     updateAutomatically: next.updateAutomatically === true,
@@ -251,20 +254,56 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
   }
 }
 
-export function getNativeSettingsPreferences(): NativeSettingsPreferences {
-  return sanitizePreferences(getNativeSettingsPreferenceOverrides())
+let cachedRuntimePrefs: { path: string; signature: string; values: Record<string, unknown> } | null = null
+let cachedPreferences: {
+  config: ReturnType<ReturnType<typeof getRadiusConfig>['read']>
+  runtimePath: string
+  runtimeSignature: string
+  value: NativeSettingsPreferences
+} | null = null
+
+function readRuntimePreferencesCached(): { path: string; signature: string; values: Record<string, unknown> } {
+  const path = getPreferencesPath()
+  try {
+    const stat = existsSync(path) ? statSync(path) : null
+    const signature = stat ? `${stat.mtimeMs}:${stat.size}:${stat.ino}` : 'missing'
+    if (cachedRuntimePrefs && cachedRuntimePrefs.path === path && cachedRuntimePrefs.signature === signature) {
+      return cachedRuntimePrefs
+    }
+    const values: Record<string, unknown> = {}
+    if (stat) {
+      const runtime = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+      for (const key of RUNTIME_PREFERENCE_KEYS) if (Object.hasOwn(runtime, key)) values[key] = runtime[key]
+    }
+    cachedRuntimePrefs = { path, signature, values }
+    return cachedRuntimePrefs
+  } catch {
+    /* Runtime caches are expendable; user preferences are not. */
+    return { path, signature: 'error', values: {} }
+  }
 }
 
-export function getNativeSettingsPreferenceOverrides(): Partial<NativeSettingsPreferences> {
+export function getNativeSettingsPreferences(): NativeSettingsPreferences {
   const config = getRadiusConfig().read()
-  const result: Record<string, unknown> = {}
-  try {
-    const path = getPreferencesPath()
-    if (existsSync(path)) {
-      const runtime = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
-      for (const key of RUNTIME_PREFERENCE_KEYS) if (Object.hasOwn(runtime, key)) result[key] = runtime[key]
-    }
-  } catch { /* Runtime caches are expendable; user preferences are not. */ }
+  const runtime = readRuntimePreferencesCached()
+  if (
+    cachedPreferences
+    && cachedPreferences.config === config
+    && cachedPreferences.runtimePath === runtime.path
+    && cachedPreferences.runtimeSignature === runtime.signature
+  ) {
+    return cachedPreferences.value
+  }
+  const value = sanitizePreferences(buildPreferenceOverrides(config, runtime.values))
+  cachedPreferences = { config, runtimePath: runtime.path, runtimeSignature: runtime.signature, value }
+  return value
+}
+
+function buildPreferenceOverrides(
+  config: ReturnType<ReturnType<typeof getRadiusConfig>['read']>,
+  runtimeValues: Record<string, unknown>,
+): Partial<NativeSettingsPreferences> {
+  const result: Record<string, unknown> = { ...runtimeValues }
   for (const key of Object.keys(DEFAULT_SETTINGS_PREFERENCES)) {
     if (RUNTIME_PREFERENCE_KEYS.has(key)) continue
     const [section, name] = preferenceConfigPath(key)
@@ -272,6 +311,12 @@ export function getNativeSettingsPreferenceOverrides(): Partial<NativeSettingsPr
     if (values && Object.hasOwn(values, name)) result[key] = values[name]
   }
   return result as Partial<NativeSettingsPreferences>
+}
+
+export function getNativeSettingsPreferenceOverrides(): Partial<NativeSettingsPreferences> {
+  const config = getRadiusConfig().read()
+  const runtime = readRuntimePreferencesCached()
+  return buildPreferenceOverrides(config, runtime.values)
 }
 
 export function updateNativeSettingsPreferences(
@@ -294,5 +339,7 @@ export function updateNativeSettingsPreferences(
       Object.entries(next).filter(([key]) => RUNTIME_PREFERENCE_KEYS.has(key)),
     ), { space: 2, trailingNewline: false })
   }
+  cachedRuntimePrefs = null
+  cachedPreferences = null
   return next
 }

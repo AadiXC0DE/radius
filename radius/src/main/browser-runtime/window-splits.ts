@@ -1,7 +1,9 @@
+import { splitPaneFocusTarget } from '@shared/tabs/split-pane-layout'
 import { randomUUID } from 'node:crypto'
 import type { BrowserTabLayoutNode, BrowserWindowCommand, BrowserWindowModel } from '@inspector/browser-runtime'
 import type { SplitWithTabMenuShowRequest, SplitWithTabMenuShowResponse } from '@shared/split-with-tab/contracts'
 import { buildSplitWithTabMenuCommands, buildSplitWithTabMenuEntries } from '@shared/split-with-tab/menu'
+import { MAX_SPLIT_URL_LENGTH } from '@shared/internal-pages/urls'
 import { nativeProductGroups } from './tab-creation-policy'
 import { captureWindowSplitPlaceholder } from './window-split-placeholder'
 
@@ -30,6 +32,7 @@ function splitPolicyIdentity(model: BrowserWindowModel): string {
 
 /** Window-owned picker and Radius policy. Layout calculations remain native. */
 export class WindowSplitService {
+  private focusQueue: Promise<void> = Promise.resolve()
   private disposed = false
   private prompt: { id: string; off: () => void } | null = null
   constructor(private readonly port: WindowSplitPort) {}
@@ -72,6 +75,20 @@ export class WindowSplitService {
   }
 
   async execute(command: string, argument: unknown): Promise<unknown> {
+    if (command === 'focus-adjacent') {
+      if (argument !== 'previous' && argument !== 'next' && argument !== 'up' && argument !== 'down') throw Error('Invalid pane focus direction')
+      const authorized = this.port.authorize()
+      const move = this.focusQueue.then(async () => {
+        if (this.disposed || !authorized()) throw Error('Split commands are not authorized')
+        const { layout, activeTabId, revision } = this.port.read()
+        const slot = layout.slots.find(slot => slot.id === layout.activeSlotId)
+        const target = slot && splitPaneFocusTarget(slot.root, activeTabId, argument)
+        if (target) await this.port.execute({ type: 'select', target: { kind: 'tab', tabId: target.tabId, cellId: target.id }, expectedRevision: revision })
+      })
+      // A rejected selection is reported to its caller without blocking later keys.
+      this.focusQueue = move.catch(() => {})
+      return move
+    }
     const { value, model, tabId, tab, cells, authorized } = this.target(command, argument)
     if (command === 'show') {
       const rect = value.anchorRect as Record<string, unknown> | undefined
@@ -148,14 +165,14 @@ export class WindowSplitService {
     }
     if (command === 'move') return this.port.execute({ type: 'split-command', command: { ...fence, type: 'move', direction: direction as 'left' | 'right' } })
     if (command === 'open-url') {
-      if (typeof value.url !== 'string' || !value.url || value.url.length > 16384) throw Error('Invalid split URL')
+      if (typeof value.url !== 'string' || !value.url || value.url.length > MAX_SPLIT_URL_LENGTH) throw Error('Invalid split URL')
       if (!this.port.openUrl) throw Error('The window split creation policy is unavailable')
       return this.port.openUrl({ model, tabId, direction, url: value.url, tabExtras: value.tabExtras,
         ...size, ...(value.activeTab === undefined ? {} : { activeTab: value.activeTab as 'anchor' | 'created' }),
         authorized: () => !this.disposed && authorized() })
     }
     if (command === 'open') {
-      if (value.url !== undefined && (typeof value.url !== 'string' || !value.url || value.url.length > 16384)) throw Error('Invalid split URL')
+      if (value.url !== undefined && (typeof value.url !== 'string' || !value.url || value.url.length > MAX_SPLIT_URL_LENGTH)) throw Error('Invalid split URL')
       // The main creation policy seeds workspace metadata; clients cannot pass
       // preloads, partitions, replacement layouts or arbitrary tab metadata.
       return this.port.execute({ type: 'open', ...(value.url === undefined ? {} : { url: value.url as string }),
