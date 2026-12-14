@@ -84,7 +84,7 @@ final class RadiusNativeTrafficLights: NSObject {
     refreshWindowButtons()
     observeGeometry(in: root)
     // macOS 26 can reset titlebar geometry when visibility changes. Apply it
-    // before positioning, then keep enough titlebar height for the 26pt center.
+    // before positioning, then keep enough titlebar height for the sidebar controls.
     for original in originals where original.button.isHidden != !visible { original.button.isHidden = !visible }
     // Preserve any extra space AppKit needs for a sharing/accessory indicator.
     // Only enforce our minimum, including after AppKit removes that accessory.
@@ -100,7 +100,7 @@ final class RadiusNativeTrafficLights: NSObject {
     for original in originals {
       guard let parent = original.parent, original.button.superview === parent else { continue }
       let frame = CGRect(x: offset.x + 16 + CGFloat(original.index) * 23,
-        y: offset.y + 26 - original.frame.height / 2,
+        y: offset.y + RadiusNativeSidebarBrowserGeometry.navigationCenterY - original.frame.height / 2,
         width: original.frame.width, height: original.frame.height)
       let target = parent.convert(frame, from: root)
       if original.button.frame != target { original.button.frame = target }

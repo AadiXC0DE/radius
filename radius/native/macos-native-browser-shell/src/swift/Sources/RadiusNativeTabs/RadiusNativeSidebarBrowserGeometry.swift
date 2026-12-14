@@ -3,6 +3,7 @@ import CoreGraphics
 /// Sidebar-first browser presentation. Committed tabs and viewports remain
 /// engine-owned; this contract supplies only native chrome rectangles.
 enum RadiusNativeSidebarBrowserGeometry {
+  static let navigationCenterY: CGFloat = 24
   static let headerHeight: CGFloat = 88
   static let footerHeight: CGFloat = 44
 
@@ -19,11 +20,11 @@ enum RadiusNativeSidebarBrowserGeometry {
   static func navigation(sidebarWidth: CGFloat, sidebarOnRight: Bool = false, floating: Bool = false,
     hasWindowButtons: Bool = false) -> CGRect {
     let field = address(sidebarWidth: sidebarWidth, sidebarOnRight: sidebarOnRight, floating: floating)
-    // The left titlebar buttons end at 76pt. Leave a gap before Back and
-    // center the navigation row on the native buttons' 26pt centerline.
+    // The left titlebar buttons end at 76pt. Leave a gap before Back.
     let withLights = hasWindowButtons && !sidebarOnRight
     let left = withLights ? 82 : field.minX
-    return CGRect(x: left, y: 10, width: max(0, field.maxX - left), height: 32)
+    let height: CGFloat = 32
+    return CGRect(x: left, y: navigationCenterY - height / 2, width: max(0, field.maxX - left), height: height)
   }
 
   static func splitToolbar(address: CGRect, close: Bool) -> RadiusNativeToolbarGeometryLayout {

@@ -29,7 +29,7 @@ final class RadiusNativeWindowChromeTests: XCTestCase {
     for (index, button) in buttons.enumerated() {
       XCTAssertTrue(button.superview === frame)
       XCTAssertEqual(button.convert(button.bounds, to: content).minX, 16 + CGFloat(index) * 23, accuracy: 0.001)
-      XCTAssertEqual(button.convert(button.bounds, to: content).midY, 26, accuracy: 0.001)
+      XCTAssertEqual(button.convert(button.bounds, to: content).midY, 24, accuracy: 0.001)
     }
     XCTAssertEqual(frame.frame, originalFrame, "Never shrink the window frame into a titlebar")
     XCTAssertEqual(content.frame, originalContent)
@@ -168,7 +168,7 @@ final class RadiusNativeWindowChromeTests: XCTestCase {
     XCTAssertTrue(close.superview === titlebar)
     lights.present(in: second, horizontalOffset: 0, visible: true)
     lights.restore(from: first)
-    XCTAssertEqual(close.convert(close.bounds, to: second).midY, 26, accuracy: 0.001, "Outgoing space teardown must not reposition the active window buttons")
+    XCTAssertEqual(close.convert(close.bounds, to: second).midY, 24, accuracy: 0.001, "Outgoing space teardown must not reposition the active window buttons")
     XCTAssertTrue(window.standardWindowButton(.closeButton) === close)
     lights.restore(from: second)
     XCTAssertTrue(close.superview === titlebar)
@@ -257,7 +257,7 @@ final class RadiusNativeWindowChromeTests: XCTestCase {
     for (index, type) in types.enumerated() {
       let button = try XCTUnwrap(window.standardWindowButton(type))
       XCTAssertEqual(button.convert(button.bounds, to: second).minX, -24 + CGFloat(index) * 23, accuracy: 0.001)
-      XCTAssertEqual(button.convert(button.bounds, to: second).midY, 26, accuracy: 0.001)
+      XCTAssertEqual(button.convert(button.bounds, to: second).midY, 24, accuracy: 0.001)
       XCTAssertTrue(button.isHidden, "A system update must preserve the collapsed sidebar's visibility")
       XCTAssertTrue(button.superview === parent)
     }

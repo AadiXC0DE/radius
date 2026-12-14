@@ -194,7 +194,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       for floating in [true, false] {
         if !floating { XCTAssertTrue(controller.requestSidebarToggleFromShortcut()) }
         canvas.layoutSubtreeIfNeeded()
-        let center = controller.debugSidebarFrameInRoot.minY + 26
+        let center = controller.debugSidebarFrameInRoot.minY + 24
         XCTAssertEqual(back.convert(back.bounds, to: canvas).midY, center, accuracy: 0.01)
         for button in buttons {
           XCTAssertEqual(button.convert(button.bounds, to: canvas).midY, center, accuracy: 0.01)
@@ -294,7 +294,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             XCTAssertEqual(field.maxX, card.maxX - (right && floating ? 6 : 8))
             if right {
               let toggle = try frame(view("radius.toolbar.toggle-sidebar"))
-              XCTAssertEqual(field.minY - toggle.maxY, 4)
+              XCTAssertEqual(field.minY - toggle.maxY, 6)
               XCTAssertEqual(canvas.bounds.maxX - field.maxX, 8)
             }
             XCTAssertEqual(try frame(view("radius.toolbar.navigate-back")).minX, field.minX)
@@ -805,7 +805,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             let sidebarY = controller.debugSidebarFrameInRoot.minY
             XCTAssertTrue((0...6).contains(sidebarY))
             for button in buttons {
-              XCTAssertEqual(button.convert(button.bounds, to: canvas).midY, sidebarY + 26, accuracy: 0.01)
+              XCTAssertEqual(button.convert(button.bounds, to: canvas).midY, sidebarY + 24, accuracy: 0.01)
             }
           }
         }
