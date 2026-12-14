@@ -1,0 +1,4 @@
+{
+  "$comment": "GitHub logins whose PRs get the `quality` label: authors with a history of quality submissions. Case-insensitive. Maintainers add or remove people by PR.",
+  "authors": []
+}

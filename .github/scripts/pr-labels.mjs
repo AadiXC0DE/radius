@@ -18,6 +18,7 @@ export const LABELS = {
   'size/L': { color: 'ff823f', description: '250-999 lines changed' },
   'size/XL': { color: 'd73a4a', description: '1000+ lines changed' },
   'first-pr': { color: 'ff69b4', description: 'Author has no merged PR here yet. Review these first.' },
+  quality: { color: '0e8a16', description: 'Author has a history of quality submissions (.github/quality-authors.json)' },
   'needs-maintainer': { color: '1d76db', description: 'Waiting on a maintainer review' },
   'waiting-on-author': { color: 'c5def5', description: 'Changes requested; waiting on the author' },
   'area/chat': { color: 'bfd4f2', description: 'Chat runtime, agents, and providers' },
@@ -73,6 +74,10 @@ export const AREAS = {
 // Lockfiles and snapshots would otherwise make dependency bumps look XL.
 const IGNORED_FOR_SIZE = [/(^|\/)pnpm-lock\.yaml$/, /\.snap$/]
 
+// Maintainers hand-pick these authors; edit .github/quality-authors.json to add or remove one.
+// The sweep removes the label from open PRs once an author leaves the list.
+export const QUALITY_AUTHORS = JSON.parse(readFileSync(new URL('../quality-authors.json', import.meta.url), 'utf8')).authors
+
 const FIRST_PR_ASSOCIATIONS = new Set(['FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'NONE'])
 
 // ---------------------------------------------------------------------------
@@ -123,12 +128,18 @@ export function statusLabel({ draft, headSha, reviews }) {
   return blocked ? 'waiting-on-author' : 'needs-maintainer'
 }
 
+export function isQualityAuthor(login, qualityAuthors = QUALITY_AUTHORS) {
+  const needle = String(login ?? '').toLowerCase()
+  return needle !== '' && qualityAuthors.some((a) => a.toLowerCase() === needle)
+}
+
 /** Labels this script owns on a PR; everything else is left alone. */
-export function desiredLabels({ pr, files, reviews }) {
+export function desiredLabels({ pr, files, reviews, qualityAuthors = QUALITY_AUTHORS }) {
   const labels = [sizeLabel(files), ...areaLabels(files.map((f) => f.filename))]
   if (isFirstPr({ authorAssociation: pr.author_association, userType: pr.user?.type, login: pr.user?.login })) {
     labels.push('first-pr')
   }
+  if (isQualityAuthor(pr.user?.login, qualityAuthors)) labels.push('quality')
   const status = statusLabel({ draft: pr.draft, headSha: pr.head.sha, reviews })
   if (status) labels.push(status)
   return labels
