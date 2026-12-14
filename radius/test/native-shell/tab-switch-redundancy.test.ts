@@ -55,6 +55,15 @@ test('unavailable native tokens never suppress reads', () => {
   f.session.dispose()
 })
 
+test('explicit synchronization reads authoritative state before queued invalidations', () => {
+  const f = fixture()
+  f.patch({ states: [{ id: 1, title: 'Before notification' }] }, '1')
+  assert.equal(f.session.synchronize().model.states[0].title, 'Before notification')
+  assert.equal(f.reads(), 2)
+  f.notify(); assert.equal(f.reads(), 2)
+  f.session.dispose()
+})
+
 test('a failed clone does not consume an observation token', () => {
   const f = fixture()
   f.patch({ states: [{ id: 1, title: 'Retry' }] }, 'retry')

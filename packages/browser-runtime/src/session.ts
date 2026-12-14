@@ -76,6 +76,7 @@ export class BrowserWindowSession {
   private delivering = false
   private refreshing = false
   private refreshAgain = false
+  private forceRefresh = false
   private observationToken: string | undefined
 
   constructor(private readonly driver: BrowserWindowDriver,
@@ -91,7 +92,7 @@ export class BrowserWindowSession {
     try {
       // Register before reading. Both calls execute on Electron's main loop;
       // no renderer handshake can interleave a lost initial native mutation.
-      const release = this.driver.observe(this.refresh, () => this.dispose())
+      const release = this.driver.observe(() => this.refresh(), () => this.dispose())
       if (this.status !== 'running') { release(); throw Error('Window closed during startup') }
       this.release = release
       this.refresh()
@@ -108,7 +109,7 @@ export class BrowserWindowSession {
    * targeted native primitives and do not serialize the window through here. */
   synchronize(): BrowserWindowSnapshot {
     this.getSnapshot()
-    this.refresh()
+    this.refresh(true)
     return this.getSnapshot()
   }
 
@@ -131,7 +132,7 @@ export class BrowserWindowSession {
           () => this.status === 'running' && authorized())
       : await this.driver.execute(command)
     // Disposal is not cancellation of an operation that already reached native.
-    if (this.status === 'running') this.refresh()
+    if (this.status === 'running') this.refresh(true)
     return result
   }
 
@@ -147,15 +148,21 @@ export class BrowserWindowSession {
     try { this.capabilities.dispose() } catch (error) { this.reportError(error) }
   }
 
-  private readonly refresh = (): void => {
+  private readonly refresh = (force = false): void => {
     if (this.status !== 'running') return
+    this.forceRefresh ||= force
     if (this.refreshing) { this.refreshAgain = true; return }
     this.refreshing = true
     try {
       do {
         this.refreshAgain = false
+        const forceRead = this.forceRefresh
+        this.forceRefresh = false
         const token = this.driver.observationToken?.()
-        if (this.snapshot && token !== undefined && token === this.observationToken) continue
+        // Explicit command completion/synchronization retains the immediate
+        // authoritative read, even before queued native observers run. Only
+        // unchanged observer echoes may take the token shortcut.
+        if (!forceRead && this.snapshot && token !== undefined && token === this.observationToken) continue
         const observed = this.driver.read()
         if (this.status !== 'running') return
         const previous = this.snapshot
