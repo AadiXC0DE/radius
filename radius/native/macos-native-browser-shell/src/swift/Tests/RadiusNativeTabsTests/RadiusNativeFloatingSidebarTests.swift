@@ -179,6 +179,31 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
+  func testChangingSidebarSideCrossfadesTheBrowserAndCommitsGeometryImmediately() throws {
+    try withShell { controller, _, canvas, geometry, _ in
+      let left = controller.state
+      let right = RadiusNativeBrowserShellState(shellId: left.shellId, sidebarOnRight: true,
+        activeTabId: left.activeTabId, sidebarWidth: left.sidebarWidth,
+        singlePaneLayout: left.singlePaneLayout, tabs: left.tabs)
+      controller.debugSetReducedMotion(false)
+      for next in [right, left] {
+        controller.update(state: next)
+        let transition = try XCTUnwrap(canvas.layer?.animation(forKey: kCATransition) as? CATransition)
+        XCTAssertEqual(transition.type, .fade)
+        XCTAssertEqual(transition.duration, RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000)
+        let sidebar = controller.debugSidebarFrameInRoot
+        let card = try XCTUnwrap(geometry()?.browserCardFrame?.cgRect)
+        XCTAssertTrue(next.sidebarOnRight ? sidebar.minX >= card.maxX : sidebar.maxX <= card.minX)
+      }
+      canvas.layer?.removeAnimation(forKey: kCATransition)
+      controller.update(state: left)
+      XCTAssertNil(canvas.layer?.animation(forKey: kCATransition))
+      controller.debugSetReducedMotion(true)
+      controller.update(state: right)
+      XCTAssertNil(canvas.layer?.animation(forKey: kCATransition))
+    }
+  }
+
   func testCreationSwipeClipsHeaderToSidebarAndRestoresAtRest() throws {
     for right in [false, true] {
       try withShell(sidebarOnRight: right) { controller, window, canvas, geometry, _ in

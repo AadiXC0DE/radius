@@ -4399,6 +4399,18 @@ final class RadiusNativeBrowserShellController: NSObject {
   func update(state: RadiusNativeBrowserShellState, animated: Bool = true) {
     guard isAttached else { return }
     let sideChanged = state.sidebarOnRight != self.state.sidebarOnRight
+    if sideChanged, animated, !reducedMotion, isSpacePresented, sidebarPresented,
+      !self.state.contentFullscreen, !state.contentFullscreen, !state.pagePopup,
+      let canvas = parentWindow?.contentView {
+      // The sidebar, retained Space rows and Chromium panes are siblings.
+      // Transition their common surface while committing the new layout once.
+      canvas.wantsLayer = true
+      let transition = CATransition()
+      transition.type = .fade
+      transition.duration = RadiusNativeMotionConfiguration.interactionDurationMilliseconds / 1_000
+      transition.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      canvas.layer?.add(transition, forKey: kCATransition)
+    }
     if state.activeTabId != self.state.activeTabId || state.shellId != self.state.shellId {
       selectedTabRevealScroll.cancel()
     }
