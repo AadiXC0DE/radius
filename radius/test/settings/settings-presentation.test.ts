@@ -36,6 +36,9 @@ test('sidebar exposes task pages and legacy visual links reach Appearance', () =
   assert.equal(normalizeSettingsSection('layout'), 'appearance')
   assert.equal(normalizeSettingsSection('advanced'), 'advanced')
   assert.equal(normalizeSettingsSection(), 'general')
+  assert.equal(normalizeSettingsSection('field'), 'command-palette')
+  assert.equal(normalizeSettingsSection('search-sites'), 'command-palette')
+  assert.equal(SETTINGS_NATIVE_TOOLBAR_ITEMS.find(item => item.paneId === 'command-palette')?.label, 'Field')
   assert.equal(getSettingsGroupForSection('search-sites'), 'command-palette')
   assert.equal(getNativeToolbarItemIdForSection('search-sites'), 'command-palette')
   assert.deepEqual(SETTINGS_NATIVE_TOOLBAR_ITEMS.map(item => item.paneId), [

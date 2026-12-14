@@ -40,6 +40,7 @@ import {
 
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
+import { builtInSites, siteKeywords } from '@shared/navigation/site-search'
 import { siteSearchStore } from '../navigation/site-search-store'
 import { defaultDownloadDirectory, generalDownloadSession } from './general-download-settings'
 import { buildGeneralSettingsRows } from './general-settings-snapshot'
@@ -1680,36 +1681,25 @@ export async function buildNativeSettingsSnapshot(
     }),
   }
   const siteProfile = options?.profileId ?? getProfileRegistry().getDefaultProfileId()
-  const canEditSites = Boolean(siteProfile && !getProfileRegistry().getProfile(siteProfile)?.offTheRecord)
-  panes['command-palette'] = {
-    id: 'command-palette', label: 'Command Palette', title: 'Command Palette', toolbarLabel: 'Command Palette',
+  const fieldPane: NativeSettingsPaneSnapshot = {
+    id: 'command-palette', label: 'Field', title: 'Field', toolbarLabel: 'Field',
     toolbarIcon: 'magnifyingglass', kind: 'rows',
-    rows: [{
-      id: 'search-sites', label: 'Search', leadingIcon: 'magnifyingglass', description: 'Site search shortcuts and custom sites',
-      buttonLabel: 'Manage…', buttonEnabled: canEditSites,
-      actionPayload: { type: 'select-section', section: 'search-sites' },
-    }],
   }
-  if (siteProfile && canEditSites) {
-    const sites = siteSearchStore(generalDownloadSession(siteProfile).storagePath)
-    panes['search-sites'] = {
-      id: 'search-sites', parentPaneId: 'command-palette', label: 'Search', title: 'Search', toolbarLabel: 'Command Palette',
-      toolbarIcon: 'magnifyingglass', kind: 'rows',
-      rows: [
-        { id: 'site-search-shortcut', label: 'After a site name or alias', value: sites.space ? 'Space or Tab' : 'Tab',
-          menuOptions: [true, false].map(space => ({ id: space ? 'space-tab' : 'tab', label: space ? 'Space or Tab' : 'Tab',
-            selected: sites.space === space, actionPayload: { type: 'set-site-search-space', value: space, profileId: siteProfile } })) },
-        { id: 'add-search-site', label: 'Custom site', buttonLabel: 'Add Site…', buttonEnabled: true,
-          actionPayload: { type: 'edit-search-site', profileId: siteProfile } },
-        sectionHeader('search-shortcuts', 'Search shortcuts'),
-        ...sites.sites.map(site => ({
-          id: 'site-' + site.id, label: site.name, description: [site.alias, new URL(site.home).hostname].filter(Boolean).join(' · '),
-          value: site.enabled ? undefined : 'Off', buttonLabel: 'Edit…', buttonEnabled: true,
-          actionPayload: { type: 'edit-search-site' as const, site, profileId: siteProfile },
-        })),
-      ],
+  if (siteProfile && !getProfileRegistry().getProfile(siteProfile)?.offTheRecord) {
+    const store = siteSearchStore(generalDownloadSession(siteProfile).storagePath)
+    const bundled = new Set(builtInSites.map(site => site.id))
+    fieldPane.siteSearch = {
+      profileId: siteProfile,
+      space: store.space,
+      sites: store.sites.map(site => ({
+        ...site, keywords: siteKeywords(site), removable: !bundled.has(site.id),
+        iconPath: bundled.has(site.id) ? resolveBrowserShellAssetPath(`settings/search-sites/${site.id}.png`) : undefined,
+      })),
     }
+  } else {
+    fieldPane.rows = [infoRow('site-search-private', 'Sites', { description: 'Manage site search in a browsing profile.' })]
   }
+  panes['command-palette'] = fieldPane
   arrangeNativeSettingsPanes(panes)
   const savedDataProfiles = getProfileRegistry().listProfiles().filter(profile => !profile.offTheRecord)
   // Compose the existing import presentation before pruning unavailable panes.

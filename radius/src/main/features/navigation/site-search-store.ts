@@ -79,6 +79,14 @@ export class SiteSearchStore {
     const site = { id: randomUUID(), name, alias: '', template, home: origin + '/', color, enabled: true }
     this.save({ ...this.state, overrides: { ...this.state.overrides, [site.id]: site } })
   }
+  remove(id: string) {
+    if (builtInSites.some(site => site.id === id)) throw Error('Built-in sites can be turned off.')
+    const overrides = { ...this.state.overrides }
+    const recent = { ...this.state.recent }
+    delete overrides[id]
+    delete recent[id]
+    this.save({ ...this.state, overrides, recent })
+  }
   remember(id: string, query: string) {
     if (!this.file || !query || query.length > 512) return
     const recent = [query, ...(this.state.recent[id] ?? []).filter(value => value !== query)].slice(0, 8)

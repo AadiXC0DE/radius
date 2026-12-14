@@ -40,6 +40,9 @@ test('profile learns sites, remembers queries and persists alias and shortcut ed
   store.edit(site.id, site.name, 'docs', template, false)
   store.learn('https://docs.example', template)
   assert.ok(!store.catalog().sites.some(row => row.id === site.id))
+  store.remove(site.id)
+  assert.ok(!new SiteSearchStore(dir).sites.some(row => row.id === site.id))
+  assert.throws(() => store.remove('github.com'))
 })
 
 test('private sessions retain no query history or learned sites', () => {

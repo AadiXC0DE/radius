@@ -303,7 +303,27 @@
   self.scrollView.hasVerticalScroller = !isChatPane;
   self.scrollView.verticalScrollElasticity = isChatPane ? NSScrollElasticityNone : NSScrollElasticityAutomatic;
 
-  if ([kind isEqualToString:@"account"]) {
+  if (pane[@"siteSearch"]) {
+    CGFloat width = self.settingsViewportSize.width - 2 * RadiusSettingsPageInset;
+    NSRect frame = NSMakeRect(RadiusSettingsPageInset, 10, width, 100);
+    if (!self.searchSitesView || ![self.searchSitesView.catalog[@"profileId"] isEqual:pane[@"siteSearch"][@"profileId"]]) {
+      self.searchSitesView = [[RadiusSearchSitesView alloc] initWithFrame:frame];
+      __weak PreferencesWindowController* host = self;
+      self.searchSitesView.send = ^(NSDictionary* change) {
+        if ([change[@"type"] isEqual:@"edit-search-site"]) [host editSearchSite:change];
+        else EmitActionPayload(change);
+      };
+      self.searchSitesView.resized = ^(CGFloat height) {
+        PreferencesWindowController* owner = host;
+        [owner.paneContainer setFrameSize:NSMakeSize(owner.settingsViewportSize.width, MAX(owner.settingsViewportSize.height, height + 28))];
+        owner.scrollView.hasVerticalScroller = height + 28 > owner.settingsViewportSize.height;
+      };
+    }
+    self.searchSitesView.frame = frame;
+    [self.paneContainer addSubview:self.searchSitesView];
+    [self.searchSitesView updateCatalog:pane[@"siteSearch"]];
+    [self.searchSitesView arrangeSites];
+  } else if ([kind isEqualToString:@"account"]) {
     [self renderAccountPane:pane];
   } else if ([kind isEqualToString:@"tabs"]) {
     [self renderTabsPane:pane];

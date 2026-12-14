@@ -558,6 +558,7 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
 }
 
 function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeSettingsAction {
+  if (action.type === 'set-site-alias') return { ...action, alias: '[redacted]' }
   if (action.type === 'save-search-site') return { ...action, name: '[redacted]', alias: '[redacted]', template: '[redacted]' }
   if (
     action.type !== 'save-agent-api-key' &&
@@ -800,13 +801,23 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       try { await operation } finally { scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' }) }
       return
     }
+    case 'remove-search-site':
+    case 'set-site-alias':
+    case 'set-site-enabled':
     case 'save-search-site':
     case 'set-site-search-space': {
       const profile = getProfileRegistry().getProfile(action.profileId)
       if (!profile || profile.offTheRecord) throw Error('Choose a browsing profile.')
       const store = siteSearchStore(generalDownloadSession(profile.id).storagePath)
       if (action.type === 'save-search-site') store.edit(action.id, action.name, action.alias, action.template, action.enabled)
-      else store.setSpace(action.value)
+      else if (action.type === 'remove-search-site') store.remove(action.id)
+      else if (action.type === 'set-site-search-space') store.setSpace(action.value)
+      else {
+        const site = store.sites.find(item => item.id === action.id)
+        if (!site) throw Error('This search site no longer exists.')
+        store.edit(site.id, site.name, action.type === 'set-site-alias' ? action.alias : site.alias, site.template,
+          action.type === 'set-site-enabled' ? action.enabled : site.enabled)
+      }
       scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     }
