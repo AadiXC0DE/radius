@@ -11,71 +11,29 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
+// GitHub always lists labels alphabetically, so names set the visual order:
+// first-pr / maintainer -> needs-* (whose turn) -> size/* -> trusted.
+// Colors keep >= 4.5:1 (WCAG AA) text contrast in light mode and against GitHub's
+// dark page. Size uses a single-hue lightness ramp instead of green-to-red, which
+// read as good/bad and is the pair color-blind viewers confuse most.
 export const LABELS = {
-  'size/XS': { color: '3cbf00', description: 'Fewer than 10 lines changed' },
-  'size/S': { color: '5d9801', description: '10-49 lines changed' },
-  'size/M': { color: 'eebb00', description: '50-249 lines changed' },
-  'size/L': { color: 'ff823f', description: '250-999 lines changed' },
-  'size/XL': { color: 'd73a4a', description: '1000+ lines changed' },
-  maintainer: { color: '6e40c9', description: 'Opened by a Radius maintainer' },
+  'size/XS': { color: 'ddf4ff', description: 'Fewer than 10 lines changed' },
+  'size/S': { color: 'b6e3ff', description: '10-49 lines changed' },
+  'size/M': { color: '80ccff', description: '50-249 lines changed' },
+  'size/L': { color: '54aeff', description: '250-999 lines changed' },
+  'size/XL': { color: '218bff', description: '1000+ lines changed' },
+  maintainer: { color: 'a475f9', description: 'Opened by a Radius maintainer' },
   'first-pr': { color: 'ff69b4', description: 'Author has no merged PR here yet. Review these first.' },
-  trusted: { color: '0e8a16', description: 'Trusted contributor (see the contributor ladder in CONTRIBUTING.md)' },
-  'needs-maintainer': { color: '1d76db', description: 'Waiting on a maintainer review' },
-  'waiting-on-author': { color: 'c5def5', description: 'Changes requested; waiting on the author' },
-  'area/chat': { color: 'bfd4f2', description: 'Chat runtime, agents, and providers' },
-  'area/chat-ui': { color: 'bfd4f2', description: 'packages/chat-ui' },
-  'area/tabs': { color: 'bfd4f2', description: 'Tabs, splits, navigation, and windows' },
-  'area/browser-harness': { color: 'bfd4f2', description: 'Browser harness, automation, and the radius CLI' },
-  'area/apps': { color: 'bfd4f2', description: 'Radius Apps runtime and SDK, and MCP' },
-  'area/terminal-git': { color: 'bfd4f2', description: 'Terminal, project git, and worktrees' },
-  'area/native': { color: 'bfd4f2', description: 'Native addons and the native shell' },
-  'area/ci': { color: 'bfd4f2', description: 'CI, GitHub workflows, and build scripts' },
-  'area/docs': { color: 'bfd4f2', description: 'Documentation' },
+  trusted: { color: '2da44e', description: 'Trusted contributor (see the contributor ladder in CONTRIBUTING.md)' },
+  'needs-maintainer': { color: 'fb8f44', description: 'Waiting on a maintainer review' },
+  'needs-author': { color: 'd0d7de', description: 'Changes requested; waiting on the author' },
 }
 
-// A changed file gets every area whose pattern matches its path.
-const FEATURE = (names) => new RegExp(`^radius/src/[^/]+/features/(${names})/`)
-// Tests are grouped by topic directly under radius/test/, e.g. radius/test/tabs/ or radius/test/chat-input/.
-const TEST = (names) => new RegExp(`^radius/test/(${names})/`)
-const SHARED = (names) => new RegExp(`^radius/src/shared/(${names})/`)
-export const AREAS = {
-  'area/chat': [
-    FEATURE('chat|cloud-agents|skills'),
-    SHARED('chat|claude-code|pi|agent-runtime'),
-    /^packages\/(chat-core|chat-agents)\//,
-    TEST('chat[^/]*|codex-bridge|claude-code-bridge|pi|agent-runtime|cloud-agents'),
-  ],
-  'area/chat-ui': [/^packages\/chat-ui\//],
-  'area/tabs': [
-    FEATURE('tabs|navigation|contentview|sidebar|sidebar-overlay|window|shell|workspaces'),
-    SHARED('tabs|navigation|workspaces'),
-    /^radius\/src\/main\/windows\//,
-    TEST('tabs|tab-tearout|navigation|windows'),
-  ],
-  'area/browser-harness': [
-    FEATURE('browser-harness|automation|cli|browser-surfaces'),
-    SHARED('browser-harness|browser-runtime'),
-    /^radius\/src\/[^/]+\/browser-runtime\//,
-    /^packages\/(browser-runtime|radius-cli)\//,
-    TEST('browser-harness|automation|browser-surfaces'),
-  ],
-  'area/apps': [
-    /^examples\/radius-apps/,
-    /^packages\/radius-app-sdk\//,
-    FEATURE('apps|mcp'),
-    /^radius\/src\/[^/]+\/lib\/mcp\//,
-    /^packages\/chat-ui\/src\/tools\/Mcp\//,
-  ],
-  'area/terminal-git': [
-    FEATURE('terminal|project-git|worktrees'),
-    SHARED('terminal'),
-    /^packages\/ghostty-terminal\//,
-    TEST('terminal|project-git|worktrees'),
-  ],
-  'area/native': [/^radius\/native\//, FEATURE('native-shell'), SHARED('native-shell'), TEST('native|native-shell')],
-  'area/ci': [/^\.github\//, /^radius\/(scripts|build)\//, /^(Makefile|turbo\.json)$/],
-  'area/docs': [/^docs\//, /^[^/]+\.md$/, /^radius\/docs\//],
-}
+// Labels earlier versions managed. ensureLabels renames or deletes them once.
+export const RENAMED_LABELS = { 'waiting-on-author': 'needs-author' }
+export const RETIRED_LABELS = ['area/chat', 'area/chat-ui', 'area/tabs', 'area/browser-harness', 'area/apps',
+  'area/terminal-git', 'area/native', 'area/ci', 'area/docs']
+
 
 // Lockfiles and snapshots would otherwise make dependency bumps look XL.
 const IGNORED_FOR_SIZE = [/(^|\/)pnpm-lock\.yaml$/, /\.snap$/]
@@ -84,8 +42,9 @@ const IGNORED_FOR_SIZE = [/(^|\/)pnpm-lock\.yaml$/, /\.snap$/]
 // The sweep removes the label from open PRs once an author leaves the list.
 export const TRUSTED_CONTRIBUTORS = JSON.parse(readFileSync(new URL('../trusted-contributors.json', import.meta.url), 'utf8')).authors
 
-// Org members' PRs get only the `maintainer` label: the rest is noise on core-team work.
-const MAINTAINER_ASSOCIATIONS = new Set(['OWNER', 'MEMBER'])
+// Anyone with write access gets only the `maintainer` label: the rest is noise on core-team work.
+// (author_association can't be used: private org membership shows up as CONTRIBUTOR to Actions.)
+const MAINTAINER_PERMISSIONS = new Set(['admin', 'maintain', 'write'])
 
 const FIRST_PR_ASSOCIATIONS = new Set(['FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'NONE'])
 
@@ -103,13 +62,6 @@ export function sizeLabel(files) {
   if (lines < 250) return 'size/M'
   if (lines < 1000) return 'size/L'
   return 'size/XL'
-}
-
-/** @param {string[]} paths */
-export function areaLabels(paths) {
-  return Object.entries(AREAS)
-    .filter(([, patterns]) => paths.some((p) => patterns.some((re) => re.test(p))))
-    .map(([label]) => label)
 }
 
 /** True while the author has no merged PR in this repo. Bots never count. */
@@ -134,7 +86,7 @@ export function statusLabel({ draft, headSha, reviews }) {
   const blocked = [...latestByReviewer.values()].some(
     (r) => r.state === 'CHANGES_REQUESTED' && r.commit_id === headSha,
   )
-  return blocked ? 'waiting-on-author' : 'needs-maintainer'
+  return blocked ? 'needs-author' : 'needs-maintainer'
 }
 
 export function isTrusted(login, trustedContributors = TRUSTED_CONTRIBUTORS) {
@@ -143,9 +95,9 @@ export function isTrusted(login, trustedContributors = TRUSTED_CONTRIBUTORS) {
 }
 
 /** Labels this script owns on a PR; everything else is left alone. */
-export function desiredLabels({ pr, files, reviews, trustedContributors = TRUSTED_CONTRIBUTORS }) {
-  if (MAINTAINER_ASSOCIATIONS.has(pr.author_association) && pr.user?.type !== 'Bot') return ['maintainer']
-  const labels = [sizeLabel(files), ...areaLabels(files.map((f) => f.filename))]
+export function desiredLabels({ pr, files, reviews, isMaintainer = false, trustedContributors = TRUSTED_CONTRIBUTORS }) {
+  if (isMaintainer && pr.user?.type !== 'Bot') return ['maintainer']
+  const labels = [sizeLabel(files)]
   if (isFirstPr({ authorAssociation: pr.author_association, userType: pr.user?.type, login: pr.user?.login })) {
     labels.push('first-pr')
   }
@@ -156,7 +108,7 @@ export function desiredLabels({ pr, files, reviews, trustedContributors = TRUSTE
 }
 
 export function diffLabels(current, desired) {
-  const managed = new Set(Object.keys(LABELS))
+  const managed = new Set([...Object.keys(LABELS), ...Object.keys(RENAMED_LABELS), ...RETIRED_LABELS])
   const have = new Set(current.filter((l) => managed.has(l)))
   const want = new Set(desired)
   return {
@@ -206,22 +158,57 @@ function client() {
   return { repo, request, paginate }
 }
 
+const labelPath = (gh, name) => `/repos/${gh.repo}/labels/${encodeURIComponent(name)}`
+
 async function ensureLabels(gh) {
-  const existing = new Set((await gh.paginate(`/repos/${gh.repo}/labels`)).map((l) => l.name))
+  const existing = new Map((await gh.paginate(`/repos/${gh.repo}/labels`)).map((l) => [l.name, l]))
+  // Renaming keeps the label on every PR that already has it.
+  for (const [from, to] of Object.entries(RENAMED_LABELS)) {
+    if (!existing.has(from) || existing.has(to)) continue
+    console.log(`renaming label ${from} -> ${to}`)
+    await gh.request('PATCH', labelPath(gh, from), { new_name: to })
+    existing.set(to, { ...existing.get(from), name: to })
+    existing.delete(from)
+  }
+  for (const name of RETIRED_LABELS) {
+    if (!existing.has(name)) continue
+    console.log(`deleting label ${name}`)
+    await gh.request('DELETE', labelPath(gh, name))
+  }
   for (const [name, { color, description }] of Object.entries(LABELS)) {
-    if (existing.has(name)) continue
-    console.log(`creating label ${name}`)
-    await gh.request('POST', `/repos/${gh.repo}/labels`, { name, color, description })
+    const label = existing.get(name)
+    if (!label) {
+      console.log(`creating label ${name}`)
+      await gh.request('POST', `/repos/${gh.repo}/labels`, { name, color, description })
+    } else if (label.color.toLowerCase() !== color || label.description !== description) {
+      console.log(`updating label ${name}`)
+      await gh.request('PATCH', labelPath(gh, name), { color, description })
+    }
   }
 }
 
-async function relabel(gh, pr, dryRun) {
-  const [files, reviews] = await Promise.all([
+async function hasWriteAccess(gh, login, cache) {
+  if (!cache.has(login)) {
+    cache.set(login, (async () => {
+      try {
+        const { status, data } = await gh.request('GET', `/repos/${gh.repo}/collaborators/${encodeURIComponent(login)}/permission`)
+        return status === 200 && MAINTAINER_PERMISSIONS.has(data?.permission)
+      } catch {
+        return false
+      }
+    })())
+  }
+  return cache.get(login)
+}
+
+async function relabel(gh, pr, dryRun, permissionCache = new Map()) {
+  const [files, reviews, isMaintainer] = await Promise.all([
     gh.paginate(`/repos/${gh.repo}/pulls/${pr.number}/files`),
     gh.paginate(`/repos/${gh.repo}/pulls/${pr.number}/reviews`),
+    hasWriteAccess(gh, pr.user.login, permissionCache),
   ])
   const current = pr.labels.map((l) => l.name)
-  const { add, remove } = diffLabels(current, desiredLabels({ pr, files, reviews }))
+  const { add, remove } = diffLabels(current, desiredLabels({ pr, files, reviews, isMaintainer }))
   console.log(`#${pr.number}: +[${add.join(', ')}] -[${remove.join(', ')}]`)
   if (dryRun) return
   if (add.length) {
@@ -250,11 +237,12 @@ async function runSweep() {
   const dryRun = process.env.DRY_RUN === '1'
   if (!dryRun) await ensureLabels(gh)
   const prs = await gh.paginate(`/repos/${gh.repo}/pulls?state=open`)
+  const permissionCache = new Map()
   for (const { number } of prs) {
     // Re-read right before deciding: a per-PR run may have relabeled it, or the
     // author may have pushed, since the list request.
     const { data: pr } = await gh.request('GET', `/repos/${gh.repo}/pulls/${number}`)
-    if (pr.state === 'open') await relabel(gh, pr, dryRun)
+    if (pr.state === 'open') await relabel(gh, pr, dryRun, permissionCache)
   }
 }
 
