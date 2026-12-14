@@ -1320,6 +1320,21 @@ html, body, #app {
     var(--window-c-titlebar-background);
 }
 
+.window-frame[data-tab-layout='sidebar'][data-sidebar-on-right='true'] {
+  flex-direction: row-reverse;
+  --tabs-sidebar-traffic-light-inset: 8px;
+  --tabs-sidebar-profile-control-margin-left: 0px;
+}
+
+.window-frame[data-reserve-window-buttons='true'] .browser-top-bar__controls {
+  padding-left: 78px;
+}
+
+.window-frame[data-sidebar-on-right='true'] .tabs-sidebar__resize-handle {
+  left: auto;
+  right: var(--tabs-sidebar-width, 220px);
+}
+
 .window-content--sidebar {
   flex: 1;
   min-width: 0;

@@ -503,6 +503,7 @@ public enum RadiusNativeBrowserGeometryEngine {
     sidebarMinimumWidth: CGFloat,
     sidebarMaximumWidth: CGFloat,
     sidebarCollapsed: Bool,
+    sidebarOnRight: Bool = false,
     contentFullscreen: Bool,
     contentFullscreenWebContentsId: Int? = nil,
     nativeSplitControlEnabled: Bool = false,
@@ -522,9 +523,9 @@ public enum RadiusNativeBrowserGeometryEngine {
     )
     let occupiedSidebarWidth = contentFullscreen || sidebarCollapsed || pagePopup ? 0 : clampedSidebarWidth
     let sidebarFrame = occupiedSidebarWidth > 0
-      ? CGRect(x: 0, y: 0, width: occupiedSidebarWidth, height: bounds.height)
+      ? CGRect(x: sidebarOnRight ? bounds.width - occupiedSidebarWidth : 0, y: 0, width: occupiedSidebarWidth, height: bounds.height)
       : nil
-    let browserContentBounds = CGRect(x: occupiedSidebarWidth, y: 0,
+    let browserContentBounds = CGRect(x: sidebarOnRight ? 0 : occupiedSidebarWidth, y: 0,
       width: max(0, bounds.width - occupiedSidebarWidth), height: bounds.height)
     let browserCardFrame = contentFullscreen || pagePopup
       ? bounds
@@ -607,12 +608,13 @@ public enum RadiusNativeBrowserGeometryEngine {
     }
 
     if sidebarNavigation && !pagePopup {
-      let chrome = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: clampedSidebarWidth)
+      let origin = CGPoint(x: sidebarOnRight ? bounds.width - clampedSidebarWidth : 0, y: 0)
+      let chrome = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: clampedSidebarWidth, origin: origin)
       return RadiusNativeBrowserGeometryLayout(
         enabled: true, targetWebContentsId: targetWebContentsId,
         windowContentBounds: bounds, mainRendererFrame: browserContentBounds,
         sidebarFrame: sidebarFrame, browserCardFrame: browserCardFrame,
-        toolbarFrame: nil, addressBarFrame: RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: clampedSidebarWidth),
+        toolbarFrame: nil, addressBarFrame: chrome.omniboxSurfaceFrame,
         omniboxSurfaceFrame: chrome.omniboxSurfaceFrame, omniboxActivationFrame: chrome.omniboxActivationFrame,
         splitControlFrame: nil, pwaControlFrame: nil, bookmarkControlFrame: nil,
         siteControlFrame: chrome.siteControlFrame, extensionToolbarFrame: nil,

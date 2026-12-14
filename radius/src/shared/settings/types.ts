@@ -444,6 +444,7 @@ export type NativeSettingsAction =
         | 'keepMacAwake'
         | 'warnBeforeQuitting'
         | 'spaceSwipeHaptics'
+        | 'sidebarOnRight'
         | 'stackSplitTabFavicons'
         | 'fitPdfsInSplitView'
         | 'updateAutomatically'

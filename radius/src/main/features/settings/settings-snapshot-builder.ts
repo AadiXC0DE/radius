@@ -1392,6 +1392,14 @@ export async function buildNativeSettingsSnapshot(
             ],
           },
           rows: [
+            infoRow('sidebar-on-right', 'Show sidebar on the right', {
+              checkboxValue: preferences.sidebarOnRight,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'sidebarOnRight',
+                value: !preferences.sidebarOnRight,
+              },
+            }),
             sectionHeader('split-tabs-header', 'Split Tabs'),
             infoRow('stack-split-tab-favicons', 'Stack split tab favicons', {
               checkboxValue: preferences.stackSplitTabFavicons,

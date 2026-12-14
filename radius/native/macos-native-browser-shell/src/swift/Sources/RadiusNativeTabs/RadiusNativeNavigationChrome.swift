@@ -451,10 +451,12 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   func update(
     activeTab: RadiusNativeTab?,
     sidebarCollapsed: Bool,
+    sidebarOnRight: Bool = false,
     dark: Bool,
     showsSidebarToggle: Bool = true,
     accessibilityScope: String? = nil
   ) {
+    sidebarButton.image = RadiusNativeNavigationGlyphs.image(sidebarOnRight ? "sidebar.right" : "sidebar.left", label: "Toggle Sidebar")
     sidebarButton.isHidden = !showsSidebarToggle
     reloadButton.isHidden = compactSplit
     let suffix = accessibilityScope.map { ".\($0)" } ?? ""
