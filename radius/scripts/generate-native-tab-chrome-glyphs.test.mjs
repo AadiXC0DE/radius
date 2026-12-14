@@ -24,6 +24,11 @@ test('absolute/relative commands and repeated moveto coordinates retain endpoint
     'path.addLine(to: CGPoint(x: 8, y: 5))','path.closeSubpath()',
     'path.move(to: CGPoint(x: 2, y: 3))'])
 })
+test('relative cubic branch keeps both control points relative to the curve start',()=>{
+  assert.deepEqual(translate('M6 17.25c0-7.5 12-2.25 12-10.5'),[
+    'path.move(to: CGPoint(x: 6, y: 17.25))',
+    'path.addCurve(to: CGPoint(x: 18, y: 6.75), control1: CGPoint(x: 6, y: 9.75), control2: CGPoint(x: 18, y: 15))'])
+})
 test('zero-radius arcs become lines; coincident endpoints do not introduce a circle',()=>{
   assert.deepEqual(translate('M0 0 A0 3 0 0 1 4 5 A2 2 0 1 1 4 5'),[
     'path.move(to: CGPoint(x: 0, y: 0))','path.addLine(to: CGPoint(x: 4, y: 5))'])

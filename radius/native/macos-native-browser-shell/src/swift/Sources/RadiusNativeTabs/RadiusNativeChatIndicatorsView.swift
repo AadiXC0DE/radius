@@ -24,13 +24,13 @@ final class RadiusNativeChatIndicatorsView: NSButton {
   }
   /// Reserves space before close/audio controls, including when they are hidden.
   func layoutBadge(title: CGRect, pinnedIcon: CGRect? = nil, trailingLimit: CGFloat? = nil) -> CGRect {
-    guard !isHidden, let state = annotation else { return title }
+    guard !isHidden else { return title }
     compact = pinnedIcon != nil
     if let icon = pinnedIcon {
       frame = CGRect(x: icon.maxX - 5, y: icon.minY - 5, width: 12, height: 12)
       return title
     }
-    let width: CGFloat = CGFloat((state.worktree ? 1 : 0) + (state.pullRequest != nil ? 1 : 0)) * 18
+    let width: CGFloat = 18
     let trailing = min(title.maxX, trailingLimit ?? title.maxX)
     frame = CGRect(x: max(title.minX, trailing - width), y: title.midY - 10, width: width, height: 20)
     return CGRect(x: title.minX, y: title.minY, width: max(0, frame.minX - title.minX - 4), height: title.height)
@@ -41,22 +41,13 @@ final class RadiusNativeChatIndicatorsView: NSButton {
       NSColor.controlAccentColor.withAlphaComponent(0.12).setFill()
       NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
     }
-    if compact {
-      let rect = bounds.insetBy(dx: 1, dy: 1)
-      if let status = state.pullRequest {
-        drawPullRequest(in: rect, state: state.pullRequestState, status: status, context: context)
-      } else {
-        drawGlyph(.workflow, in: rect, context: context)
-      }
-      return
-    }
-
-    if state.worktree {
-      drawGlyph(.workflow, in: CGRect(x: 1, y: 3, width: 14, height: 14), context: context)
-    }
+    let rect = compact ? bounds.insetBy(dx: 1, dy: 1) : CGRect(x: 1, y: 3, width: 14, height: 14)
     if let status = state.pullRequest {
-      let rect = CGRect(x: state.worktree ? 19 : 1, y: 3, width: 14, height: 14)
-      drawPullRequest(in: rect, state: state.pullRequestState, status: status, context: context)
+      let prGlyph = Self.pullRequestGlyph(state: state.pullRequestState, status: status)
+      let glyph: RadiusNativeTabChromeGlyph = state.worktree && prGlyph == .gitPullRequest ? .chatBranch : prGlyph
+      drawPullRequest(in: rect, glyph: glyph, status: status, context: context)
+    } else {
+      drawGlyph(.chatBranch, in: rect, context: context)
     }
   }
 
@@ -69,7 +60,7 @@ final class RadiusNativeChatIndicatorsView: NSButton {
     }
   }
 
-  private func drawPullRequest(in rect: CGRect, state: String?, status: String, context: CGContext) {
+  private func drawPullRequest(in rect: CGRect, glyph: RadiusNativeTabChromeGlyph, status: String, context: CGContext) {
     // Match the Summary palette and keep the base icon tied to the PR lifecycle.
     let red = RadiusNativeRGBA.rgb255(211, 79, 83).chromeCGColor
     let stroke: CGColor = switch status {
@@ -83,7 +74,6 @@ final class RadiusNativeChatIndicatorsView: NSButton {
     case "failed": red
     default: nil
     }
-    let glyph = Self.pullRequestGlyph(state: state, status: status)
     guard let dot else {
       drawGlyph(glyph, in: rect, stroke: stroke, alpha: status == "unknown" ? 0.55 : 1, context: context)
       return

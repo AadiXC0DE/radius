@@ -24,7 +24,7 @@ for (index, status) in statuses.enumerated() {
   content.addSubview(badge)
   title.frame = badge.layoutBadge(title: title.frame)
   precondition(title.frame.maxX < badge.frame.minX, "Title and badge overlap")
-  precondition(badge.frame.width == 36)
+  precondition(badge.frame.width == 18, "Worktree and PR share one icon slot")
   var clicked = false
   badge.onOpen = { clicked = true }
   badge.performClick(nil)
