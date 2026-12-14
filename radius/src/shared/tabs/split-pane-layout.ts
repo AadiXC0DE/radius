@@ -1,5 +1,34 @@
-import { findLeafByTabId, type TabSlotNode } from './tab-slots'
+import { adjacentSplitPane, leaves } from './adjacent-split-pane'
 import type { TabHoverPreviewPane } from '@shared/tab-hover-card/contracts'
+
+export type SplitAxis = 'horizontal' | 'vertical'
+
+export interface TabSlotLeaf {
+  readonly kind: 'leaf'
+  readonly id: string
+  readonly tabId: number
+  readonly metadata?: unknown
+}
+
+export interface TabSlotSplit {
+  readonly kind: 'split'
+  readonly id: string
+  readonly axis: SplitAxis
+  readonly children: readonly TabSlotNode[]
+  readonly sizes?: readonly number[]
+  readonly metadata?: unknown
+}
+
+export type TabSlotNode = TabSlotLeaf | TabSlotSplit
+
+export function findLeafByTabId(node: TabSlotNode, tabId: number): TabSlotLeaf | null {
+  if (node.kind === 'leaf') return node.tabId === tabId ? node : null
+  for (const child of node.children) {
+    const found = findLeafByTabId(child, tabId)
+    if (found) return found
+  }
+  return null
+}
 
 /** Pane bounds in normalized slot coordinates, including nested split weights. */
 export function splitPaneLayout(root: TabSlotNode): Array<Pick<TabHoverPreviewPane, 'tabId' | 'rect'>> {
@@ -46,4 +75,12 @@ export function verticalSplitNeighbor(root: TabSlotNode, activeTabId: number, di
     }
   }
   return targetTabId === undefined ? null : findLeafByTabId(root, targetTabId)
+}
+
+export type SplitPaneFocusDirection = 'previous' | 'next' | 'up' | 'down'
+
+export function splitPaneFocusTarget(root: TabSlotNode, activeTabId: number | null, direction: SplitPaneFocusDirection) {
+  if (activeTabId === null) return null
+  if (direction === 'up' || direction === 'down') return verticalSplitNeighbor(root, activeTabId, direction)
+  return adjacentSplitPane(leaves(root), activeTabId, direction === 'previous' ? -1 : 1)
 }

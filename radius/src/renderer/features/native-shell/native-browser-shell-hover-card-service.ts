@@ -18,7 +18,7 @@ import {
   getTabHoverCardDisplayHost,
 } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import type { NativeBrowserShellIntent } from '@shared/native-shell/contracts'
-import { splitPaneLayout } from '@renderer/features/tabs/lib/split-pane-layout'
+import { splitPaneLayout } from '@shared/tabs/split-pane-layout'
 import type { TabHoverPreviewPane } from '@shared/tab-hover-card/contracts'
 import {
   ensureTabPreviewSource,

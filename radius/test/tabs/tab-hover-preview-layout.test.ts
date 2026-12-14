@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { splitPaneLayout, verticalSplitNeighbor } from '../../src/renderer/features/tabs/lib/split-pane-layout.ts'
+import { splitPaneLayout, verticalSplitNeighbor } from '../../src/shared/tabs/split-pane-layout.ts'
 import { normalizeTabHoverPreviewPanes } from '../../src/shared/tab-hover-card/contracts.ts'
 import type { TabSlotNode } from '../../src/renderer/features/tabs/lib/tab-slots.ts'
 

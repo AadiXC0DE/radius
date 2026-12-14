@@ -25,8 +25,8 @@ import type {
   TabWorkspaceModel,
   WorkspaceSnapshot,
 } from '@renderer/features/tabs/workspace/tab-workspace-model'
+import type { SplitPaneFocusDirection } from '@shared/tabs/split-pane-layout'
 import type {
-  SplitPaneFocusDirection,
   RendererSeparateTabOptions,
   RendererSplitRevisionOptions,
   RendererSplitTabWithNewTabOptions,
