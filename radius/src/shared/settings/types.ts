@@ -653,8 +653,8 @@ export type NativeSettingsActionResult = {
   error?: string
 }
 
-/** Panes a handler readied while handling an action, shown ahead of the next snapshot. */
-export type NativeSettingsActionReply = {
+/** Synchronous native action acknowledgment or panes to show ahead of the next snapshot. */
+export type NativeSettingsActionReply = NativeSettingsActionResult | {
   panes: Partial<Record<SettingsSectionId, NativeSettingsPaneSnapshot>>
 }
 

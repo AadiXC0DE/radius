@@ -149,11 +149,11 @@
 }
 
 - (void)editSearchSite:(NSDictionary*)payload {
-  NSAlert* sheet = [[NSAlert alloc] init];
+  RadiusSearchSiteAlert* sheet = [[RadiusSearchSiteAlert alloc] init];
   NSDictionary* site = payload[@"site"];
   sheet.messageText = site ? @"Edit Site" : @"Add Site";
   sheet.informativeText = @"Use %s in the search URL where the query goes.";
-  [sheet addButtonWithTitle:@"Save"];
+  NSButton* save = [sheet addButtonWithTitle:@"Save"];
   [sheet addButtonWithTitle:@"Cancel"];
   NSView* form = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 388, 134)];
   NSMutableArray<NSTextField*>* inputs = [NSMutableArray array];
@@ -176,18 +176,22 @@
   enabled.state = !site || [site[@"enabled"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
   [form addSubview:enabled];
   sheet.accessoryView = form;
+  sheet.saveChanges = ^NSDictionary* {
+    NSMutableDictionary* change = [@{@"type" : @"save-search-site",
+      @"profileId" : payload[@"profileId"],
+      @"name" : inputs[0].stringValue,
+      @"alias" : inputs[1].stringValue,
+      @"template" : inputs[2].stringValue,
+      @"enabled" : @(enabled.state == NSControlStateValueOn)} mutableCopy];
+    if (site[@"id"]) change[@"id"] = site[@"id"];
+    return ParseSnapshotJson(EmitActionPayload(change));
+  };
   [sheet beginSheetModalForWindow:self.window
                 completionHandler:^(NSModalResponse response) {
-                  if (response != NSAlertFirstButtonReturn) return;
-                  NSMutableDictionary* change = [@{@"type" : @"save-search-site",
-                    @"profileId" : payload[@"profileId"],
-                    @"name" : inputs[0].stringValue,
-                    @"alias" : inputs[1].stringValue,
-                    @"template" : inputs[2].stringValue,
-                    @"enabled" : @(enabled.state == NSControlStateValueOn)} mutableCopy];
-                  if (site[@"id"]) change[@"id"] = site[@"id"];
-                  EmitActionPayload(change);
+                  sheet.saveChanges = nil;
                 }];
+  save.target = sheet;
+  save.action = @selector(save:);
 }
 
 - (void)performNativeRowAction:(id)sender {

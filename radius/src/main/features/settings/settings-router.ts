@@ -375,6 +375,16 @@ function getMacPresenter(): MacNativeSettingsPresenter {
       notifyNoElectronSettingsWindow()
     },
     onAction: (action) => {
+      if (action.type === 'save-search-site') {
+        try {
+          const store = searchSitesForProfile(action.profileId)
+          store.edit(action.id, action.name, action.alias, action.template, action.enabled)
+        } catch (error) {
+          return { success: false, error: error instanceof Error ? error.message : 'Unable to save this site.' }
+        }
+        scheduleMacPresenterRefresh({ harnessAuthMode: 'cached', preserveFocus: true })
+        return { success: true }
+      }
       void handleMacNativeAction(action).catch((error) => {
         void handleMacNativeActionFailure(action, error)
       })
@@ -763,6 +773,12 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
   }
 }
 
+function searchSitesForProfile(profileId: string) {
+  const profile = getProfileRegistry().getProfile(profileId)
+  if (!profile || profile.offTheRecord) throw Error('Choose a browsing profile.')
+  return siteSearchStore(generalDownloadSession(profile.id).storagePath)
+}
+
 async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void | { preserveSettingsFocus: false }> {
   if (!isSettingsActionAvailable(action)) return
   if (latestMacOptions?.section === 'saved-data' && (
@@ -804,13 +820,9 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'remove-search-site':
     case 'set-site-alias':
     case 'set-site-enabled':
-    case 'save-search-site':
     case 'set-site-search-space': {
-      const profile = getProfileRegistry().getProfile(action.profileId)
-      if (!profile || profile.offTheRecord) throw Error('Choose a browsing profile.')
-      const store = siteSearchStore(generalDownloadSession(profile.id).storagePath)
-      if (action.type === 'save-search-site') store.edit(action.id, action.name, action.alias, action.template, action.enabled)
-      else if (action.type === 'remove-search-site') store.remove(action.id)
+      const store = searchSitesForProfile(action.profileId)
+      if (action.type === 'remove-search-site') store.remove(action.id)
       else if (action.type === 'set-site-search-space') store.setSpace(action.value)
       else {
         const site = store.sites.find(item => item.id === action.id)

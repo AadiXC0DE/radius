@@ -1,3 +1,19 @@
+@interface RadiusSearchSiteAlert : NSAlert
+@property(nonatomic, copy) NSDictionary* (^saveChanges)(void);
+@end
+
+@implementation RadiusSearchSiteAlert
+- (void)save:(id)sender {
+  NSDictionary* result = self.saveChanges();
+  if ([result[@"success"] boolValue]) {
+    [self.window.sheetParent endSheet:self.window returnCode:NSAlertFirstButtonReturn];
+  } else {
+    self.informativeText = NativeString(result[@"error"], @"Unable to save this site. Please try again.");
+    [self layout];
+  }
+}
+@end
+
 @interface RadiusSiteAliasField : NSTextField
 @end
 
