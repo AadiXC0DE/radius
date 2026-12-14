@@ -40,6 +40,7 @@ export class SiteSearchStore {
   get space() { return this.state.space }
   catalog() {
     return { space: this.space, sites: this.sites.filter(site => site.enabled).map(site => ({
+      minimumPrefixLength: builtInSites.some(builtin => builtin.id === site.id) ? 2 : 3,
       id: site.id, name: site.name, keywords: siteKeywords(site), color: site.color, recent: this.state.recent[site.id] ?? [],
     })) }
   }

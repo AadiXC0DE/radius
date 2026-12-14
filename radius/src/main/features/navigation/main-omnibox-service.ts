@@ -183,7 +183,7 @@ export class MainOmniboxService {
     try {
       const response = this.host.show(request, event => {
         if (current()) {
-          if (event.scope?.keyword?.startsWith('site:') || event.selectedSuggestion?.type === 'site-search-hint') return
+          if (event.scope?.keyword?.startsWith('site:')) return
           this.controller.handleInput(event)
           if (event.scope?.keyword === ACTIONS_SCOPE.keyword) refreshActions()
         }

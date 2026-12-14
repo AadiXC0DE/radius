@@ -24,18 +24,32 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
       let editor = RadiusNativeOmniboxEditorView(frame: .zero)
       editor.commandPalette = palette
       window.contentView?.addSubview(editor)
-      let wiki = RadiusAddressFieldSite(id: "wiki", name: "Wikipedia", keywords: ["wikipedia"],
+      let wiki = RadiusAddressFieldSite(id: "wiki", name: "Wikipedia", keywords: ["wikipedia", "wikipedia.org"],
         color: "#445566", recent: [])
       var response: RadiusNativeOmniboxResponse?
       XCTAssertTrue(editor.show(request: .init(promptId: "search",
         siteSearch: .init(space: false, sites: [wiki]), anchorRect: anchor,
         initialValue: palette ? "" : "https://example.test", actionsTabEnabled: true),
         onInput: { _ in }, onResolve: { response = $0 }))
-      editor.debugReplaceText("wikipedia")
+      let fieldEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
+      fieldEditor.insertText("wi", replacementRange: NSRange(location: 0, length: (fieldEditor.string as NSString).length))
+      let address = RadiusNativeOmniboxSuggestion(id: "wiki-address", title: "Wikipedia",
+        url: "https://wikipedia.org", fillIntoEdit: "wikipedia.org", inlineAutocompletion: "kipedia.org",
+        allowedToBeDefaultMatch: true)
+      XCTAssertTrue(editor.update(.init(suggestions: [address], defaultIndex: 0, defaultMatchChanged: true)))
+      XCTAssertEqual(fieldEditor.string, "wikipedia.org")
+      // Moving the caret relinquishes the selected autocomplete suffix.
+      fieldEditor.setSelectedRange(NSRange(location: 2, length: 0))
+      editor.layoutSubtreeIfNeeded()
+      let offer = try XCTUnwrap(descendants(editor).first { $0.accessibilityIdentifier() == "radius.omnibar.site-offer" } as? NSTextField)
+      XCTAssertFalse(offer.isHiddenOrHasHiddenAncestor)
+      XCTAssertEqual(offer.stringValue, "Search Wikipedia")
       XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.insertTab(_:))))
       editor.layoutSubtreeIfNeeded()
       let badge = try XCTUnwrap(descendants(editor).compactMap { $0 as? RadiusNativeOmniboxActionsBadge }.first)
       XCTAssertFalse(badge.isHiddenOrHasHiddenAncestor)
+      XCTAssertTrue(offer.isHidden)
+      XCTAssertEqual((window.firstResponder as? NSTextView)?.string, "")
       XCTAssertEqual(badge.accessibilityLabel(), "Wikipedia mode")
       XCTAssertGreaterThan(badge.frame.width, badge.frame.height)
       XCTAssertNil(response)
@@ -55,7 +69,7 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
       var session = RadiusNativeOmniboxSession(request: .init(promptId: "test",
         siteSearch: .init(space: space, sites: [wiki]), anchorRect: anchor, initialValue: ""))
       _ = session.edit(displayValue: "Wiki")
-      XCTAssertEqual(session.suggestions.first?.type, "site-search-hint")
+      XCTAssertEqual(session.matchingSite?.id, "wiki")
       if space {
         _ = session.edit(displayValue: "Wiki ")
       } else {

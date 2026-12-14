@@ -11,6 +11,7 @@ export interface SearchSite {
 export interface AddressFieldSite {
   id: string
   name: string
+  minimumPrefixLength?: number
   keywords: string[]
   color: string
   recent: string[]

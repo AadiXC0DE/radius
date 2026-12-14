@@ -232,6 +232,7 @@ public struct RadiusAddressFieldSite: Codable, Equatable, Sendable {
   public let id: String
   public let name: String
   public let keywords: [String]
+  public var minimumPrefixLength: Int? = nil
   public let color: String
   public let recent: [String]
 }
@@ -461,24 +462,23 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
   private(set) var activeSite: RadiusAddressFieldSite?
   private var siteTrigger = ""
   var matchingSite: RadiusAddressFieldSite? {
-    guard scope == nil, hasUserEditedInput else { return nil }
+    guard scope == nil, hasUserEditedInput, !previewingSelection, let sites = siteSearch?.sites else { return nil }
     let key = userTypedRawValue.lowercased()
+    guard !key.isEmpty, !key.contains("/") else { return nil }
     if suggestions.contains(where: { $0.keywordHint == true && $0.keyword?.lowercased() == key
       && ($0.provider == "extension-omnibox" || $0.type == "extension-keyword" || $0.type == "extension-keyword-suggestion") }) { return nil }
-    return siteSearch?.sites.first { $0.keywords.contains(key) }
-  }
-
-  private mutating func refreshSiteHint() {
-    if let old = suggestions.firstIndex(where: { $0.type == "site-search-hint" }) {
-      suggestions.remove(at: old)
-      if let selectedIndex, selectedIndex >= old { self.selectedIndex = selectedIndex == old ? nil : selectedIndex - 1 }
+    if let exact = sites.first(where: { $0.keywords.contains(key) }) { return exact }
+    guard !key.contains(where: { $0.isWhitespace }) else { return nil }
+    let suffix = inlineCompletionSuffix
+    if !suffix.isEmpty {
+      let completion = (key + suffix).lowercased()
+      let host = completion.split(separator: "/").first.map(String.init)
+      return sites.first { site in host.map { site.keywords.contains($0) } == true }
     }
-    guard let site = matchingSite else { return }
-    let index = min(1, suggestions.count)
-    if let selectedIndex, selectedIndex >= index { self.selectedIndex = selectedIndex + 1 }
-    suggestions.insert(.init(id: "site-hint:" + site.id, title: "Search " + site.name,
-      subtitle: "Press Tab to search " + site.name, fillIntoEdit: userTypedRawValue,
-      type: "site-search-hint", allowedToBeDefaultMatch: false), at: index)
+    return sites.first { site in
+      key.count >= (site.minimumPrefixLength ?? 2) && (site.name.lowercased().filter { !$0.isWhitespace }.hasPrefix(key)
+        || site.keywords.contains { $0.hasPrefix(key) })
+    }
   }
 
   mutating func enterSite(_ site: RadiusAddressFieldSite, method: String = "tab") -> RadiusNativeOmniboxInputEvent {
@@ -654,7 +654,6 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
       applySelectedPreview()
     }
     updateInlineCompletion(update)
-    refreshSiteHint()
     return true
   }
 
@@ -663,7 +662,7 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
     preventInlineAutocomplete: Bool = false
   ) -> RadiusNativeOmniboxInputEvent {
     if activeSite != nil { return editSite(query: displayValue, scopeChanged: false) }
-    if siteSearch?.space == true, !preventInlineAutocomplete, displayValue == userTypedRawValue + " ", let site = matchingSite {
+    if siteSearch?.space == true, !preventInlineAutocomplete, displayValue == userTypedRawValue + " ", let site = matchingSite, site.keywords.contains(userTypedRawValue.lowercased()) {
       return enterSite(site, method: "space-at-end")
     }
     if isActionsMode {
@@ -706,7 +705,6 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
       || !displayValue.hasPrefix(previousTypedValue) || inlineCompletionSuffix.isEmpty {
       inlineCompletionValue = nil
     }
-    refreshSiteHint()
     return RadiusNativeOmniboxInputEvent(
       promptId: promptId,
       value: nextRawValue,

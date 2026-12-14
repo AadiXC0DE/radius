@@ -767,6 +767,8 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private let actionPreviewFileIcon = RadiusNativeFileIconView(frame: .zero)
   private var actionPreviewIdentity: String?
   private let scopeLabel = RadiusNativeTextField(labelWithString: "")
+  private let siteOfferTitle = RadiusNativeTextField(labelWithString: "")
+  private let siteOfferKey = RadiusNativeTextField(labelWithString: "Tab ⇥")
   private let scopeSeparator = NSView()
   private let actionsBadge = RadiusNativeOmniboxActionsBadge(frame: .zero)
   private let footer = RadiusNativeOmniboxFooterView(frame: .zero)
@@ -900,6 +902,19 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     textField.cell?.isScrollable = true
     textField.onExternalText = { [weak self] value in self?.commitExternalText(value) }
     cardView.addSubview(textField)
+    siteOfferTitle.font = .systemFont(ofSize: 13)
+    siteOfferTitle.textColor = .secondaryLabelColor
+    siteOfferTitle.lineBreakMode = .byTruncatingTail
+    siteOfferTitle.setAccessibilityIdentifier("radius.omnibar.site-offer")
+    siteOfferKey.font = .systemFont(ofSize: 12, weight: .medium)
+    siteOfferKey.alignment = .center
+    siteOfferKey.wantsLayer = true
+    siteOfferKey.layer?.cornerRadius = 4
+    siteOfferKey.layer?.cornerCurve = .continuous
+    for label in [siteOfferTitle, siteOfferKey] {
+      label.isHidden = true
+      cardView.addSubview(label)
+    }
 
     submitButton.target = self
     submitButton.action = #selector(submitPressed)
@@ -1055,6 +1070,14 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     }
     textField.frame = RadiusNativeOmniboxPanelLayout.textField(cardWidth: cardView.bounds.width,
       scopeWidth: scopeWidth, actionsMode: showsScopePill)
+    if !siteOfferTitle.isHidden {
+      let field = textField.frame
+      let keyWidth: CGFloat = 39
+      let titleWidth = min(ceil(siteOfferTitle.intrinsicContentSize.width), max(0, field.width - keyWidth - 68))
+      siteOfferKey.frame = CGRect(x: field.maxX - keyWidth, y: field.midY - 10, width: keyWidth, height: 20)
+      siteOfferTitle.frame = CGRect(x: siteOfferKey.frame.minX - 8 - titleWidth, y: field.midY - 9, width: titleWidth, height: 18)
+      textField.frame.size.width = max(1, siteOfferTitle.frame.minX - 8 - field.minX)
+    }
     textField.font = .systemFont(ofSize: commandPalette ? 16 : 13)
     updatePassiveCaret()
     let visibleSuggestionCount = session?.suggestions.count ?? 0
@@ -1413,6 +1436,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     )
     preventInlineAutocompleteForNextChange = false
     self.session = session
+    if event.scopeChanged == true, session.activeSite != nil {
+      setEditorValue(session.displayValue, selection: NSRange(location: 0, length: 0))
+    }
     render(
       selectInitialText: false,
       preserveEditorValue: event.scopeChanged != true
@@ -1573,11 +1599,16 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     }
     updateScopePresentation()
     textField.setAccessibilityLabel(session.activeSite.map { "Search " + $0.name } ?? (session.isActionsMode ? "Search \(session.scope?.label ?? "actions")" : "Address and search"))
-    textField.setAccessibilityHelp(session.isActionsMode
+    let offer = session.matchingSite
+    siteOfferTitle.stringValue = offer.map { "Search " + $0.name } ?? ""
+    siteOfferTitle.isHidden = offer == nil
+    siteOfferKey.isHidden = offer == nil
+    siteOfferKey.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+    textField.setAccessibilityHelp(offer.map { "Press Tab to search " + $0.name } ?? (session.isActionsMode
       ? "Use arrow keys to select an action, Return to run it, Tab or Escape to return to search."
       : session.actionsTabEnabled
         ? "Press Tab before typing, or type greater-than, to search Actions."
-        : "Type greater-than to search Actions.")
+        : "Type greater-than to search Actions."))
     submitButton.setAccessibilityLabel(session.isActionsMode ? "Run action" : "Search or navigate")
     textField.placeholderString =
       session.scope?.placeholder ?? request?.placeholder ?? (!commandPalette && session.actionsTabEnabled
@@ -1937,9 +1968,10 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       (session.displayValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !session.hasUserEditedInput)) {
       return toggleActions()
     }
-    if let site = session.matchingSite, !session.previewingSelection || session.selectedSuggestion?.type == "site-search-hint" {
+    if let site = session.matchingSite {
       let event = session.enterSite(site)
       self.session = session
+      setEditorValue(session.displayValue, selection: NSRange(location: 0, length: 0))
       render(selectInitialText: false)
       onInput?(event)
       return true
@@ -1972,7 +2004,6 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   private func submit(commandHeld: Bool? = nil) {
     guard permitsCommittedInteraction else { return }
-    if session?.selectedSuggestion?.type == "site-search-hint" { _ = handleTab(); return }
     if var session, let event = session.enterSelectedSubaction() {
       self.session = session
       render(selectInitialText: false)
