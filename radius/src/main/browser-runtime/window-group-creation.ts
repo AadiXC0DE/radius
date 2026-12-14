@@ -92,9 +92,10 @@ export class WindowGroupCreationService {
       receipt = await driver.execute({ type: 'open', active, placement, expectedRevision: model.revision }) as CreationReceipt
       if (prepared.transferUrl) {
         if (!current()) throw Error('The grouped tab was created but transfer authorization expired')
-        const tab = this.port.window.getBrowserTabModelSnapshot().states.find(tab => tab.id === receipt.tabId)
+        const { tabId } = receipt
+        const tab = this.port.window.getBrowserTabModelSnapshot().states.find(tab => tab.id === tabId)
         if (!tab || tab.url && tab.url !== 'about:blank') throw Error('The terminal destination changed before attachment')
-        await driver.execute({ type: 'navigate', tabId: receipt.tabId, url: prepared.transferUrl(receipt.tabId) })
+        await driver.execute({ type: 'navigate', tabId, url: prepared.transferUrl(tabId) })
       }
     }
     // A later native activation wins while async creation delivery completes.
