@@ -36,10 +36,10 @@ test('chat startup ignores stale Radius logos in both themes and across new-tab 
   for (const url of ['radius://chat/', 'radius://chat/?id=restored', 'radius://newtab/', 'chrome://newtab',
     'chrome://new-tab-page/', 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html']) {
     for (const theme of ['light', 'dark'] as const) {
-      const bubble = theme === 'dark' ? CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI : CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI
+      const placeholder = theme === 'dark' ? CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI : CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI
       for (const override of [undefined, RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI, RADIUS_INTERNAL_PAGE_DARK_FAVICON_DATA_URI]) {
         assert.deepEqual(getBrowserTabFaviconsForUrl(url, [RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI],
-          null, null, null, override, theme), [bubble])
+          null, null, null, override, theme), [placeholder])
       }
     }
   }
@@ -143,14 +143,14 @@ test('chat streaming status retains the conversation favicon for a separate trai
   assert.doesNotMatch(decodeURIComponent(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI), /<animate/)
 })
 
-test('chat conversation favicon uses the Lucide chat bubble without an unread dot', () => {
+test('chat conversation favicon leaves the slot clear until the agent is known', () => {
   assert.match(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI, /^data:image\/svg\+xml/)
   const decoded = decodeURIComponent(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI.split(',')[1] ?? '')
-  assert.match(decoded, /<path d="M7\.9 20A9 9 0 1 0 4 16\.1L2 22Z"/)
+  assert.doesNotMatch(decoded, /<path/)
   assert.doesNotMatch(decoded, /<circle /)
 })
 
-test('chat done status swaps the tab favicon to a chat bubble with a blue dot', () => {
+test('chat done status swaps the tab favicon to only a blue dot for an unresolved agent', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
       'radius://chat/?id=chat-1',
@@ -163,8 +163,15 @@ test('chat done status swaps the tab favicon to a chat bubble with a blue dot', 
   )
   assert.match(CHAT_PAGE_DONE_FAVICON_DATA_URI, /^data:image\/svg\+xml/)
   const decoded = decodeURIComponent(CHAT_PAGE_DONE_FAVICON_DATA_URI.split(',')[1] ?? '')
-  assert.match(decoded, /<path d="M7\.9 20A9 9 0 1 0 4 16\.1L2 22Z"/)
+  assert.doesNotMatch(decoded, /<path/)
   assert.match(decoded, /<circle cx="18\.5" cy="5\.5" r="4" fill="#2F80ED"/)
+})
+
+test('restored chat tabs discard the previous bubble override', () => {
+  const legacy = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#22201A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>'
+  const override = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(legacy)
+  assert.deepEqual(getBrowserTabFaviconsForUrl('radius://chat/', [override], null, null, null, override),
+    [CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI])
 })
 
 test('chat dark theme favicons use white artwork while preserving the blue done dot', () => {
@@ -197,7 +204,7 @@ test('chat dark theme favicons use white artwork while preserving the blue done 
   const conversation = decodeURIComponent(CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI.split(',')[1] ?? '')
   const done = decodeURIComponent(CHAT_PAGE_DONE_DARK_FAVICON_DATA_URI.split(',')[1] ?? '')
   assert.match(streaming, /color="#FFFFFF"/)
-  assert.match(conversation, /stroke="#FFFFFF"/)
+  assert.doesNotMatch(conversation, /<path|<circle/)
   assert.match(done, /stroke="#FFFFFF"/)
   assert.match(done, /fill="#2F80ED"/)
 })

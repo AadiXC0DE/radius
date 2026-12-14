@@ -33,7 +33,7 @@ test('main projection provides product icons and native cached website pixels wi
   f.adapter.dispose(); f.session.dispose()
 })
 
-test('AppKit keeps the chat bubble when the renderer clears the unread indicator', () => {
+test('AppKit clears the unresolved agent icon when the renderer clears the unread indicator', () => {
   const f = setup()
   const chatUrl = 'radius://chat/?id=first'
   f.change({ states: [{ id: 11, url: buildRadiusCoreExtensionSurfaceUrl('chat', { query: { id: 'first' } })! }] })
@@ -66,6 +66,7 @@ test('AppKit paints the seeded agent favicon on the first frame of a new chat', 
   } } } }] })
   const native = projectAppKitWindow(f.session.getSnapshot().model, presentation, 1)
   assert.deepEqual(native.tabs[0].favicons, [getChatAppFavicon('claude', false)])
+  assert.equal(native.tabs[0].hasChatAppFavicon, true)
   f.adapter.dispose(); f.session.dispose()
 })
 
@@ -81,6 +82,7 @@ test('AppKit preserves the active conversation’s app artwork through working, 
     const supplemental = { ...native, tabs: [{ ...tab, faviconStatus, favicons: [icon] }] }
     const state = projectAppKitWindow(model, presentation, 2, supplemental)
     assert.deepEqual(state.tabs[0].favicons, [icon])
+    assert.equal(state.tabs[0].hasChatAppFavicon, true)
     assert.equal(state.tabs[0].faviconStatus, faviconStatus)
     const previous = { ...supplemental.tabs[0], url: 'radius://chat/?id=previous' }
     const stale = projectAppKitWindow(model, presentation, 3, { ...native, tabs: [previous] })

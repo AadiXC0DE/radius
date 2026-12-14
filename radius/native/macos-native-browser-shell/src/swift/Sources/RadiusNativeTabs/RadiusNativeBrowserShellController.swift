@@ -935,6 +935,7 @@ private final class RadiusNativeSplitSegmentView: RadiusNativeInteractiveView, R
       index: segmentIndex,
       statusVisible: !titleLabel.isEditing && (segment.audible || segment.muted),
       statusProgress: statusView.visibilityProgress,
+      hasChatAppFavicon: segment.hasChatAppFavicon,
       appearance: visualStyle
     )
     iconView.frame = geometry.iconFrame
@@ -1494,6 +1495,7 @@ final class RadiusNativeTabRowView: RadiusNativeInteractiveView, RadiusNativeTab
       variant: variant,
       statusVisible: !titleLabel.isEditing && item.kind == .tab && (tab?.audible == true || tab?.muted == true),
       statusProgress: statusView.visibilityProgress,
+      hasChatAppFavicon: tab?.hasChatAppFavicon == true,
       appearance: visualStyle
     )
     selectionSurfaceBounds = geometry.surfaceFrame
