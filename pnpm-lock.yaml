@@ -493,7 +493,7 @@ importers:
         version: 2.0.0(@types/node@25.6.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(@sandbox-technologies/electron@45.7.0-sandbox.2.0.61)
+        version: 4.0.0(@sandbox-technologies/electron@45.7.0-sandbox.2.0.62)
       '@emotion/is-prop-valid':
         specifier: ^1.4.0
         version: 1.4.0
@@ -525,8 +525,8 @@ importers:
         specifier: ^1.4.1
         version: 1.4.1(@shikijs/themes@4.4.3)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
       '@sandbox-technologies/electron':
-        specifier: 45.7.0-sandbox.2.0.61
-        version: 45.7.0-sandbox.2.0.61
+        specifier: 45.7.0-sandbox.2.0.62
+        version: 45.7.0-sandbox.2.0.62
       '@sandbox-technologies/radius-cli':
         specifier: workspace:0.1.63
         version: link:../packages/radius-cli
@@ -615,8 +615,8 @@ importers:
         specifier: ^26.8.1
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
       electron:
-        specifier: npm:@sandbox-technologies/electron@45.7.0-sandbox.2.0.61
-        version: '@sandbox-technologies/electron@45.7.0-sandbox.2.0.61'
+        specifier: npm:@sandbox-technologies/electron@45.7.0-sandbox.2.0.62
+        version: '@sandbox-technologies/electron@45.7.0-sandbox.2.0.62'
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -653,6 +653,9 @@ importers:
       node-gyp:
         specifier: 10.3.1
         version: 10.3.1
+      playwright-core:
+        specifier: 1.52.0
+        version: 1.52.0
       prosemirror-model:
         specifier: ^1.25.4
         version: 1.25.4
@@ -3686,8 +3689,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@sandbox-technologies/electron@45.7.0-sandbox.2.0.61':
-    resolution: {integrity: sha512-4XHthwsir0DkmhlSBLMOIO4d95OaifZ4OWW/t+DVg5X8/c8/mJifqz8VQa51JX2I8aHb0CSvbfP0skqDx3nadg==}
+  '@sandbox-technologies/electron@45.7.0-sandbox.2.0.62':
+    resolution: {integrity: sha512-W/WMt1oOjKdTSC23mbUq+mWvQXWBbbEHT4wOKfSVthMQdKYUDduVquHqKXt9ggEKad10tw+oODRicAvJwoDgDA==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -7429,6 +7432,11 @@ packages:
   platform@1.3.6:
     resolution: {integrity: sha512-fnWVljUchTro6RiCFvCXBbNhJc2NijN7oIQxbwsyL0buWJPG85v81ehlHI9fXrJsMNgTofEoWIQeClKpgxFLrg==}
 
+  playwright-core@1.52.0:
+    resolution: {integrity: sha512-l2osTgLXSMeuLZOML9qYODUQoPPnUsKsb5/P6LJ2e6uPKXUdPK5WYhN4z03G+YNbWmGDY4YENauNu4ZKczreHg==}
+    engines: {node: '>=18'}
+    hasBin: true
+
   plist@3.1.0:
     resolution: {integrity: sha512-uysumyrvkUX0rX/dEVqt8gC3sTBzd4zoWfLeS29nb53imdaXVvLINYXTI2GNqzaMuvacNx4uJQ8+b3zXR0pkgQ==}
     engines: {node: '>=10.4.0'}
@@ -9620,9 +9628,9 @@ snapshots:
     dependencies:
       '@types/node': 25.6.0
 
-  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@45.7.0-sandbox.2.0.61)':
+  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@45.7.0-sandbox.2.0.62)':
     dependencies:
-      electron: '@sandbox-technologies/electron@45.7.0-sandbox.2.0.61'
+      electron: '@sandbox-technologies/electron@45.7.0-sandbox.2.0.62'
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -12187,7 +12195,7 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.60.2':
     optional: true
 
-  '@sandbox-technologies/electron@45.7.0-sandbox.2.0.61':
+  '@sandbox-technologies/electron@45.7.0-sandbox.2.0.62':
     dependencies:
       '@electron-internal/extract-zip': 1.0.4
       '@electron/get': 5.0.0
@@ -16716,6 +16724,8 @@ snapshots:
       pathe: 2.0.3
 
   platform@1.3.6: {}
+
+  playwright-core@1.52.0: {}
 
   plist@3.1.0:
     dependencies:
