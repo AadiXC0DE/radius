@@ -6,6 +6,20 @@ import test from 'node:test'
 import { SiteSearchStore } from '../../src/main/features/navigation/site-search-store'
 import { siteDestination, validSearchTemplate } from '../../src/shared/navigation/site-search'
 
+test('a fresh profile ships the site search shortcuts and alternate hostnames', () => {
+  const catalog = new SiteSearchStore(null).catalog()
+  assert.equal(catalog.space, true)
+  assert.equal(catalog.sites.length, 30)
+  for (const [keyword, expected] of Object.entries({
+    ddg: 'DuckDuckGo', google: 'Google', wiki: 'Wikipedia', gmaps: 'Google Maps',
+    images: 'Google Images', img: 'Google Images', tr: 'Google Translate',
+    twitter: 'X', adev: 'Apple Developer', music: 'Apple Music',
+    'youtu.be': 'YouTube', 'old.reddit.com': 'Reddit', 'chat.openai.com': 'ChatGPT',
+  })) {
+    assert.deepEqual(catalog.sites.filter(site => site.keywords.includes(keyword)).map(site => site.name), [expected])
+  }
+})
+
 test('profile learns sites, remembers queries and persists alias and shortcut edits', t => {
   const dir = mkdtempSync(join(tmpdir(), 'site-search-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

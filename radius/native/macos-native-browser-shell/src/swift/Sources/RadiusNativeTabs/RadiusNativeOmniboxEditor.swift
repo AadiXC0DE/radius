@@ -1039,14 +1039,13 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       increasedContrast: currentAccessibilityAppearance.increasedContrast,
       reduceTransparency: currentAccessibilityAppearance.reduceTransparency)
     let scopeWidth = measuredScopeWidth()
-    let actionsMode = session?.isActionsMode == true
     let iconSize = RadiusNativeOmniboxRowMetrics.iconSize
     searchIcon.frame = CGRect(x: 29 - iconSize / 2, y: 29 - iconSize / 2, width: iconSize, height: iconSize)
     actionPreviewFileIcon.frame = searchIcon.frame
-    actionsBadge.isHidden = !actionsMode
+    actionsBadge.isHidden = !showsScopePill
     if scopeWidth > 0 {
-      scopeLabel.isHidden = actionsMode
-      scopeSeparator.isHidden = actionsMode
+      scopeLabel.isHidden = showsScopePill
+      scopeSeparator.isHidden = showsScopePill
       actionsBadge.frame = CGRect(x: 46, y: 18, width: scopeWidth, height: RadiusNativeOmniboxActionsBadge.height)
       scopeLabel.frame = CGRect(x: 46, y: 20, width: scopeWidth, height: 26)
       scopeSeparator.frame = CGRect(x: 46 + scopeWidth + 12, y: 22, width: 1, height: 16)
@@ -1055,7 +1054,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       scopeSeparator.isHidden = true
     }
     textField.frame = RadiusNativeOmniboxPanelLayout.textField(cardWidth: cardView.bounds.width,
-      scopeWidth: scopeWidth, actionsMode: actionsMode)
+      scopeWidth: scopeWidth, actionsMode: showsScopePill)
     textField.font = .systemFont(ofSize: commandPalette ? 16 : 13)
     updatePassiveCaret()
     let visibleSuggestionCount = session?.suggestions.count ?? 0
@@ -1506,9 +1505,11 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     needsLayout = true
   }
 
+  private var showsScopePill: Bool { session?.isActionsMode == true || session?.activeSite != nil }
+
   private var panelTheme: RadiusNativeOmniboxPanelTheme {
     .init(dark: request?.appearance == "dark", commandPalette: commandPalette,
-      actionsAccent: session?.isActionsMode == true || session?.activeSite != nil ? panelAccent : nil)
+      actionsAccent: showsScopePill ? panelAccent : nil)
   }
   private var panelAccent: RadiusNativeRGBA {
     let color = NSColor.radiusHex(session?.activeSite?.color ?? request?.accentColor ?? "", fallback: .controlAccentColor).usingColorSpace(.sRGB)
@@ -1531,8 +1532,8 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   private func updateScopePresentation() {
     scopeLabel.stringValue = session?.scope?.label ?? ""
-    scopeLabel.textColor = session?.activeSite.map { NSColor.radiusHex($0.color, fallback: .labelColor) } ?? .secondaryLabelColor
-    actionsBadge.update(title: session?.scope?.label ?? "Actions", accent: panelAccent,
+    scopeLabel.textColor = .secondaryLabelColor
+    actionsBadge.update(title: session?.activeSite?.name ?? session?.scope?.label ?? "Actions", accent: panelAccent,
       accessibility: currentAccessibilityAppearance)
   }
 
@@ -1760,7 +1761,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   }
 
   private func measuredScopeWidth() -> CGFloat {
-    if session?.isActionsMode == true {
+    if showsScopePill {
       let width = actionsBadge.intrinsicContentSize.width
       // Apply the same input-space cap as keyword scopes without adding their
       // text-field padding to the badge's own horizontal insets.

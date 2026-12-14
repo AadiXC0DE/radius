@@ -1683,12 +1683,26 @@ export async function buildNativeSettingsSnapshot(
     const sites = siteSearchStore(generalDownloadSession(siteProfile).storagePath)
     panes.general.rows?.push(
       sectionHeader('site-search-header', 'Site Search'),
-      { id: 'search-sites', label: 'Search sites from the address bar', buttonLabel: 'Manage Sites…', buttonEnabled: true,
-        actionPayload: { type: 'manage-search-sites', sites: sites.sites.sort((a, b) => a.name.localeCompare(b.name)), profileId: siteProfile } },
-      { id: 'site-search-shortcut', label: 'After a site name or alias', value: sites.space ? 'Space or Tab' : 'Tab',
-        menuOptions: [true, false].map(space => ({ id: space ? 'space-tab' : 'tab', label: space ? 'Space or Tab' : 'Tab',
-          selected: sites.space === space, actionPayload: { type: 'set-site-search-space', value: space, profileId: siteProfile } })) },
+      { id: 'search-sites', label: 'Search sites from the address bar', buttonLabel: 'Sites…', buttonEnabled: true,
+        actionPayload: { type: 'select-section', section: 'search-sites' } },
     )
+    panes['search-sites'] = {
+      id: 'search-sites', parentPaneId: 'general', label: 'Sites', title: 'Sites', toolbarLabel: 'General',
+      toolbarIcon: 'gearshape', kind: 'rows',
+      rows: [
+        { id: 'site-search-shortcut', label: 'After a site name or alias', value: sites.space ? 'Space or Tab' : 'Tab',
+          menuOptions: [true, false].map(space => ({ id: space ? 'space-tab' : 'tab', label: space ? 'Space or Tab' : 'Tab',
+            selected: sites.space === space, actionPayload: { type: 'set-site-search-space', value: space, profileId: siteProfile } })) },
+        { id: 'add-search-site', label: 'Custom site', buttonLabel: 'Add Site…', buttonEnabled: true,
+          actionPayload: { type: 'edit-search-site', profileId: siteProfile } },
+        sectionHeader('search-shortcuts', 'Search shortcuts'),
+        ...sites.sites.map(site => ({
+          id: 'site-' + site.id, label: site.name, description: [site.alias, new URL(site.home).hostname].filter(Boolean).join(' · '),
+          value: site.enabled ? undefined : 'Off', buttonLabel: 'Edit…', buttonEnabled: true,
+          actionPayload: { type: 'edit-search-site' as const, site, profileId: siteProfile },
+        })),
+      ],
+    }
   }
   arrangeNativeSettingsPanes(panes)
   const savedDataProfiles = getProfileRegistry().listProfiles().filter(profile => !profile.offTheRecord)
