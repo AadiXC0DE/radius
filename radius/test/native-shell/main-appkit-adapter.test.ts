@@ -17,6 +17,27 @@ import type { TabContextMenuShowResponse } from '../../src/shared/tabs/tab-conte
 import { getChatAppFavicon } from '../../src/shared/tabs/chat-app-favicon'
 
 const presentation = { shellId: 'main', profileName: 'Test', accentColor: '#4285f4', dark: false, privateWindow: false }
+
+test('fresh renderer envelopes retain equal owned rows without aliasing caller input', () => {
+  const f = setup()
+  f.adapter.present({ ...structuredClone(f.states.at(-1)!), shellId: 'renderer', revision: 100 })
+  f.adapter.refresh(true)
+  const first = f.adapter.presentedTabs
+  const envelope = { ...structuredClone(f.states.at(-1)!), shellId: 'renderer', revision: 101 }
+  delete envelope.tabs[0].faviconStatus
+  const publications = f.states.length
+  f.adapter.present(envelope)
+  assert.equal(f.states.length, publications, 'Equal wire values must not cause another bridge write')
+  f.adapter.refresh(true)
+  const retained = f.adapter.presentedTabs
+  assert.equal(retained.length, first.length)
+  for (let i = 0; i < first.length; i++) assert.equal(retained[i], first[i])
+  envelope.tabs[0].favicons.push('data:image/png;base64,foreign')
+  f.adapter.refresh(true)
+  assert.ok(!f.adapter.presentedTabs[0].favicons.includes('data:image/png;base64,foreign'))
+  f.adapter.dispose(); f.session.dispose()
+})
+
 test('main projection provides product icons and native cached website pixels without a renderer', () => {
   const f = setup()
   f.change({ ids: [11, 22, 33], states: [

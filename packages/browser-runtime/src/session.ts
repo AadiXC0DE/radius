@@ -55,6 +55,10 @@ function same(left: unknown, right: unknown): boolean {
   }
   return definedLeft === definedRight
 }
+// Presentation and model observations share wire equality: an absent optional
+// object field and an explicitly undefined field are equivalent.
+export { same as equalBrowserWireValue }
+
 function immutable<T>(value: T): T {
   // Inputs here are freshly structured-cloned models or envelopes containing
   // our already-deep-frozen snapshots/descriptors. Do not walk them again.

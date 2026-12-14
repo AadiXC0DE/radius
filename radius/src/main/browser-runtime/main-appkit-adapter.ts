@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from 'node:util'
+import { equalBrowserWireValue } from './window-session'
 import { AppKitProjectionCache, freezeAppKitProjection, projectAppKitWindow, projectNativeGroups, type WindowPresentation } from '@shared/browser-runtime/appkit-projection'
 import type { BrowserWindowCommand, BrowserWindowCloseBatchResult } from '@shared/browser-runtime/window-session'
 import type { NativeBrowserShellCommandResult, NativeBrowserShellIntent, NativeBrowserShellState } from '@shared/native-shell/contracts'
@@ -51,7 +51,18 @@ export class MainAppKitAdapter {
     if (this.supplemental?.shellId !== state.shellId) this.detach()
     // The renderer owns the incoming envelope. Own an immutable copy before
     // retaining row identities across later native selection observations.
-    this.supplemental = freezeAppKitProjection(structuredClone(state))
+    // Its next full envelope usually repeats the same background-row extras;
+    // retain equal owned rows so that echo does not invalidate every row cache.
+    const previousTabs = new Map(this.supplemental?.tabs.map(tab => [tab.tabId, tab]) ?? [])
+    const retained = state.tabs.map(tab => {
+      const previous = previousTabs.get(tab.tabId)
+      return previous && equalBrowserWireValue(previous, tab) ? previous : null
+    })
+    const owned = structuredClone({ ...state, tabs: state.tabs.filter((_, index) => retained[index] === null) })
+    let index = 0
+    const changed = owned.tabs
+    owned.tabs = retained.map(tab => tab ?? changed[index++])
+    this.supplemental = freezeAppKitProjection(owned)
     return this.publish()
   }
 
@@ -98,7 +109,7 @@ export class MainAppKitAdapter {
     const content = freezeAppKitProjection({ ...next, revision: 0,
       singlePaneLayout: { ...next.singlePaneLayout, layoutRevision: 0 },
       splitPaneToolbars: next.splitPaneToolbars.map(toolbar => ({ ...toolbar, presentationRevision: 0, layoutRevision: 0 })) })
-    if (!force && this.shown && isDeepStrictEqual(content, this.publishedContent)) return true
+    if (!force && this.shown && equalBrowserWireValue(content, this.publishedContent)) return true
     const accepted = this.shown ? this.port.update(next) : this.port.show(next, this.dispatch)
     if (accepted) {
       this.revision = next.revision

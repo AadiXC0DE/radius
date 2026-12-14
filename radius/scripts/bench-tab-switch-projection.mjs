@@ -4,10 +4,8 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { performance } from 'node:perf_hooks'
 import { resolve } from 'node:path'
-import { fileURLToPath, URL, URLSearchParams } from 'node:url'
-import { TextEncoder, TextDecoder } from 'node:util'
+import { fileURLToPath } from 'node:url'
 import { writeFileSync } from 'node:fs'
-import vm from 'node:vm'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 // Use the compiler already pinned by Vite instead of changing the lockfile for
@@ -27,10 +25,10 @@ async function adapter(ref) {
         ? { contents: overrides.get(args.path), loader: 'ts', resolveDir: resolve(args.path, '..') } : undefined)
     } }] })
   const module = { exports: {} }
-  new vm.Script(result.outputFiles[0].text, { filename: ref ?? 'candidate' }).runInNewContext({
-    module, exports: module.exports, require: createRequire(import.meta.url), console, process, structuredClone,
-    URL, URLSearchParams, TextEncoder, TextDecoder, Buffer, setTimeout, clearTimeout,
-  })
+  // Use the same realm as structuredClone and native models. A VM realm would
+  // introduce prototype differences that production never sees and could turn
+  // an equal renderer echo into a spurious native bridge write.
+  new Function('module', 'exports', 'require', result.outputFiles[0].text)(module, module.exports, createRequire(import.meta.url))
   return module.exports.MainAppKitAdapter
 }
 const freeze = value => {
@@ -44,7 +42,7 @@ const result = { baseline, candidate: execFileSync('git', ['rev-parse', 'HEAD'],
   candidateDirty: Boolean(execFileSync('git', ['diff', '--name-only'], { cwd: root, encoding: 'utf8' }).trim()),
   node: process.version, scope: 'CPU-only main AppKit adapter + simulated JSON bridge; no native UI/paint', measurements: [] }
 for (const [label, Adapter] of [['baseline', await adapter(baseline)], ['candidate', await adapter()]]) {
-  for (const mode of ['main-only', 'retained-renderer-presentation']) {
+  for (const mode of ['main-only', 'retained-renderer-presentation', 'renderer-echo']) {
   for (const count of [10, 50, 200, 500]) {
     let notify = () => {}, writes = 0, lastState
     let model = freeze({ revision: 1, layoutRevision: 1, ids: Array.from({ length: count }, (_, i) => i + 1), activeTabId: 1,
@@ -58,7 +56,7 @@ for (const [label, Adapter] of [['baseline', await adapter(baseline)], ['candida
     const session = { getSnapshot: () => ({ model }), subscribe: callback => { notify = callback; callback(); return () => {} } }
     const instance = new Adapter(session, port, () => ({ shellId: label, profileName: 'Bench', dark: false, privateWindow: false, accentColor: '#4285f4' }))
     instance.start()
-    if (mode === 'retained-renderer-presentation') instance.present(structuredClone(lastState))
+    if (mode !== 'main-only') instance.present(structuredClone(lastState))
     const initialWrites = writes
     const samples = []
     for (let i = 0; i < 120; i++) {
@@ -66,13 +64,15 @@ for (const [label, Adapter] of [['baseline', await adapter(baseline)], ['candida
       model = freeze({ ...model, revision: i + 2, layoutRevision: i + 2, activeTabId: id,
         states: model.states.map(tab => tab.id > 2 ? tab : freeze({ ...tab, highlighted: tab.id === id })),
         layout: { ...model.layout, activeSlotId: `s${id}`, focusedCellId: `c${id}` } })
-      const start = performance.now(); notify(); const elapsed = performance.now() - start
+      const start = performance.now(); notify()
+      if (mode === 'renderer-echo') instance.present({ ...structuredClone(lastState), revision: 1000 + i })
+      const elapsed = performance.now() - start
       if (i >= 20) samples.push(elapsed)
     }
-    if (writes !== initialWrites + 120) throw Error(`Lost publications: ${writes}`)
+    if (writes !== initialWrites + 120) throw Error(`Lost or duplicate publications: ${writes}`)
     instance.dispose()
     const sorted = [...samples].sort((a, b) => a - b)
-    result.measurements.push({ label, mode, count, medianMs: sorted[50], p95Ms: sorted[94], samples })
+    result.measurements.push({ label, mode, count, writes, medianMs: sorted[50], p95Ms: sorted[94], samples })
   }
   }
 }

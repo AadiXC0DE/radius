@@ -29,7 +29,11 @@ node radius/scripts/bench-tab-switch-projection.mjs \
 The benchmark bundles the actual baseline and candidate adapters, supplies
 immutable native models, switches between two tabs with 10/50/200/500 tabs,
 and simulates the required JSON bridge write. It measures 100 samples after
-20 warmups, both without a renderer and with retained renderer presentation.
+20 warmups, without a renderer, with retained renderer presentation, and with
+a fresh renderer echo after each switch. All objects execute in one JavaScript
+realm, as in production. The benchmark rejects duplicate bridge publications.
+An earlier cross-realm exploratory harness inflated timings; do not use those
+preliminary numbers. The committed samples use the corrected harness.
 It excludes native command execution, the session read, AppKit rendering and
 input-to-paint latency. It is not a whole-browser latency or RSS claim.
 
