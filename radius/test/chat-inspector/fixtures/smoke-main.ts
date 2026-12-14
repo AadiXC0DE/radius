@@ -159,7 +159,7 @@ try {
   await waitFor('document.body.innerText.includes("Checks failed")')
   assert.equal(await win.webContents.executeJavaScript(`(() => {
     const branch = document.querySelector('button.chat-inspector-heading');
-    return branch.title === '/fixture/worktree' && !branch.querySelector('[data-diff]')
+    return branch.textContent === 'codex/chat-inspector' && branch.title === '/fixture/worktree' && !branch.querySelector('[data-diff]')
       && !document.querySelector('.chat-inspector').innerText.includes('logo.svg');
   })()`), true, 'The branch action stands alone without changed files or line counts')
   const secondPullRequest = 'https://github.com/example/project/pull/43'
