@@ -12,6 +12,7 @@ import * as React from 'react'
 
 import { resolveHarnessBrand, type ToolItem } from '@inspector/chat-core'
 
+import { PlanUpdateRow } from '../agent-items/PlanUpdateRow'
 import { StandaloneCommandRow } from '../agent-items/StandaloneCommandRow'
 import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWait'
 import { BashLsTool } from './BashLs'
@@ -33,8 +34,6 @@ import { ReadTool } from './Read'
 import { SemanticSearchTool } from './SemanticSearch'
 import { SkillTool } from './Skill'
 import { SubagentTool, SubagentToolPresentation } from './Subagent'
-import { TaskTool } from './Task'
-import { TodosTool } from './Todos'
 import { WebFetchTool } from './WebFetch'
 import { WebSearchTool } from './WebSearch'
 import { WriteTool } from './Write'
@@ -53,7 +52,6 @@ import {
   isQuestionTool,
   isSkillTool,
   isSubagentTool,
-  isTaskTool,
 } from './helpers'
 import { PermissionApprovalCard } from './PermissionApproval'
 import { QuestionPromptCard } from './QuestionPrompt'
@@ -123,14 +121,6 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
 
   if (isCompactionTool(item)) {
     return <CompactionTool item={item} payload={payload} />
-  }
-
-  // QUARANTINED legacy routing: rows literally named `task` (pre-0.3.x
-  // Claude SDK / Pi subagents) keep the rich Task card. Checked BEFORE the
-  // kind-based subagent branch so journaled Task cards never downgrade to
-  // the one-line row.
-  if (isTaskTool(item.toolName)) {
-    return <TaskTool item={item} payload={payload} />
   }
 
   if (isSubagentTool(item)) {
@@ -219,7 +209,7 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
     case 'search':
       return <WebSearchTool item={item} payload={payload} />
     case 'todos':
-      return <TodosTool item={item} payload={payload} />
+      return <PlanUpdateRow item={item} isStreaming={isGlobalStreaming} />
     // Defense in depth: skill rows normally route via the dedicated check
     // above, but a kind-declared skill from a host that skips it must still
     // reach the skill view rather than the generic renderer.
