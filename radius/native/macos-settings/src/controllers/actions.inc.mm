@@ -148,9 +148,80 @@
   self.snapshot = snapshot;
 }
 
+- (void)manageSearchSites:(NSDictionary*)payload {
+  NSAlert* sheet = [[NSAlert alloc] init];
+  sheet.messageText = @"Site Search";
+  sheet.informativeText = @"Choose a site to edit or add your own. In its search results address, replace the query with %s.";
+  [sheet addButtonWithTitle:@"Save"];
+  [sheet addButtonWithTitle:@"Cancel"];
+  NSView* form = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 388, 166)];
+  NSPopUpButton* sites = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(92, 136, 292, 26) pullsDown:NO];
+  [sites addItemWithTitle:@"Add Site…"];
+  for (NSDictionary* site in NativeArray(payload[@"sites"])) {
+    NSString* name = NativeString(site[@"name"], @"Site");
+    NSString* title = [site[@"enabled"] boolValue] ? name : [name stringByAppendingString:@" (Off)"];
+    [sites.menu addItemWithTitle:title action:nil keyEquivalent:@""];
+    sites.lastItem.representedObject = site;
+  }
+  [form addSubview:sites];
+  NSMutableArray<NSTextField*>* inputs = [NSMutableArray array];
+  NSArray* labels = @[ @"Site", @"Name", @"Alias", @"Search URL" ];
+  NSArray* examples = @[ @"Team wiki", @"wiki", @"https://wiki.example/search?q=%s" ];
+  for (NSUInteger i = 0; i < labels.count; i++) {
+    CGFloat y = 141 - i * 32;
+    NSTextField* label = [NSTextField labelWithString:labels[i]];
+    label.frame = NSMakeRect(0, y, 86, 18);
+    [form addSubview:label];
+    if (i == 0) continue;
+    NSTextField* field = [[NSTextField alloc] initWithFrame:NSMakeRect(92, y - 2, 292, 24)];
+    field.accessibilityLabel = labels[i];
+    field.placeholderString = examples[i - 1];
+    [form addSubview:field];
+    [inputs addObject:field];
+  }
+  NSButton* enabled = [NSButton checkboxWithTitle:@"Enabled" target:nil action:nil];
+  enabled.frame = NSMakeRect(92, 6, 200, 22);
+  enabled.state = NSControlStateValueOn;
+  [form addSubview:enabled];
+  sites.accessibilityLabel = @"Search site";
+  [sites selectItemAtIndex:0];
+  sites.target = self;
+  sites.action = @selector(selectSearchSite:);
+  objc_setAssociatedObject(sites, kActionPayloadKey, @[ inputs, enabled ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  sheet.accessoryView = form;
+  [sheet beginSheetModalForWindow:self.window
+                completionHandler:^(NSModalResponse response) {
+                  if (response != NSAlertFirstButtonReturn) return;
+                  NSDictionary* site = sites.selectedItem.representedObject;
+                  NSMutableDictionary* change = [@{@"type" : @"save-search-site",
+                    @"profileId" : payload[@"profileId"],
+                    @"name" : inputs[0].stringValue,
+                    @"alias" : inputs[1].stringValue,
+                    @"template" : inputs[2].stringValue,
+                    @"enabled" : @(enabled.state == NSControlStateValueOn)} mutableCopy];
+                  if (site[@"id"]) change[@"id"] = site[@"id"];
+                  EmitActionPayload(change);
+                }];
+}
+
+- (void)selectSearchSite:(NSPopUpButton*)sites {
+  NSArray* controls = objc_getAssociatedObject(sites, kActionPayloadKey);
+  NSArray<NSTextField*>* fields = controls[0];
+  NSButton* enabled = controls[1];
+  NSDictionary* site = sites.selectedItem.representedObject;
+  fields[0].stringValue = NativeString(site[@"name"], @"");
+  fields[1].stringValue = NativeString(site[@"alias"], @"");
+  fields[2].stringValue = NativeString(site[@"template"], @"");
+  enabled.state = !site || [site[@"enabled"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
 - (void)performNativeRowAction:(id)sender {
   id associated = objc_getAssociatedObject(sender, kActionPayloadKey);
   if ([associated isKindOfClass:[NSDictionary class]]) {
+    if ([associated[@"type"] isEqual:@"manage-search-sites"]) {
+      [self manageSearchSites:associated];
+      return;
+    }
     if ([associated[@"type"] isEqual:@"choose-default-download-directory"]) {
       NSOpenPanel* chooser = NSOpenPanel.openPanel;
       chooser.canChooseDirectories = YES; chooser.canChooseFiles = NO; chooser.canCreateDirectories = YES;

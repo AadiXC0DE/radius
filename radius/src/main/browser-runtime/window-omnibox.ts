@@ -1,4 +1,4 @@
-import { MainOmniboxService, type MainOmniboxHost } from '../features/navigation/main-omnibox-service'
+import { MainOmniboxService, type MainOmniboxHost, type MainOmniboxTarget } from '../features/navigation/main-omnibox-service'
 import type { BrowserWindowCommand, BrowserWindowModel } from '@inspector/browser-runtime'
 import { buildOmnibarDefaultActions, omnibarDefaultActionContext, performOmnibarDefaultAction,
   type OmnibarTabCommands } from '@shared/navigation/omnibox/default-actions'
@@ -16,6 +16,7 @@ export interface WindowOmniboxPort extends Pick<MainOmniboxHost, 'show' | 'updat
   /** Command-time authority; the subscription projection can lag a queued
    * native observer delivery. Never use its revision as a new command fence. */
   readForCommand(): BrowserWindowModel
+  siteSearch?(): MainOmniboxTarget['siteSearch']
   profile(): BrowserShellProfileRecord
   authorize(): () => boolean
   observe(invalidated: () => void): () => void
@@ -125,6 +126,7 @@ export function createWindowOmnibox(port: WindowOmniboxPort): MainOmniboxService
       current: isCurrent, effectAuthorized, tabs, performDefault: action => performDefaultAction(action, false),
     }, recent)
     return {
+      siteSearch: port.siteSearch?.(),
       isCurrent, observeInvalidation: port.observe,
       observeActions: actions?.observe,
       actionsTabEnabled: !cancelSplit && port.actions?.settings().configuration.tab_to_activate !== false && Boolean(actions),

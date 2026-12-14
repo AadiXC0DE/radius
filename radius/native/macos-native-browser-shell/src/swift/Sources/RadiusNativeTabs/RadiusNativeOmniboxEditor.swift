@@ -1259,6 +1259,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       request = request.map {
         RadiusNativeOmniboxShowRequest(
           promptId: $0.promptId,
+          siteSearch: $0.siteSearch,
           targetTabId: $0.targetTabId,
           targetCellId: $0.targetCellId,
           sourceNativeLayoutRevision: $0.sourceNativeLayoutRevision,
@@ -1302,6 +1303,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     }
     self.request = RadiusNativeOmniboxShowRequest(
       promptId: request.promptId,
+      siteSearch: request.siteSearch,
       targetTabId: request.targetTabId,
       targetCellId: request.targetCellId,
       sourceNativeLayoutRevision: request.sourceNativeLayoutRevision,
@@ -1506,10 +1508,10 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   private var panelTheme: RadiusNativeOmniboxPanelTheme {
     .init(dark: request?.appearance == "dark", commandPalette: commandPalette,
-      actionsAccent: session?.isActionsMode == true ? panelAccent : nil)
+      actionsAccent: session?.isActionsMode == true || session?.activeSite != nil ? panelAccent : nil)
   }
   private var panelAccent: RadiusNativeRGBA {
-    let color = NSColor.radiusHex(request?.accentColor ?? "", fallback: .controlAccentColor).usingColorSpace(.sRGB)
+    let color = NSColor.radiusHex(session?.activeSite?.color ?? request?.accentColor ?? "", fallback: .controlAccentColor).usingColorSpace(.sRGB)
       ?? NSColor(srgbRed: 67.0/255, green: 101.0/255, blue: 245.0/255, alpha: 1)
     return .init(red: color.redComponent, green: color.greenComponent, blue: color.blueComponent, alpha: color.alphaComponent)
   }
@@ -1529,7 +1531,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   private func updateScopePresentation() {
     scopeLabel.stringValue = session?.scope?.label ?? ""
-    scopeLabel.textColor = .secondaryLabelColor
+    scopeLabel.textColor = session?.activeSite.map { NSColor.radiusHex($0.color, fallback: .labelColor) } ?? .secondaryLabelColor
     actionsBadge.update(title: session?.scope?.label ?? "Actions", accent: panelAccent,
       accessibility: currentAccessibilityAppearance)
   }
@@ -1569,7 +1571,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       frame = paintFrame
     }
     updateScopePresentation()
-    textField.setAccessibilityLabel(session.isActionsMode ? "Search \(session.scope?.label ?? "actions")" : "Address and search")
+    textField.setAccessibilityLabel(session.activeSite.map { "Search " + $0.name } ?? (session.isActionsMode ? "Search \(session.scope?.label ?? "actions")" : "Address and search"))
     textField.setAccessibilityHelp(session.isActionsMode
       ? "Use arrow keys to select an action, Return to run it, Tab or Escape to return to search."
       : session.actionsTabEnabled
@@ -1934,6 +1936,13 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       (session.displayValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !session.hasUserEditedInput)) {
       return toggleActions()
     }
+    if let site = session.matchingSite, !session.previewingSelection || session.selectedSuggestion?.type == "site-search-hint" {
+      let event = session.enterSite(site)
+      self.session = session
+      render(selectInitialText: false)
+      onInput?(event)
+      return true
+    }
     if !session.displayValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       session.confirmSelectedTabSwitchIfAvailable()
     {
@@ -1962,6 +1971,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
 
   private func submit(commandHeld: Bool? = nil) {
     guard permitsCommittedInteraction else { return }
+    if session?.selectedSuggestion?.type == "site-search-hint" { _ = handleTab(); return }
     if var session, let event = session.enterSelectedSubaction() {
       self.session = session
       render(selectInitialText: false)

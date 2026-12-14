@@ -40,6 +40,7 @@ import {
 
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getSpaceRegistry } from '@main/features/profiles/registry/space-store'
+import { siteSearchStore } from '../navigation/site-search-store'
 import { defaultDownloadDirectory, generalDownloadSession } from './general-download-settings'
 import { buildGeneralSettingsRows } from './general-settings-snapshot'
 import { buildClaudeOtherMacsRows } from './claude-other-macs-snapshot'
@@ -1676,6 +1677,18 @@ export async function buildNativeSettingsSnapshot(
       loginSupported: process.platform === 'darwin' && app.isPackaged,
       updateChannels: getBrowserShellUpdateChannelOptions(),
     }),
+  }
+  const siteProfile = options?.profileId ?? getProfileRegistry().getDefaultProfileId()
+  if (siteProfile && !getProfileRegistry().getProfile(siteProfile)?.offTheRecord) {
+    const sites = siteSearchStore(generalDownloadSession(siteProfile).storagePath)
+    panes.general.rows?.push(
+      sectionHeader('site-search-header', 'Site Search'),
+      { id: 'search-sites', label: 'Search sites from the address bar', buttonLabel: 'Manage Sites…', buttonEnabled: true,
+        actionPayload: { type: 'manage-search-sites', sites: sites.sites.sort((a, b) => a.name.localeCompare(b.name)), profileId: siteProfile } },
+      { id: 'site-search-shortcut', label: 'After a site name or alias', value: sites.space ? 'Space or Tab' : 'Tab',
+        menuOptions: [true, false].map(space => ({ id: space ? 'space-tab' : 'tab', label: space ? 'Space or Tab' : 'Tab',
+          selected: sites.space === space, actionPayload: { type: 'set-site-search-space', value: space, profileId: siteProfile } })) },
+    )
   }
   arrangeNativeSettingsPanes(panes)
   const savedDataProfiles = getProfileRegistry().listProfiles().filter(profile => !profile.offTheRecord)

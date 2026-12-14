@@ -1,3 +1,5 @@
+import { siteDestination } from '@shared/navigation/site-search'
+import type { SiteSearchStore } from './site-search-store'
 import { randomUUID } from 'node:crypto'
 import { OmniboxChromiumSessionService, type OmniboxContentSource } from '@shared/navigation/omnibox/chromium-session-service'
 import { OmniboxSessionController, type OmniboxSessionPorts } from '@shared/navigation/omnibox/session-controller'
@@ -17,6 +19,7 @@ export interface MainOmniboxTarget {
   /** Captures profile/auth generation and native tab ownership, not UI state. */
   isCurrent(): boolean
   ports: Omit<OmniboxSessionPorts, 'isPromptCurrent'>
+  siteSearch?: SiteSearchStore
   displayTitle?: string
   displaySubtitle?: string
   targetCellId?: string | null
@@ -170,6 +173,7 @@ export class MainOmniboxService {
       selectInitialText: launch.selectInitialText, placeholder: launch.placeholder,
       actions: ports.readActions ? [...ports.readActions()] : undefined,
       actionsTabEnabled: target.actionsTabEnabled ?? Boolean(ports.readActions), initialActionsMode: ports.initialActionsMode,
+      siteSearch: target.siteSearch?.catalog(),
       initialSubaction: target.initialSubaction,
       scope: this.controller.scope,
       suggestions: launch.suggestions, defaultActions: ports.defaultActions ? [...ports.defaultActions] : undefined,
@@ -179,6 +183,7 @@ export class MainOmniboxService {
     try {
       const response = this.host.show(request, event => {
         if (current()) {
+          if (event.scope?.keyword?.startsWith('site:') || event.selectedSuggestion?.type === 'site-search-hint') return
           this.controller.handleInput(event)
           if (event.scope?.keyword === ACTIONS_SCOPE.keyword) refreshActions()
         }
@@ -254,7 +259,19 @@ export class MainOmniboxService {
       if (!this.current(prompt.id)) return
       if (result.action === 'fallback') throw Error('The native omnibox presenter rejected the launch')
       prompt.submitting = true
-      const navigated = await this.controller.handleResponse(prompt.id, result)
+      let navigated: boolean
+      if (result.action === 'submit' && result.siteId) {
+        const store = prompt.target.siteSearch
+        const site = store?.sites.find(site => site.enabled && site.id === result.siteId)
+        if (!site || !store) throw Error('This search site is unavailable.')
+        const query = result.value?.trim() ?? ''
+        await prompt.target.ports.navigate(siteDestination(site, query))
+        prompt.accepted = true
+        store.remember(site.id, query)
+        navigated = true
+      } else {
+        navigated = await this.controller.handleResponse(prompt.id, result)
+      }
       prompt.accepted = navigated
       if (this.current(prompt.id)) prompt.target.afterResponse?.(result, navigated)
     } catch (error) {

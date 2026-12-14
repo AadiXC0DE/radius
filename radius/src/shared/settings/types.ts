@@ -576,6 +576,9 @@ export type NativeSettingsAction =
   | { type: 'reorder-spaces'; spaceIds: string[] }
   | { type: 'preview-space-look'; spaceId: string; look: SpaceLook | null }
   | { type: 'set-space-download-directory'; spaceId: string; directory: string | null }
+  | { type: 'manage-search-sites'; profileId: string; sites: import('../navigation/site-search').SearchSite[] }
+  | { type: 'save-search-site'; id?: string; name: string; alias: string; template: string; enabled: boolean; profileId: string }
+  | { type: 'set-site-search-space'; value: boolean; profileId: string }
   | { type: 'choose-default-download-directory' }
   | { type: 'set-default-download-directory'; directory: string }
   | { type: 'set-ask-download-location'; value: boolean }

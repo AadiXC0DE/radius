@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 @testable import RadiusNativeTabs
@@ -9,6 +10,67 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
     width: 700,
     height: 456
   )
+
+  @MainActor
+  func testSiteSearchInAddressAndNewTabEditors() {
+    for palette in [false, true] {
+      let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 800, height: 600),
+        styleMask: [.borderless], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      let editor = RadiusNativeOmniboxEditorView(frame: .zero)
+      editor.commandPalette = palette
+      window.contentView?.addSubview(editor)
+      let wiki = RadiusAddressFieldSite(id: "wiki", name: "Wikipedia", keywords: ["wikipedia"],
+        color: "#445566", recent: [])
+      var response: RadiusNativeOmniboxResponse?
+      XCTAssertTrue(editor.show(request: .init(promptId: "search",
+        siteSearch: .init(space: false, sites: [wiki]), anchorRect: anchor,
+        initialValue: palette ? "" : "https://example.test", actionsTabEnabled: true),
+        onInput: { _ in }, onResolve: { response = $0 }))
+      editor.debugReplaceText("wikipedia")
+      XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.insertTab(_:))))
+      XCTAssertNil(response)
+      XCTAssertEqual(editor.debugTextValue, "")
+      XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
+      editor.debugReplaceText("Ada Lovelace")
+      XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.insertNewline(_:))))
+      XCTAssertEqual(response?.siteId, "wiki")
+      XCTAssertEqual(response?.value, "Ada Lovelace")
+    }
+  }
+
+  func testSiteSearchActivationHistoryAndStaleReplies() throws {
+    let wiki = RadiusAddressFieldSite(id: "wiki", name: "Wikipedia", keywords: ["wiki", "wikipedia"],
+      color: "#445566", recent: ["Ada Lovelace"])
+    for space in [false, true] {
+      var session = RadiusNativeOmniboxSession(request: .init(promptId: "test",
+        siteSearch: .init(space: space, sites: [wiki]), anchorRect: anchor, initialValue: ""))
+      _ = session.edit(displayValue: "Wiki")
+      XCTAssertEqual(session.suggestions.first?.type, "site-search-hint")
+      if space {
+        _ = session.edit(displayValue: "Wiki ")
+      } else {
+        _ = session.edit(displayValue: "Wiki ")
+        XCTAssertNil(session.activeSite)
+        _ = session.edit(displayValue: "Wiki")
+        let site = try XCTUnwrap(session.matchingSite)
+        _ = session.enterSite(site)
+      }
+      XCTAssertEqual(session.scope?.label, "Search Wikipedia")
+      XCTAssertFalse(session.apply(.init(suggestions: [])))
+      XCTAssertEqual(session.submitResponse()?.value, "")
+      XCTAssertEqual(session.suggestions.first?.title, "Ada Lovelace")
+      _ = session.moveSelection(by: 1)
+      XCTAssertEqual(session.submitResponse()?.value, "Ada Lovelace")
+      _ = session.edit(displayValue: "C++")
+      XCTAssertEqual(session.submitResponse()?.siteId, "wiki")
+      XCTAssertEqual(session.submitResponse()?.value, "C++")
+      _ = session.edit(displayValue: "")
+      _ = session.clearScope(preservingDisplayValue: false)
+      XCTAssertEqual(session.displayValue, "Wiki")
+    }
+  }
 
   func testSuggestionsStayHiddenUntilTheUserEdits() {
     var session = makeSession(initialValue: "https://radius.test")

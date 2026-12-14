@@ -1041,6 +1041,8 @@ import { NativeAgentTabsService } from '@main/features/browser-harness/agent-tab
 import { agentTabsController } from '@main/features/browser-harness/agent-tabs/agent-tabs-controller'
 import { nativeAgentTabOwnership, registerNativeAgentTabsWindow } from '@main/features/browser-harness/agent-tabs/native-agent-tabs-registry'
 import { registerNativePopupWindowRouting } from '@main/browser-runtime/native-popup-routing'
+import { siteSearchStore } from './features/navigation/site-search-store'
+import { watchSearchSite } from './features/navigation/site-search-discovery'
 import { registerNativePictureInPictureRouting } from '@main/browser-runtime/native-picture-in-picture-routing'
 import { onWindowClosed } from '@main/browser-runtime/window-lifetime'
 import { resolvePinnedTabCloseShortcutTarget } from '@shared/tabs/pinned-tab-close-shortcut'
@@ -5162,6 +5164,22 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
           const profile = currentProfile()
           return { key: JSON.stringify([profile.id, profile.partition, profile.offTheRecord]), authorized: runtime.captureAuthorization() }
         }, value => runtime.session.getSnapshot().model.states.find(tab => tab.url === value)?.favicons?.[0])
+        let observedSiteTabs = new Set<number>()
+        const observeSites = () => {
+          if (createdWindow.isDestroyed() || !runtime.isAuthorized() || currentProfile().offTheRecord) return
+          const ids = runtime.session.getSnapshot().model.ids
+          const next = new Set<number>()
+          for (const id of ids) {
+            if (observedSiteTabs.has(id)) { next.add(id); continue }
+            const page = nativeWindow.getBrowserTab(id)?.webContents as WebContents | undefined
+            if (!page || page.isDestroyed()) continue
+            watchSearchSite(page)
+            next.add(id)
+          }
+          observedSiteTabs = next
+        }
+        observeSites()
+        const stopObservingSites = runtime.session.subscribe(observeSites)
         const presenter = mainOmnibarPresenter(createdWindow)
         const service = createWindowOmnibox({
           ...presenter,
@@ -5173,6 +5191,10 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
           },
           read: () => runtime.session.getSnapshot().model,
           readForCommand: () => (nativeWindow as import('./browser-runtime/electron-window-driver').NativeSessionWindow).getBrowserTabModelSnapshot(),
+          siteSearch: () => {
+            const profile = currentProfile()
+            return siteSearchStore(profile.offTheRecord ? null : session.fromPartition(profile.partition).storagePath)
+          },
           profile: currentProfile, authorize: () => runtime.captureAuthorization(),
           observe: changed => runtime.session.subscribe(changed),
           execute: command => runtime.session.execute(command),
@@ -5225,7 +5247,7 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
           if (command === 'perform-action') return service.performAction(argument)
           return service.execute(command, argument)
         },
-          dispose: () => { service.dispose(); find.dispose(); if (emptySource && !emptySource.isDestroyed()) emptySource.close() } }
+          dispose: () => { stopObservingSites(); service.dispose(); find.dispose(); if (emptySource && !emptySource.isDestroyed()) emptySource.close() } }
       } },
       { descriptor: { id: 'tabs', title: 'Tabs', commands: [{ id: 'clear', title: 'Clear unpinned tabs' }] },
         load: async () => {

@@ -2,7 +2,8 @@ import { getSettingsImportFlow, setSettingsImportRefresh } from './import-data/r
 import { handleSavedDataAction, leaveSavedDataLibrary } from './saved-data-runtime'
 import { isSettingsActionAvailable } from '@shared/settings/availability'
 import { settingsImportSection } from '@shared/settings/import-presentation'
-import { setGeneralDownloadSettings } from './general-download-settings'
+import { siteSearchStore } from '../navigation/site-search-store'
+import { generalDownloadSession, setGeneralDownloadSettings } from './general-download-settings'
 import { getSpaceDownloadSettings } from './space-download-settings'
 import { applySpaceSettingsAction } from './space-settings-actions'
 import { claudeOtherMacsSignIn } from './claude-other-macs-sign-in'
@@ -557,6 +558,7 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
 }
 
 function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeSettingsAction {
+  if (action.type === 'save-search-site') return { ...action, name: '[redacted]', alias: '[redacted]', template: '[redacted]' }
   if (
     action.type !== 'save-agent-api-key' &&
     action.type !== 'submit-harness-settings'
@@ -796,6 +798,16 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       const operation = handleSyncSettingsAction(action)
       scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       try { await operation } finally { scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' }) }
+      return
+    }
+    case 'save-search-site':
+    case 'set-site-search-space': {
+      const profile = getProfileRegistry().getProfile(action.profileId)
+      if (!profile || profile.offTheRecord) throw Error('Choose a browsing profile.')
+      const store = siteSearchStore(generalDownloadSession(profile.id).storagePath)
+      if (action.type === 'save-search-site') store.edit(action.id, action.name, action.alias, action.template, action.enabled)
+      else store.setSpace(action.value)
+      scheduleMacPresenterRefresh({ harnessAuthMode: 'cached' })
       return
     }
     case 'set-default-download-directory':
