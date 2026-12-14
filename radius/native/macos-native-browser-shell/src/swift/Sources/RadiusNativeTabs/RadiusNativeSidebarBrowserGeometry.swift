@@ -6,18 +6,18 @@ enum RadiusNativeSidebarBrowserGeometry {
   static let headerHeight: CGFloat = 88
   static let footerHeight: CGFloat = 44
 
-  static func address(sidebarWidth: CGFloat, sidebarOnRight: Bool = false) -> CGRect {
+  static func address(sidebarWidth: CGFloat, sidebarOnRight: Bool = false, floating: Bool = false) -> CGRect {
     // Use the same asymmetric content margins as pinned tiles and ordinary
     // rows. The floating card's window inset is applied separately to the
     // entire sidebar; it must not become extra trailing padding here.
-    let metrics = RadiusNativeTabStyle.radius.metrics(sidebarWidth: sidebarWidth, sidebarOnRight: sidebarOnRight)
+    let metrics = RadiusNativeTabStyle.radius.metrics(sidebarWidth: sidebarWidth, sidebarOnRight: sidebarOnRight, floating: floating)
     let left = CGFloat(metrics.normalLeftInset)
     let right = CGFloat(metrics.normalRightInset)
     return CGRect(x: left, y: 46, width: max(0, sidebarWidth - left - right), height: 36)
   }
 
-  static func navigation(sidebarWidth: CGFloat, sidebarOnRight: Bool = false) -> CGRect {
-    let field = address(sidebarWidth: sidebarWidth, sidebarOnRight: sidebarOnRight)
+  static func navigation(sidebarWidth: CGFloat, sidebarOnRight: Bool = false, floating: Bool = false) -> CGRect {
+    let field = address(sidebarWidth: sidebarWidth, sidebarOnRight: sidebarOnRight, floating: floating)
     return CGRect(x: field.minX, y: 12, width: field.width, height: 28)
   }
 
@@ -36,8 +36,8 @@ enum RadiusNativeSidebarBrowserGeometry {
       diffControlFrame: nil, closeSplitControlFrame: closeFrame)
   }
 
-  static func toolbar(sidebarWidth: CGFloat, sidebarOnRight: Bool = false, origin: CGPoint = .zero) -> RadiusNativeToolbarGeometryLayout {
-    let field = address(sidebarWidth: sidebarWidth, sidebarOnRight: sidebarOnRight).offsetBy(dx: origin.x, dy: origin.y)
+  static func toolbar(sidebarWidth: CGFloat, sidebarOnRight: Bool = false, floating: Bool = false, origin: CGPoint = .zero) -> RadiusNativeToolbarGeometryLayout {
+    let field = address(sidebarWidth: sidebarWidth, sidebarOnRight: sidebarOnRight, floating: floating).offsetBy(dx: origin.x, dy: origin.y)
     return .init(omniboxSurfaceFrame: field,
       omniboxActivationFrame: CGRect(x: field.minX, y: field.minY,
         width: max(0, field.width - 60), height: field.height),

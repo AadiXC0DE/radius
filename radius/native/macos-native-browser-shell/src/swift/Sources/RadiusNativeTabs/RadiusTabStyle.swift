@@ -282,9 +282,9 @@ public struct RadiusNativeTabMetrics: Equatable, Sendable {
   public let pinnedSectionTopInset: Double
   public let listTopInset: Double
   public let listBottomInset: Double
-  public let normalLeftInset: Double
+  public var normalLeftInset: Double
   public var normalRightInset: Double
-  public let groupedLeftInset: Double
+  public var groupedLeftInset: Double
   public var groupedRightInset: Double
   public var groupHeaderRightInset: Double
   public let rowHeight: Double
@@ -490,19 +490,21 @@ public struct RadiusNativeTabStyle: Equatable, Sendable {
     return .init(metrics: metrics, motion: .radiusDefaults, appearance: .radiusDefaults)
   }()
 
-  public func metrics(sidebarWidth: Double, sidebarOnRight: Bool = false) -> RadiusNativeTabMetrics {
+  public func metrics(sidebarWidth: Double, sidebarOnRight: Bool = false, floating: Bool = false) -> RadiusNativeTabMetrics {
     var resolved = metrics
     resolved.sidebarWidth = min(
       metrics.sidebarMaximumWidth,
       max(metrics.sidebarMinimumWidth, sidebarWidth)
     )
     if sidebarOnRight {
-      // The left sidebar has an extra trailing glass gutter. The right sidebar
-      // ends at its logical width, so supply the full outer inset in its rows.
-      let offset = metrics.normalLeftInset - metrics.normalRightInset
-      resolved.normalRightInset = metrics.normalLeftInset
-      resolved.groupedRightInset += offset
-      resolved.groupHeaderRightInset += offset
+      // Keep the floating card's inner edge roomy. The window inset outside
+      // the card is separate from these content gutters.
+      let compactInset = 4.0
+      resolved.normalLeftInset = floating ? metrics.normalLeftInset : compactInset
+      resolved.normalRightInset = compactInset
+      resolved.groupedLeftInset += resolved.normalLeftInset - metrics.normalLeftInset
+      resolved.groupedRightInset += compactInset - metrics.normalRightInset
+      resolved.groupHeaderRightInset += compactInset - metrics.normalRightInset
     }
     return resolved
   }

@@ -53,7 +53,7 @@ public enum RadiusSidebarSceneBuilder {
     previewEmptyGroupIds: Set<String> = [],
     clearTabsPending: Bool = false
   ) -> RadiusSidebarScene {
-    let metrics = style.metrics(sidebarWidth: state.sidebarWidth, sidebarOnRight: state.sidebarOnRight)
+    let metrics = style.metrics(sidebarWidth: state.sidebarWidth, sidebarOnRight: state.sidebarOnRight, floating: state.sidebarCollapsed)
     let contentWidth = CGFloat(metrics.sidebarWidth)
     // The sidebar supplies its own section geometry and group surfaces. Avoid
     // constructing the intermediate scene's unused primitives and surfaces.

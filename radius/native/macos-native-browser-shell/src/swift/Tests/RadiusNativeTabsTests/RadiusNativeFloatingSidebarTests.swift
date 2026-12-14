@@ -179,7 +179,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
-  func testSidebarContentSharesEightPointGutters() throws {
+  func testSidebarContentSharesDockedAndFloatingGutters() throws {
     for right in [false, true] {
       for width in [180.0, 220, 360] {
         try withShell(sidebarWidth: width, sidebarOnRight: right, pinnedTab: true) { controller, _, canvas, _, _ in
@@ -197,8 +197,8 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
             }
             @MainActor func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: canvas) }
             let field = try frame(view("radius.toolbar.address"))
-            XCTAssertEqual(field.minX, card.minX + 8)
-            XCTAssertEqual(field.maxX, card.maxX - 8)
+            XCTAssertEqual(field.minX, card.minX + (right && !floating ? 4 : 8))
+            XCTAssertEqual(field.maxX, card.maxX - (right ? 4 : 8))
             XCTAssertEqual(try frame(view("radius.toolbar.navigate-back")).minX, field.minX)
             XCTAssertEqual(try frame(view("radius.toolbar.toggle-sidebar")).maxX, field.maxX)
             XCTAssertEqual(try frame(view("radius.native-shell.app-update")).minX, field.minX)
@@ -242,9 +242,9 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         let toggle = try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar" })
         canvas.layoutSubtreeIfNeeded()
         let pinnedToggle = toggle.convert(toggle.bounds, to: canvas)
-        XCTAssertEqual(pinnedToggle.maxX, 992)
-        XCTAssertEqual(controller.debugSidebarAddressFrame.minX, 8)
-        XCTAssertEqual(controller.debugSidebarAddressFrame.maxX, 312)
+        XCTAssertEqual(pinnedToggle.maxX, 996)
+        XCTAssertEqual(controller.debugSidebarAddressFrame.minX, 4)
+        XCTAssertEqual(controller.debugSidebarAddressFrame.maxX, 316)
         XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
         let collapsed = try XCTUnwrap(readGeometry())
         XCTAssertEqual(collapsed.mainRendererFrame.cgRect, CGRect(x: 0, y: 0, width: 1000, height: 720))
@@ -256,7 +256,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         XCTAssertTrue(controller.debugFloatingSidebarVisible)
         XCTAssertEqual(controller.debugSidebarFrameInRoot.maxX, 994)
         canvas.layoutSubtreeIfNeeded()
-        XCTAssertEqual(toggle.convert(toggle.bounds, to: canvas).maxX, controller.debugSidebarFrameInRoot.maxX - 8)
+        XCTAssertEqual(toggle.convert(toggle.bounds, to: canvas).maxX, controller.debugSidebarFrameInRoot.maxX - 4)
         XCTAssertEqual(readGeometry(), collapsed)
         let site = try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == "radius.toolbar.site-settings" })
         let siteFrame = site.convert(site.bounds, to: canvas)
