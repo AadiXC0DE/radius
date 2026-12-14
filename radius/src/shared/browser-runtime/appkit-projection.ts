@@ -171,7 +171,6 @@ export function projectAppKitWindow(model: BrowserWindowModel, presentation: Win
         active: model.activeTabId === tabId, pinned: Boolean(tab?.pinned), loading: Boolean(tab?.loading),
         canGoBack: Boolean(tab?.canGoBack), canGoForward: Boolean(tab?.canGoForward),
         audible: Boolean(tab?.audible), muted: Boolean(tab?.muted),
-        hasChatAppFavicon: isChatAppFavicon(icons[0]),
         favicons: icons.filter(icon => icon.startsWith('data:image/')),
       }
     }),
