@@ -473,8 +473,10 @@ public struct RadiusNativeOmniboxSession: Equatable, Sendable {
     let suffix = inlineCompletionSuffix
     if !suffix.isEmpty {
       let completion = (key + suffix).lowercased()
-      let host = completion.split(separator: "/").first.map(String.init)
-      return sites.first { site in host.map { site.keywords.contains($0) } == true }
+      if let host = completion.split(separator: "/").first.map(String.init),
+        let site = sites.first(where: { $0.keywords.contains(host) }) {
+        return site
+      }
     }
     return sites.first { site in
       key.count >= (site.minimumPrefixLength ?? 2) && (site.name.lowercased().filter { !$0.isWhitespace }.hasPrefix(key)

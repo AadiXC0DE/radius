@@ -96,6 +96,20 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
     XCTAssertEqual(field.string, "twitter")
   }
 
+  func testUnrelatedHistoryCompletionPreservesTypedSitePrefix() throws {
+    let docs = RadiusAddressFieldSite(id: "docs", name: "Team Docs", keywords: ["team docs", "docs.example"],
+      minimumPrefixLength: 3, color: "#445566", recent: [])
+    var session = RadiusNativeOmniboxSession(request: .init(promptId: "search",
+      siteSearch: .init(space: false, sites: [docs]), anchorRect: anchor, initialValue: ""))
+    _ = session.edit(displayValue: "team")
+    let history = RadiusNativeOmniboxSuggestion(id: "history", title: "Teammates",
+      url: "https://teammates.example", fillIntoEdit: "teammates.example", inlineAutocompletion: "mates.example",
+      allowedToBeDefaultMatch: true)
+    XCTAssertTrue(session.apply(.init(suggestions: [history], defaultIndex: 0, defaultMatchChanged: true)))
+    XCTAssertEqual(session.inlineCompletionSuffix, "mates.example")
+    XCTAssertEqual(session.matchingSite?.id, docs.id)
+  }
+
   func testSiteSearchActivationHistoryAndStaleReplies() throws {
     let wiki = RadiusAddressFieldSite(id: "wiki", name: "Wikipedia", keywords: ["wiki", "wikipedia"],
       color: "#445566", recent: ["Ada Lovelace"])
