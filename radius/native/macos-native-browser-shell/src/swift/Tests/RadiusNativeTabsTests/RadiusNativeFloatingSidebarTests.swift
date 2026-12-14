@@ -788,6 +788,37 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
+  func testToolbarHeightMatchesOnBothSidesThroughoutFocusModeTransitions() throws {
+    for right in [false, true] {
+      var now = 0.0
+      let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
+      try withShell(sidebarOnRight: right, styleMask: [.titled, .closable, .fullSizeContentView],
+        motionCoordinator: RadiusTabMotionCoordinator(rowClock: clock)) { controller, _, canvas, _, _ in
+        let buttons = try ["navigate-back", "reload", "toggle-sidebar"].map { id in
+          try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == "radius.toolbar.\(id)" })
+        }
+        controller.debugSetReducedMotion(false)
+        @MainActor func advanceTransition() {
+          for _ in 0..<60 {
+            now += 1.0 / 60
+            clock.advance()
+            let sidebarY = controller.debugSidebarFrameInRoot.minY
+            XCTAssertTrue((0...6).contains(sidebarY))
+            for button in buttons {
+              XCTAssertEqual(button.convert(button.bounds, to: canvas).midY, sidebarY + 26, accuracy: 0.01)
+            }
+          }
+        }
+        XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+        advanceTransition()
+        XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
+        advanceTransition()
+        XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+        advanceTransition()
+      }
+    }
+  }
+
   func testAnimatedToggleKeepsFooterAlignedWhileSidebarHides() throws {
     // Hidden windows do not receive their window-bound display-link callbacks.
     // Drive the production coordinator explicitly; do not depend on wall time.
