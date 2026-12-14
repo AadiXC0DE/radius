@@ -527,13 +527,12 @@ public enum RadiusNativeBrowserGeometryEngine {
       : nil
     let browserContentBounds = CGRect(x: sidebarOnRight ? 0 : occupiedSidebarWidth, y: 0,
       width: max(0, bounds.width - occupiedSidebarWidth), height: bounds.height)
-    let horizontalInset: CGFloat = sidebarNavigation && sidebarCollapsed ? 4 : outerInset
     let browserCardFrame = contentFullscreen || pagePopup
       ? bounds
       : CGRect(
-        x: browserContentBounds.minX + horizontalInset,
+        x: browserContentBounds.minX + outerInset,
         y: outerInset,
-        width: max(0, browserContentBounds.width - horizontalInset * 2),
+        width: max(0, browserContentBounds.width - outerInset * 2),
         height: max(0, bounds.height - (outerInset * 2))
       )
     if let contentFullscreenWebContentsId {

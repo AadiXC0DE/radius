@@ -57,7 +57,7 @@ final class RadiusNativeCollapsedSidebarOverlayTests: XCTestCase {
 
     let collapsedGeometry = try XCTUnwrap(geometries.last)
     XCTAssertNil(collapsedGeometry.sidebarFrame)
-    XCTAssertEqual(try XCTUnwrap(collapsedGeometry.viewportRect).x, 4, accuracy: 0.001)
+    XCTAssertEqual(try XCTUnwrap(collapsedGeometry.viewportRect).x, 6, accuracy: 0.001)
     XCTAssertLessThan(controller.debugSidebarFrameInRoot.minX, 0)
     XCTAssertEqual(controller.debugSidebarOpacity, 0, accuracy: 0.001)
 

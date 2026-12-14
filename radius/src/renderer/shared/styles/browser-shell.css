@@ -1354,10 +1354,6 @@ html, body, #app {
   );
 }
 
-.window-frame[data-sidebar-collapsed='true'] .window-content--sidebar {
-  padding-inline: 4px;
-}
-
 /* BrowserWindow positions this renderer over AppKit's Chat content frame.
  * The native root contains no browser shell, split tree, or layout spacer. */
 .native-browser-content-host {
