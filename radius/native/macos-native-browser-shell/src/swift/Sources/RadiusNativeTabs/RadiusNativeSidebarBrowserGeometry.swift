@@ -21,8 +21,10 @@ enum RadiusNativeSidebarBrowserGeometry {
     // moving the address field or changing the native button hit targets.
     let field = address(sidebarWidth: sidebarWidth, sidebarOnRight: sidebarOnRight)
     let left: CGFloat = sidebarOnRight ? field.minX : 82
+    // Leave a gap after Reload even with the larger AppKit window buttons.
+    let right = sidebarOnRight ? sidebarWidth - 90 : field.maxX
     return CGRect(x: left, y: 12,
-      width: max(0, field.maxX - left), height: 28)
+      width: max(0, right - left), height: 28)
   }
 
   static func splitToolbar(address: CGRect, close: Bool) -> RadiusNativeToolbarGeometryLayout {

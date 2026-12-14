@@ -20,8 +20,13 @@ test('traffic-light controller serves React fallback and yields to AppKit', asyn
     platform: 'darwin',
   })
   const visibility: boolean[] = []
+  let resize: (() => void) | undefined
   const controller = new RendererWindowTrafficLightController(
     {
+      onResize: listener => {
+        resize = listener
+        return () => { resize = undefined }
+      },
       setVisible: async (visible) => {
         visibility.push(visible)
         return true
@@ -38,25 +43,28 @@ test('traffic-light controller serves React fallback and yields to AppKit', asyn
   assert.deepEqual(visibility, [true, false])
 
   tabLayout.resolve('sidebar', true)
-  assert.deepEqual(visibility, [true, false, true])
+  assert.deepEqual(visibility, [true, false, false])
+  sidebar.setCollapsed(false)
+  resize?.()
+  assert.deepEqual(visibility, [true, false, false, true, true])
 
   mode.configure({
     isStandaloneWindow: false,
     nativeShellPreference: 'native',
     platform: 'darwin',
   })
-  sidebar.setCollapsed(false)
-  assert.deepEqual(visibility, [true, false, true])
+  resize?.()
+  assert.deepEqual(visibility, [true, false, false, true, true])
 
   mode.reportUnavailable('native shell unavailable')
-  assert.deepEqual(visibility, [true, false, true, true])
+  assert.deepEqual(visibility, [true, false, false, true, true, true])
 
   context.resolve({
     appId: 'app-1',
     mode: 'pwa',
     url: 'https://example.com/app',
   })
-  assert.deepEqual(visibility, [true, false, true, true, false])
+  assert.deepEqual(visibility, [true, false, false, true, true, true, false])
 
   controller.dispose()
 })

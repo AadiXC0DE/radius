@@ -10,6 +10,7 @@ interface ReadableStore<T> {
 
 export interface RendererWindowTrafficLightHost {
   setVisible: (visible: boolean) => Promise<boolean>
+  onResize?: (listener: () => void) => () => void
   reportError?: (error: unknown) => void
 }
 
@@ -19,6 +20,7 @@ export interface RendererWindowTrafficLightHost {
  * releases presentation authority whenever the native shell is selected.
  */
 export class RendererWindowTrafficLightController {
+  private lastOnRight = false
   private lastVisible: boolean | null = null
   private readonly unsubscribers: Array<() => void>
 
@@ -32,6 +34,9 @@ export class RendererWindowTrafficLightController {
     this.unsubscribers = [windowContext, mode, sidebar, tabLayout].map((store) => (
       store.subscribe(this.reconcile)
     ))
+    if (host.onResize) this.unsubscribers.push(host.onResize(() => {
+      if (this.lastOnRight) this.reconcile(true)
+    }))
     this.reconcile()
   }
 
@@ -39,8 +44,9 @@ export class RendererWindowTrafficLightController {
     for (const unsubscribe of this.unsubscribers) unsubscribe()
   }
 
-  private readonly reconcile = (): void => {
+  private readonly reconcile = (resized = false): void => {
     if (this.mode.getSnapshot().mode === 'native') {
+      this.lastOnRight = false
       this.lastVisible = null
       return
     }
@@ -51,9 +57,11 @@ export class RendererWindowTrafficLightController {
     const sidebarCollapsed = this.sidebar.getSnapshot().collapsed
     const visible = !(
       isPwaWindow
-      || (!isStandaloneWindow && layout === 'sidebar' && sidebarCollapsed && !sidebarOnRight)
+      || (!isStandaloneWindow && layout === 'sidebar' && sidebarCollapsed)
     )
-    if (visible === this.lastVisible) return
+    const onRight = !isStandaloneWindow && layout === 'sidebar' && sidebarOnRight
+    if (!resized && visible === this.lastVisible && onRight === this.lastOnRight) return
+    this.lastOnRight = onRight
     this.lastVisible = visible
     void this.host.setVisible(visible).catch((error) => {
       this.host.reportError?.(error)

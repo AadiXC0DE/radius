@@ -1330,17 +1330,8 @@ html, body, #app {
   --tabs-sidebar-group-tab-right-inset: 14px;
 }
 
-:root:not([data-contentview-html-fullscreen='true']) .window-frame[data-reserve-window-buttons='true'] .window-content--sidebar {
-  position: relative;
-  padding-top: calc(var(--window-titlebar-height) + 6px);
-}
-
-:root:not([data-contentview-html-fullscreen='true']) .window-frame[data-reserve-window-buttons='true'] .window-content--sidebar::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 82px;
-  height: var(--window-titlebar-height);
-  -webkit-app-region: drag;
+.window-frame[data-reserve-window-buttons='true'] .tabs-sidebar__header {
+  padding-right: 82px;
 }
 
 .window-frame[data-sidebar-on-right='true'] .tabs-sidebar__resize-handle {

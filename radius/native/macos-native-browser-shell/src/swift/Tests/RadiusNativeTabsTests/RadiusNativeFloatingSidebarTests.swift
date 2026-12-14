@@ -165,24 +165,27 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
-  func testRightSidebarKeepsWindowButtonsAbovePageWhilePinnedHiddenAndFloating() throws {
+  func testWindowButtonsFollowRightSidebarWithoutCoveringNavigation() throws {
     try withShell(sidebarOnRight: true, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]) {
       controller, window, canvas, readGeometry, _ in
-      func assertButtons() throws {
-        let pageTop = try XCTUnwrap(readGeometry()).mainRendererFrame.cgRect.minY
+      @MainActor func assertButtons(visible: Bool) throws {
+        XCTAssertEqual(try XCTUnwrap(readGeometry()).mainRendererFrame.cgRect.minY, 0)
+        let reload = try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == "radius.toolbar.reload" })
         for (index, type) in RadiusNativeWindowChromePolicy.trafficLightButtonTypes.enumerated() {
           let button = try XCTUnwrap(window.standardWindowButton(type))
           let frame = button.convert(button.bounds, to: canvas)
-          XCTAssertFalse(button.isHidden)
-          XCTAssertEqual(frame.minX, 16 + CGFloat(index) * 23)
-          XCTAssertLessThan(frame.maxY, pageTop)
+          XCTAssertEqual(!button.isHidden, visible)
+          if visible {
+            XCTAssertEqual(frame.maxX, controller.debugSidebarFrameInRoot.maxX - 16 - CGFloat(2 - index) * 23)
+            XCTAssertLessThan(reload.convert(reload.bounds, to: canvas).maxX, frame.minX)
+          }
         }
       }
-      try assertButtons()
+      try assertButtons(visible: true)
       XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
-      try assertButtons()
+      try assertButtons(visible: false)
       XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
-      try assertButtons()
+      try assertButtons(visible: true)
     }
   }
 
@@ -191,7 +194,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       try withShell(split: split, sidebarOnRight: true) { controller, window, canvas, readGeometry, _ in
         XCTAssertTrue(controller.setSpacePresented(true))
         let expanded = try XCTUnwrap(readGeometry())
-        XCTAssertEqual(expanded.mainRendererFrame.cgRect, CGRect(x: 0, y: 40, width: 710, height: 680))
+        XCTAssertEqual(expanded.mainRendererFrame.cgRect, CGRect(x: 0, y: 0, width: 710, height: 720))
         XCTAssertEqual(expanded.sidebarFrame?.cgRect.minX, 710)
         let handle = try XCTUnwrap(descendants(canvas).compactMap { $0 as? RadiusNativeSidebarResizeHandle }.first)
         XCTAssertEqual(handle.frame.midX, 710)
@@ -209,7 +212,7 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
         XCTAssertEqual(controller.debugSidebarAddressFrame.maxX, 312)
         XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
         let collapsed = try XCTUnwrap(readGeometry())
-        XCTAssertEqual(collapsed.mainRendererFrame.cgRect, CGRect(x: 0, y: 40, width: 1000, height: 680))
+        XCTAssertEqual(collapsed.mainRendererFrame.cgRect, CGRect(x: 0, y: 0, width: 1000, height: 720))
         _ = controller.handleSidebarOverlayEvent(try mouse(at: .init(x: 2, y: 160), window: window, canvas: canvas))
         XCTAssertFalse(controller.debugFloatingSidebarVisible)
         let edge = try XCTUnwrap(descendants(canvas).compactMap { $0 as? RadiusNativeSidebarRevealEdge }.first)

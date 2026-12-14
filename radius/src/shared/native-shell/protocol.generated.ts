@@ -8,7 +8,6 @@ export const NATIVE_BROWSER_SHELL_INTENT_EVENT = 'native-browser-shell:intent'
 export const NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL = 'native-browser-shell:command-result'
 export const NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL = 'native-browser-shell:viewport-diagnostics-for-test'
 
-export const NATIVE_BROWSER_SHELL_WINDOW_CONTROLS_HEADER_HEIGHT = 40
 export const NATIVE_BROWSER_SHELL_SIDEBAR_WIDTH = 220
 export const NATIVE_BROWSER_SHELL_SIDEBAR_MINIMUM_WIDTH = 180
 export const NATIVE_BROWSER_SHELL_NAVIGATION_CONTROLS_WIDTH = 130

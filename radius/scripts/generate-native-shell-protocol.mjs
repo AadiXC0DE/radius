@@ -156,7 +156,6 @@ export const NATIVE_BROWSER_SHELL_INTENT_EVENT = ${renderTypescript(schema.chann
 export const NATIVE_BROWSER_SHELL_COMMAND_RESULT_CHANNEL = ${renderTypescript(schema.channels.commandResult)}
 export const NATIVE_BROWSER_SHELL_VIEWPORT_DIAGNOSTICS_CHANNEL = ${renderTypescript(schema.channels.viewportDiagnostics)}
 
-export const NATIVE_BROWSER_SHELL_WINDOW_CONTROLS_HEADER_HEIGHT = ${schema.defaults.windowControlsHeaderHeight}
 export const NATIVE_BROWSER_SHELL_SIDEBAR_WIDTH = ${schema.defaults.sidebarWidth}
 export const NATIVE_BROWSER_SHELL_SIDEBAR_MINIMUM_WIDTH = ${schema.defaults.sidebarMinimumWidth}
 export const NATIVE_BROWSER_SHELL_NAVIGATION_CONTROLS_WIDTH = ${schema.defaults.navigationControlsWidth}
@@ -181,7 +180,6 @@ import Foundation
 
 public enum RadiusNativeShellProtocol {
   public static let version = ${schema.protocolVersion}
-  public static let windowControlsHeaderHeight: Double = ${schema.defaults.windowControlsHeaderHeight}
   public static let sidebarWidth: Double = ${schema.defaults.sidebarWidth}
   public static let sidebarMinimumWidth: Double = ${schema.defaults.sidebarMinimumWidth}
   public static let navigationControlsWidth: Double = ${schema.defaults.navigationControlsWidth}

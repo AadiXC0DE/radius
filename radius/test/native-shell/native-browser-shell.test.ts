@@ -1122,8 +1122,6 @@ test('native main renderer geometry reserves AppKit sidebar space without a DOM 
   }), 'applied')
   assert.deepEqual(calls.at(-1), { x: 220, y: 0, width: 980, height: 800 })
   controller.applyState({ ...state, sidebarOnRight: true }, { x: 0, y: 0, width: 1200, height: 800 })
-  assert.deepEqual(calls.at(-1), { x: 0, y: 40, width: 980, height: 760 })
-  controller.applyState({ ...state, sidebarOnRight: true }, { x: 0, y: 0, width: 1200, height: 800 }, true)
   assert.deepEqual(calls.at(-1), { x: 0, y: 0, width: 980, height: 800 })
 
   const geometry = {

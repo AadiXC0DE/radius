@@ -11,7 +11,6 @@
   },
   "defaults": {
     "sidebarWidth": 220,
-    "windowControlsHeaderHeight": 40,
     "sidebarMinimumWidth": 180,
     "navigationControlsWidth": 130,
     "navigationControlsHeight": 28

@@ -1,4 +1,3 @@
-import { NATIVE_BROWSER_SHELL_WINDOW_CONTROLS_HEADER_HEIGHT } from './protocol.generated'
 import type {
   NativeBrowserShellGeometry,
   NativeBrowserShellRect,
@@ -109,28 +108,23 @@ function normalizedRendererBounds(
   bounds: NativeBrowserShellRect,
   sidebarWidth: number,
   sidebarOnRight: boolean,
-  reserveWindowControls: boolean,
 ): NativeBrowserShellRect {
   const width = Math.max(0, Math.round(bounds.width))
   const height = Math.max(0, Math.round(bounds.height))
   const inset = Math.min(width, Math.max(0, Math.round(sidebarWidth)))
-  const y = reserveWindowControls ? Math.min(height, NATIVE_BROWSER_SHELL_WINDOW_CONTROLS_HEADER_HEIGHT) : 0
-  return { x: sidebarOnRight ? 0 : inset, y, width: width - inset, height: height - y }
+  return { x: sidebarOnRight ? 0 : inset, y: 0, width: width - inset, height }
 }
 
 
 export function nativeBrowserShellMainRendererBoundsForState(
   state: NativeBrowserShellState,
   windowContentBounds: NativeBrowserShellRect,
-  systemFullscreen = false,
 ): NativeBrowserShellRect {
-  const fullPage = state.contentFullscreen || state.contentFullscreenWebContentsId != null || state.pagePopup
-  const sidebarWidth = fullPage || state.sidebarCollapsed
+  const sidebarWidth = state.contentFullscreen || state.contentFullscreenWebContentsId != null || state.sidebarCollapsed || state.pagePopup
     ? 0
     : Math.max(state.sidebarMinimumWidth, state.sidebarWidth)
-  const onRight = state.sidebarOnRight === true
-  const reserveWindowControls = onRight && !systemFullscreen && !fullPage
-  return normalizedRendererBounds(windowContentBounds, sidebarWidth, onRight, reserveWindowControls)
+  return normalizedRendererBounds(windowContentBounds, sidebarWidth, state.sidebarOnRight === true)
+
 }
 
 export function nativeBrowserShellMainRendererBoundsForGeometry(
@@ -154,10 +148,9 @@ export class NativeBrowserShellMainRendererGeometryController {
   applyState(
     state: NativeBrowserShellState,
     windowContentBounds: NativeBrowserShellRect,
-    systemFullscreen = false,
   ): NativeBrowserGeometryApplyResult {
     return this.target.setMainWebContentsViewBoundsOverride(
-      nativeBrowserShellMainRendererBoundsForState(state, windowContentBounds, systemFullscreen),
+      nativeBrowserShellMainRendererBoundsForState(state, windowContentBounds),
     ) ? 'applied' : 'pending'
   }
 

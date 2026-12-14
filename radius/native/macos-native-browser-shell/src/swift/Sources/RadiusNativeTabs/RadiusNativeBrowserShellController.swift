@@ -5369,8 +5369,9 @@ final class RadiusNativeBrowserShellController: NSObject {
       return
     }
     trafficLights?.present(in: rootView,
-      horizontalOffset: state.sidebarOnRight ? 0 : sidebarNavigationOffset,
-      visible: state.sidebarOnRight || sidebarVisuallyPresented)
+      horizontalOffset: sidebarNavigationOffset,
+      trailingEdge: state.sidebarOnRight ? sidebarView.frame.maxX : nil,
+      visible: sidebarVisuallyPresented)
   }
 
   private func scheduleCollapsedSidebarOverlayHide() {
@@ -5454,7 +5455,6 @@ final class RadiusNativeBrowserShellController: NSObject {
       sidebarMaximumWidth: CGFloat(metrics.sidebarMaximumWidth),
       sidebarCollapsed: sidebarCollapsed,
       sidebarOnRight: state.sidebarOnRight,
-      systemFullscreen: enteringSystemFullscreen || parentWindow?.styleMask.contains(.fullScreen) == true,
       contentFullscreen: state.contentFullscreen,
       contentFullscreenWebContentsId: state.contentFullscreenWebContentsId,
       nativeSplitControlEnabled: state.nativeSplitControlEnabled,
@@ -5564,7 +5564,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     spaceCreationCanvas.isHidden = !creatingSpace || browserChromeHidden || spaceCreationCanvas.frame.isEmpty
     pageTopWindowDragView.frame = RadiusNativePageTopWindowDragGeometry.frame(
       in: rootView.bounds, browserCard: browserGeometry.browserCardFrame,
-      windowControlsHeader: state.sidebarOnRight, hidden: state.pagePopup || browserChromeHidden || state.contentFullscreenWebContentsId != nil ||
+      hidden: state.pagePopup || browserChromeHidden || state.contentFullscreenWebContentsId != nil ||
         parentWindow?.styleMask.contains(.fullScreen) == true)
     pageTopWindowDragView.isHidden = pageTopWindowDragView.frame.isEmpty
     let splitGeometry = RadiusNativeSplitPaneGeometryEngine.layoutWithDividers(
