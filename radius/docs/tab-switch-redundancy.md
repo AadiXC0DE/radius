@@ -56,3 +56,26 @@ Focused regression coverage includes unchanged-token echoes, same-revision
 metadata, unavailable tokens, clone failures, immutable background-row reuse,
 theme/favicon invalidation, grouping ancestry, removals and disposal. The
 500-tab fixture reuses exactly 498 rows on a selection-only change.
+
+## Exact-binary integration qualification
+
+The production Electron driver, window session and main AppKit adapter from
+`7e9c3bd84178d59c50fbeead4453839089724380` passed together in a macOS ARM64
+Tart guest limited to two CPUs and 4 GiB. The artifact-only Electron Preview
+`candidate_GiiWzszOstK6rfw0hZWmw-ri` was compiled from
+`6ba5704bc424e775d3c9d87f56f6014d41281d19`. Its archive SHA-256 is
+`0bd0f3dc2e8dba4698440710aa5660fa6c321bc32489a3789b19089688259c40`.
+
+With 50 lazy tabs, 20 selection commands preserved agreement between native,
+session and projected active IDs. Fresh renderer echoes produced no additional
+bridge writes; 20 identical native observer echoes produced zero model reads.
+A subsequent mute metadata change was observed immediately. The result is in
+`tab-switch-consumer-results.json`. This uses the actual session/adapter code
+and a JSON bridge sink, not the Swift UI, so it does not establish paint timing.
+
+The focused token/session/driver/adapter tests pass 95/95. The broader native
+shell suite has 1,633 passes, one skip and one pre-existing failure in
+`main-action-shortcut-routing.test.ts` (its synchronize fixture returns no
+snapshot). That test and its production inputs are unchanged from the baseline.
+The browser-runtime package typecheck passes. Broad Radius node typechecking
+has the same 140 diagnostics as the baseline, with zero added diagnostics.
