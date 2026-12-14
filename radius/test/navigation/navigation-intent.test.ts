@@ -206,6 +206,40 @@ test('real schemes are not mistaken for host:port input', () => {
   }
 })
 
+test('text that starts with a word and a colon is searched, not opened as a scheme', () => {
+  for (const input of [
+    'TypeError: Cannot read properties of undefined',
+    'error: failed to push some refs',
+    'note: buy milk',
+    're: meeting notes',
+    'c++: vectors',
+  ]) {
+    const intent = classifyNavigationInput(input)
+    assert.equal(intent.reason, 'search', input)
+    assert.equal(intent.direct, false, input)
+    const target = normalizeAddressBarInput(input, isValidAddressBarUrl)
+    assert.equal(target, intent.url, input)
+    assert.ok(target.startsWith('https://www.google.com/search?'), `${input} -> ${target}`)
+  }
+})
+
+test('URLs whose scheme allows spaces still open as typed', () => {
+  for (const input of [
+    'file:///Users/me/My Documents/notes.html',
+    'data:text/html,<h1>hello world</h1>',
+    'javascript:alert("hi there")',
+    'mailto:a@b.com?subject=hello there',
+    'https://example.com/a b',
+  ]) {
+    const intent = classifyNavigationInput(input)
+    assert.equal(intent.reason, 'explicit-scheme', input)
+    assert.equal(intent.url, input)
+  }
+  // Without spaces, any scheme still opens: an app link is not a search.
+  assert.equal(classifyNavigationInput('vscode://file/tmp/a.ts').reason, 'explicit-scheme')
+  assert.equal(classifyNavigationInput('slack://open').reason, 'explicit-scheme')
+})
+
 test('the submitted address for an invalid port is the search, not the typed text', () => {
   for (const input of ['localhost:99999', 'example.com:99999', 'localhost:100000', 'example.com:100000', '10.0.0.10:99999']) {
     const target = normalizeAddressBarInput(input, isValidAddressBarUrl)

@@ -228,8 +228,21 @@ export function buildFallbackSearchUrlForFailedSearch(
   return buildSearchUrl(searchTerms, fallback)
 }
 
-function hasExplicitScheme(input: string): boolean {
-  return /^[a-z][a-z\d+\-.]*:/i.test(input)
+// Schemes whose URLs can hold spaces as typed: a local path, a data: URL, a
+// bookmarklet, a mail subject.
+const SCHEMES_OPENED_WITH_SPACES = new Set([
+  'about', 'blob', 'chrome', 'chrome-extension', 'data', 'file', 'ftp', 'http', 'https',
+  'javascript', 'mailto', 'radius', 'view-source',
+])
+
+/**
+ * `TypeError: x is undefined` or `note: buy milk` is a search, not a URL with a
+ * `typeerror:` scheme: as in Chrome, any other scheme opens only without spaces.
+ */
+export function hasExplicitScheme(input: string): boolean {
+  const scheme = /^([a-z][a-z\d+\-.]*):/i.exec(input)?.[1]
+  if (!scheme) return false
+  return !/\s/.test(input) || SCHEMES_OPENED_WITH_SPACES.has(scheme.toLowerCase())
 }
 
 /**
