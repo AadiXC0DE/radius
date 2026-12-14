@@ -1189,6 +1189,7 @@ declare global {
   }
 
   interface ElectronWebContents extends EventTarget {
+    capturePage(rect?: { x: number; y: number; width: number; height: number }, options?: { thumbnailSize?: { width: number; height: number } }): Promise<Uint8Array | null>
     readonly id: number
     readonly browserTabId?: number
     readonly browserWindowId?: number
