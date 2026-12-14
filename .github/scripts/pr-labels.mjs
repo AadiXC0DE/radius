@@ -1,5 +1,6 @@
-// PR labels: size, area, first-PR, and whose-turn status pills so the open PR
-// list can be skimmed. Runs from .github/workflows/pr-labels.yml.
+// PR labels on contributor PRs: first-pr, trusted, and needs-author pills so the
+// open PR list can be skimmed. Maintainers' PRs get none.
+// Runs from .github/workflows/pr-labels.yml.
 //
 //   node .github/scripts/pr-labels.mjs pr      # relabel the PR in GITHUB_EVENT_PATH
 //   node .github/scripts/pr-labels.mjs sweep   # relabel every open PR
@@ -11,38 +12,28 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-// GitHub always lists labels alphabetically, so names set the visual order:
-// first-pr / maintainer -> needs-* (whose turn) -> size/* -> trusted.
-// Colors keep >= 4.5:1 (WCAG AA) text contrast in light mode and against GitHub's
-// dark page. Size uses a single-hue lightness ramp instead of green-to-red, which
-// read as good/bad and is the pair color-blind viewers confuse most.
+// GitHub lists labels alphabetically: first-pr -> needs-author -> trusted.
+// White text only: each color is dark enough that GitHub's light theme picks white
+// (perceived lightness < 0.453), at >= 7:1 contrast (WCAG AAA for small text).
+// GitHub's dark theme tints the pill and lightens the text itself.
 export const LABELS = {
-  'size/XS': { color: 'ddf4ff', description: 'Fewer than 10 lines changed' },
-  'size/S': { color: 'b6e3ff', description: '10-49 lines changed' },
-  'size/M': { color: '80ccff', description: '50-249 lines changed' },
-  'size/L': { color: '54aeff', description: '250-999 lines changed' },
-  'size/XL': { color: '218bff', description: '1000+ lines changed' },
-  maintainer: { color: 'a475f9', description: 'Opened by a Radius maintainer' },
-  'first-pr': { color: 'ff69b4', description: 'Author has no merged PR here yet. Review these first.' },
-  trusted: { color: '2da44e', description: 'Trusted contributor (see the contributor ladder in CONTRIBUTING.md)' },
-  'needs-maintainer': { color: 'fb8f44', description: 'Waiting on a maintainer review' },
-  'needs-author': { color: 'd0d7de', description: 'Changes requested; waiting on the author' },
+  'first-pr': { color: '99286e', description: 'Author has no merged PR here yet. Review these first.' },
+  'needs-author': { color: '424a53', description: 'Changes requested; waiting on the author' },
+  trusted: { color: '116329', description: 'Trusted contributor (see the contributor ladder in CONTRIBUTING.md)' },
 }
 
 // Labels earlier versions managed. ensureLabels renames or deletes them once.
 export const RENAMED_LABELS = { 'waiting-on-author': 'needs-author' }
 export const RETIRED_LABELS = ['area/chat', 'area/chat-ui', 'area/tabs', 'area/browser-harness', 'area/apps',
-  'area/terminal-git', 'area/native', 'area/ci', 'area/docs']
+  'area/terminal-git', 'area/native', 'area/ci', 'area/docs', 'maintainer',
+  'size/XS', 'size/S', 'size/M', 'size/L', 'size/XL', 'needs-maintainer']
 
-
-// Lockfiles and snapshots would otherwise make dependency bumps look XL.
-const IGNORED_FOR_SIZE = [/(^|\/)pnpm-lock\.yaml$/, /\.snap$/]
 
 // Maintainers hand-pick these authors; edit .github/trusted-contributors.json to add or remove one.
 // The sweep removes the label from open PRs once an author leaves the list.
 export const TRUSTED_CONTRIBUTORS = JSON.parse(readFileSync(new URL('../trusted-contributors.json', import.meta.url), 'utf8')).authors
 
-// Anyone with write access gets only the `maintainer` label: the rest is noise on core-team work.
+// PRs from anyone with write access get no labels at all: pills are for triaging contributor work.
 // (author_association can't be used: private org membership shows up as CONTRIBUTOR to Actions.)
 const MAINTAINER_PERMISSIONS = new Set(['admin', 'maintain', 'write'])
 
@@ -52,18 +43,6 @@ const FIRST_PR_ASSOCIATIONS = new Set(['FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 
 // Pure decision logic (covered by pr-labels.test.mjs)
 // ---------------------------------------------------------------------------
 
-/** @param {{filename: string, additions: number, deletions: number}[]} files */
-export function sizeLabel(files) {
-  const lines = files
-    .filter((f) => !IGNORED_FOR_SIZE.some((re) => re.test(f.filename)))
-    .reduce((sum, f) => sum + f.additions + f.deletions, 0)
-  if (lines < 10) return 'size/XS'
-  if (lines < 50) return 'size/S'
-  if (lines < 250) return 'size/M'
-  if (lines < 1000) return 'size/L'
-  return 'size/XL'
-}
-
 /** True while the author has no merged PR in this repo. Bots never count. */
 export function isFirstPr({ authorAssociation, userType, login }) {
   if (userType === 'Bot' || String(login).endsWith('[bot]')) return false
@@ -71,9 +50,9 @@ export function isFirstPr({ authorAssociation, userType, login }) {
 }
 
 /**
- * Whose turn is it? Drafts get no status. A change request on the current head
- * commit (that no later review from the same reviewer superseded) means the
- * author still owes a push; anything else is waiting on a maintainer.
+ * `needs-author` when a change request on the current head commit (not superseded
+ * by a later review from the same reviewer) means the author still owes a push.
+ * Drafts and everything else get no status label.
  * @param {{draft: boolean, headSha: string, reviews: {user: {login: string}|null, state: string, commit_id: string}[]}} input
  */
 export function statusLabel({ draft, headSha, reviews }) {
@@ -86,7 +65,7 @@ export function statusLabel({ draft, headSha, reviews }) {
   const blocked = [...latestByReviewer.values()].some(
     (r) => r.state === 'CHANGES_REQUESTED' && r.commit_id === headSha,
   )
-  return blocked ? 'needs-author' : 'needs-maintainer'
+  return blocked ? 'needs-author' : null
 }
 
 export function isTrusted(login, trustedContributors = TRUSTED_CONTRIBUTORS) {
@@ -95,9 +74,9 @@ export function isTrusted(login, trustedContributors = TRUSTED_CONTRIBUTORS) {
 }
 
 /** Labels this script owns on a PR; everything else is left alone. */
-export function desiredLabels({ pr, files, reviews, isMaintainer = false, trustedContributors = TRUSTED_CONTRIBUTORS }) {
-  if (isMaintainer && pr.user?.type !== 'Bot') return ['maintainer']
-  const labels = [sizeLabel(files)]
+export function desiredLabels({ pr, reviews, isMaintainer = false, trustedContributors = TRUSTED_CONTRIBUTORS }) {
+  if (isMaintainer && pr.user?.type !== 'Bot') return []
+  const labels = []
   if (isFirstPr({ authorAssociation: pr.author_association, userType: pr.user?.type, login: pr.user?.login })) {
     labels.push('first-pr')
   }
@@ -202,13 +181,12 @@ async function hasWriteAccess(gh, login, cache) {
 }
 
 async function relabel(gh, pr, dryRun, permissionCache = new Map()) {
-  const [files, reviews, isMaintainer] = await Promise.all([
-    gh.paginate(`/repos/${gh.repo}/pulls/${pr.number}/files`),
+  const [reviews, isMaintainer] = await Promise.all([
     gh.paginate(`/repos/${gh.repo}/pulls/${pr.number}/reviews`),
     hasWriteAccess(gh, pr.user.login, permissionCache),
   ])
   const current = pr.labels.map((l) => l.name)
-  const { add, remove } = diffLabels(current, desiredLabels({ pr, files, reviews, isMaintainer }))
+  const { add, remove } = diffLabels(current, desiredLabels({ pr, reviews, isMaintainer }))
   console.log(`#${pr.number}: +[${add.join(', ')}] -[${remove.join(', ')}]`)
   if (dryRun) return
   if (add.length) {
