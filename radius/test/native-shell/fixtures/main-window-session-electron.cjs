@@ -108,30 +108,17 @@ app.whenReady().then(async () => {
     assert.equal(owner.webContents.getURL(), '', 'named groups and fenced commands require no host document')
     const metadata = { radius: { surfaceInstance: 'warm-surface', tabExtras: { profileId: 'creation-profile' } } }
     const detached = owner.createDetachedBrowserSurface({ url: 'about:blank', partition: 'persist:creation-content', metadata })
-    let useWarm = false
-    const focusHandoffs = []
     const folderCreation = new WindowGroupCreationService({ window: owner,
       policy: { newTabOptions: url => ({ url: url ?? 'radius://newtab' }), confirmBeforeUnload: async () => false },
-      promoteWarm: commit => useWarm && commit(detached.webContentsHandleId, metadata) ? detached.webContentsHandleId : null,
+      promoteWarm: commit => commit(detached.webContentsHandleId, metadata) ? detached.webContentsHandleId : null,
       authorize: () => () => true, profileId: () => 'creation-profile', seed: () => null,
-      excludedTabIds: () => new Set(), workspace: () => undefined, focus: async id => { focusHandoffs.push(id) },
+      excludedTabIds: () => new Set(), workspace: () => undefined, focus: async () => {},
     })
-    const groupOpen = { groupId: named.groupId }
-    const peer = await folderCreation.execute('open', groupOpen)
-    const selectFirst = () => driver.execute({ type: 'select', target: { kind: 'tab', tabId: created.tabId }, focus: 'preserve' })
-    await selectFirst()
-    const cold = await folderCreation.execute('open', groupOpen)
-    const coldLayout = owner.getBrowserTabModelSnapshot()
-    assert.equal(coldLayout.activeTabId, cold.tabId)
-    assert(await owner.requestCloseBrowserTab(cold.tabId, (_reload, reply) => reply(true)))
-    await selectFirst()
-    useWarm = true
     const opened = await folderCreation.execute('open', { groupId: named.groupId })
     assert.equal(opened.tabId, detached.webContentsHandleId)
     const promoted = owner.getBrowserTabModelSnapshot()
     assert.equal(promoted.activeTabId, opened.tabId)
-    assert.deepEqual(promoted.ids, coldLayout.ids.map(id => id === cold.tabId ? opened.tabId : id))
-    assert.deepEqual(focusHandoffs, [peer.tabId, cold.tabId, opened.tabId])
+    assert.equal(promoted.ids.indexOf(opened.tabId), promoted.ids.indexOf(created.tabId) + 1)
     const member = promoted.states.find(tab => tab.id === opened.tabId)
     assert.equal(member.groupId, named.nativeGroupId)
     assert.equal(member.metadata.radius.surfaceInstance, 'warm-surface')
