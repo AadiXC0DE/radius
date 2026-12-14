@@ -768,7 +768,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private var actionPreviewIdentity: String?
   private let scopeLabel = RadiusNativeTextField(labelWithString: "")
   private let siteOfferTitle = RadiusNativeTextField(labelWithString: "")
-  private let siteOfferKey = RadiusNativeTextField(labelWithString: "Tab ⇥")
+  private let siteOfferKey = RadiusNativeTextField(labelWithString: "Tab")
   private let scopeSeparator = NSView()
   private let actionsBadge = RadiusNativeOmniboxActionsBadge(frame: .zero)
   private let footer = RadiusNativeOmniboxFooterView(frame: .zero)
@@ -904,10 +904,11 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     cardView.addSubview(textField)
     siteOfferTitle.font = .systemFont(ofSize: 13)
     siteOfferTitle.textColor = .secondaryLabelColor
-    siteOfferTitle.lineBreakMode = .byTruncatingTail
+    siteOfferTitle.maximumNumberOfLines = 1
     siteOfferTitle.setAccessibilityIdentifier("radius.omnibar.site-offer")
     siteOfferKey.font = .systemFont(ofSize: 12, weight: .medium)
     siteOfferKey.alignment = .center
+    siteOfferKey.setAccessibilityIdentifier("radius.omnibar.site-offer-key")
     siteOfferKey.wantsLayer = true
     siteOfferKey.layer?.cornerRadius = 4
     siteOfferKey.layer?.cornerCurve = .continuous
@@ -1070,13 +1071,24 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     }
     textField.frame = RadiusNativeOmniboxPanelLayout.textField(cardWidth: cardView.bounds.width,
       scopeWidth: scopeWidth, actionsMode: showsScopePill)
-    if !siteOfferTitle.isHidden {
+    if let site = session?.matchingSite {
       let field = textField.frame
-      let keyWidth: CGFloat = 39
-      let titleWidth = min(ceil(siteOfferTitle.intrinsicContentSize.width), max(0, field.width - keyWidth - 68))
-      siteOfferKey.frame = CGRect(x: field.maxX - keyWidth, y: field.midY - 10, width: keyWidth, height: 20)
-      siteOfferTitle.frame = CGRect(x: siteOfferKey.frame.minX - 8 - titleWidth, y: field.midY - 9, width: titleWidth, height: 18)
-      textField.frame.size.width = max(1, siteOfferTitle.frame.minX - 8 - field.minX)
+      let gap: CGFloat = 8
+      let keyWidth = ceil(siteOfferKey.attributedStringValue.size().width) + 14
+      let fullTitle = "Search " + site.name
+      // Measure unconstrained text. A label's intrinsic size can reflect its
+      // previous, narrower frame after an edit or a window resize.
+      func labelWidth(_ title: String) -> CGFloat {
+        ceil((title as NSString).size(withAttributes: [.font: siteOfferTitle.font!]).width) + 6
+      }
+      let available = field.width - max(64, field.width * 0.32) - keyWidth - 2 * gap
+      let title = labelWidth(fullTitle) <= available ? fullTitle : "Site search"
+      if siteOfferTitle.stringValue != title { siteOfferTitle.stringValue = title }
+      siteOfferTitle.toolTip = title == fullTitle ? nil : fullTitle
+      let titleWidth = labelWidth(title)
+      siteOfferKey.frame = CGRect(x: field.maxX - keyWidth, y: field.midY - 9, width: keyWidth, height: 18)
+      siteOfferTitle.frame = CGRect(x: siteOfferKey.frame.minX - gap - titleWidth, y: field.midY - 9, width: titleWidth, height: 18)
+      textField.frame.size.width = max(1, siteOfferTitle.frame.minX - gap - field.minX)
     }
     textField.font = .systemFont(ofSize: commandPalette ? 16 : 13)
     updatePassiveCaret()
@@ -1600,7 +1612,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     updateScopePresentation()
     textField.setAccessibilityLabel(session.activeSite.map { "Search " + $0.name } ?? (session.isActionsMode ? "Search \(session.scope?.label ?? "actions")" : "Address and search"))
     let offer = session.matchingSite
-    siteOfferTitle.stringValue = offer.map { "Search " + $0.name } ?? ""
+    siteOfferTitle.setAccessibilityLabel(offer.map { "Search " + $0.name })
     siteOfferTitle.isHidden = offer == nil
     siteOfferKey.isHidden = offer == nil
     siteOfferKey.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
