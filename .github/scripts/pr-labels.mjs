@@ -33,26 +33,30 @@ export const LABELS = {
 }
 
 // A changed file gets every area whose pattern matches its path.
-const FEATURE = (names) => new RegExp(`^radius/(src|test)/[^/]+/features/(${names})/`)
+const FEATURE = (names) => new RegExp(`^radius/src/[^/]+/features/(${names})/`)
+// Tests are grouped by topic directly under radius/test/, e.g. radius/test/tabs/ or radius/test/chat-input/.
+const TEST = (names) => new RegExp(`^radius/test/(${names})/`)
 const SHARED = (names) => new RegExp(`^radius/src/shared/(${names})/`)
 export const AREAS = {
   'area/chat': [
     FEATURE('chat|cloud-agents|skills'),
     SHARED('chat|claude-code|pi|agent-runtime'),
     /^packages\/(chat-core|chat-agents)\//,
-    /^radius\/test\/(chat|codex-bridge)/,
+    TEST('chat[^/]*|codex-bridge|claude-code-bridge|pi|agent-runtime|cloud-agents'),
   ],
   'area/chat-ui': [/^packages\/chat-ui\//],
   'area/tabs': [
     FEATURE('tabs|navigation|contentview|sidebar|sidebar-overlay|window|shell|workspaces'),
     SHARED('tabs|navigation|workspaces'),
     /^radius\/src\/main\/windows\//,
+    TEST('tabs|tab-tearout|navigation|windows'),
   ],
   'area/browser-harness': [
     FEATURE('browser-harness|automation|cli|browser-surfaces'),
     SHARED('browser-harness|browser-runtime'),
     /^radius\/src\/[^/]+\/browser-runtime\//,
     /^packages\/(browser-runtime|radius-cli)\//,
+    TEST('browser-harness|automation|browser-surfaces'),
   ],
   'area/apps': [
     /^examples\/radius-apps/,
@@ -65,8 +69,9 @@ export const AREAS = {
     FEATURE('terminal|project-git|worktrees'),
     SHARED('terminal'),
     /^packages\/ghostty-terminal\//,
+    TEST('terminal|project-git|worktrees'),
   ],
-  'area/native': [/^radius\/native\//, FEATURE('native-shell'), SHARED('native-shell')],
+  'area/native': [/^radius\/native\//, FEATURE('native-shell'), SHARED('native-shell'), TEST('native|native-shell')],
   'area/ci': [/^\.github\//, /^radius\/(scripts|build)\//, /^(Makefile|turbo\.json)$/],
   'area/docs': [/^docs\//, /^[^/]+\.md$/, /^radius\/docs\//],
 }
@@ -230,8 +235,9 @@ async function runPr() {
   // Re-read the PR: the event payload's labels and draft flag can be stale by now.
   const { data: pr } = await gh.request('GET', `/repos/${gh.repo}/pulls/${number}`)
   if (pr.state !== 'open') return
-  await ensureLabels(gh)
-  await relabel(gh, pr, process.env.DRY_RUN === '1')
+  const dryRun = process.env.DRY_RUN === '1'
+  if (!dryRun) await ensureLabels(gh)
+  await relabel(gh, pr, dryRun)
 }
 
 async function runSweep() {
@@ -239,7 +245,12 @@ async function runSweep() {
   const dryRun = process.env.DRY_RUN === '1'
   if (!dryRun) await ensureLabels(gh)
   const prs = await gh.paginate(`/repos/${gh.repo}/pulls?state=open`)
-  for (const pr of prs) await relabel(gh, pr, dryRun)
+  for (const { number } of prs) {
+    // Re-read right before deciding: a per-PR run may have relabeled it, or the
+    // author may have pushed, since the list request.
+    const { data: pr } = await gh.request('GET', `/repos/${gh.repo}/pulls/${number}`)
+    if (pr.state === 'open') await relabel(gh, pr, dryRun)
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

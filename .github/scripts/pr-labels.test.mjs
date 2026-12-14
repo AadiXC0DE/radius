@@ -99,3 +99,13 @@ test('quality: listed authors only, case-insensitive', () => {
 test('quality label is removed when an author leaves the list', () => {
   assert.deepEqual(diffLabels(['quality', 'size/XS'], ['size/XS']).remove, ['quality'])
 })
+
+test('test-only PRs get areas from the radius/test/<topic>/ layout', () => {
+  assert.deepEqual(areaLabels(['radius/test/tabs/split.test.ts']), ['area/tabs'])
+  assert.deepEqual(areaLabels(['radius/test/terminal/replay.test.ts']), ['area/terminal-git'])
+  assert.deepEqual(areaLabels(['radius/test/chat-input/composer.test.ts']), ['area/chat'])
+  assert.deepEqual(areaLabels(['radius/test/codex-bridge/mcp-approvals.test.ts']), ['area/chat'])
+  assert.deepEqual(areaLabels(['radius/test/browser-harness/run.test.ts']), ['area/browser-harness'])
+  assert.deepEqual(areaLabels(['radius/test/native-shell/a.test.ts']), ['area/native'])
+  assert.deepEqual(areaLabels(['radius/test/profiles/a.test.ts']), [])
+})
