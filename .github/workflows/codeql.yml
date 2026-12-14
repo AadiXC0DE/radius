@@ -4,11 +4,15 @@
 # never cancelled superseded runs, and let Swift autobuild pick
 # radius/native/pane-kit, so the browser shell's Swift was never analyzed.
 #
-# - Pull requests: actions, C/C++, JS/TS and Python always (each is a
-#   source-only scan, about a minute on Linux). Swift only when the PR
+# - Pull requests: actions, C/C++ and JS/TS always (each is a
+#   source-only scan, 1-4 minutes on Linux). Swift only when the PR
 #   touches the Swift package, because it needs a macOS compile.
 # - Pushes to main and the weekly schedule: every language, full scan.
 # - A newer push to the same PR cancels the older run.
+#
+# Python is not scanned: every .py file is dev tooling, a prototype script or
+# a test fixture, all excluded in .github/codeql/codeql-config.yml, and
+# CodeQL fails a language that has no code to analyze.
 name: CodeQL
 
 on:
@@ -69,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, c-cpp, javascript-typescript, python]
+        language: [actions, c-cpp, javascript-typescript]
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -92,9 +96,12 @@ jobs:
     name: Analyze (swift)
     needs: changes
     if: needs.changes.outputs.swift == 'true'
-    # Standard hosted macOS runners are free for public repositories.
-    # macos-26 ships the Xcode 26 toolchain that swift-tools-version 6.2 needs.
-    runs-on: macos-26
+    # Intel on purpose: CodeQL's Swift tracer runs the toolchain as x86_64,
+    # so on Apple Silicon every swift invocation goes through Rosetta (an
+    # arm64 run spent ~9 minutes before compiling its first file).
+    # Standard hosted macOS runners, Intel included, are free for public
+    # repositories.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     permissions:
       contents: read
@@ -121,6 +128,13 @@ jobs:
             ${{ runner.temp }}/swift-scratch/repositories
             ${{ runner.temp }}/swift-scratch/checkouts
           key: swiftpm-${{ runner.os }}-${{ hashFiles('radius/native/macos-native-browser-shell/src/swift/Package.resolved') }}
+
+      # swift-tools-version 6.2 needs Xcode 26; select the newest installed.
+      - name: Select Xcode 26
+        run: |
+          xcode=$(printf '%s\n' /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcrun swift --version
 
       - name: Resolve Swift packages
         run: xcrun swift package resolve --package-path "$SWIFT_PACKAGE" --scratch-path "$RUNNER_TEMP/swift-scratch"
