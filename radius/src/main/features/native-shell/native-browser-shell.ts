@@ -1010,19 +1010,17 @@ export function registerNativeBrowserShellHandlers(options: {
       }
       owner.requestedRevision = state.revision
       owner.creationPresentation ??= new LatestPresentation(next => {
-        const leaves = (node: NativeBrowserShellState['splitLayout']['slots'][number]['root']): number[] =>
-          node.kind === 'leaf' ? [node.tabId] : node.children.flatMap(leaves)
-        const slot = next.splitLayout.slots.find(slot => slot.id === next.splitLayout.activeSlotId)
-        const visible = new Set(next.singlePaneLayout.enabled
-          ? [next.singlePaneLayout.targetWebContentsId] : slot ? leaves(slot.root) : [])
         if (next.browserContentHidden || next.contentFullscreen) return []
-        return next.tabs.flatMap(tab => {
-          if (!visible.has(tab.tabId)) return []
-          const seed = readChatCreationSeed(tab.url)
-          const contents = electronWebContents.fromId(tab.tabId)
-          const pending = contents ? prepareChatCreationDocument(contents, seed) : null
-          return pending ? [pending] : []
-        })
+        const slot = next.splitLayout.slots.find(slot => slot.id === next.splitLayout.activeSlotId)
+        // Split viewports have independent compositor covers. Commit their final
+        // bounds together immediately, even while a new chat is still booting.
+        if (slot?.root.kind === 'split') return []
+        const tabId = next.singlePaneLayout.enabled ? next.singlePaneLayout.targetWebContentsId : slot?.root.tabId
+        const tab = next.tabs.find(tab => tab.tabId === tabId)
+        if (!tab) return []
+        const contents = electronWebContents.fromId(tab.tabId)
+        const pending = contents && prepareChatCreationDocument(contents, readChatCreationSeed(tab.url))
+        return pending ? [pending] : []
       }, state => {
         if (owners.get(state.shellId) !== owner || owner.sender.isDestroyed() || owner.sourceWindow.isDestroyed()) return false
         const previousState = owner.state

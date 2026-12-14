@@ -33,6 +33,7 @@ const executable = ts.transpileModule(source, {
 }).outputText
 
 function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrowserShellSpace[], withUpdates = false, stableHost = false, spaceSwipeHaptics?: () => boolean) {
+  let pendingDocument: Promise<void> | null = null
   let destroyed = false
   const diagnostics: string[] = []
   let shortcutScopeRefreshes = 0
@@ -113,7 +114,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
   // Run the production IPC handlers and all three production controllers.
   // Only Electron, the native presenter, and timer scheduling are replaced.
   const dependencies: Record<string, unknown> = {
-    './chat-creation-presentation': { prepareChatCreationDocument: () => null },
+    './chat-creation-presentation': { prepareChatCreationDocument: () => pendingDocument },
     '@shared/chat/chat-creation-seed': chatCreationSeed,
     '@shared/native-shell/latest-presentation': latestPresentation,
     '@main/lib/observability/sentry-runtime': { withSentryMain: () => {} },
@@ -131,7 +132,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     '@shared/appearance/chat-bubble': chatBubble,
     electron: {
       BrowserWindow: { fromWebContents: () => window },
-      webContents: { fromId: () => undefined },
+      webContents: { fromId: () => pendingDocument ? {} : undefined },
       ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
     },
     './native-browser-shell-bridge': { getNativeBrowserShellBridge: () => bridge },
@@ -193,6 +194,7 @@ function setup(showSucceeds = true, spacesForSender?: () => contracts.NativeBrow
     run: async action => { updateActions.push(action); return { ok: true, state: updateState } },
   } : undefined })
   return {
+    holdDocument: (pending: Promise<void>) => { pendingDocument = pending },
     resumeCount: () => resumeCount,
     presentSpace: (accepted: boolean) => {
       spacePresentationAccepted = accepted
@@ -374,6 +376,31 @@ test('a missing native bridge cannot report stable Spaces ready', async () => {
   runtime.setBridgeAvailable(false)
   await assert.rejects(runtime.spaceReady(), /require the native browser shell/)
   assert.equal(runtime.timers.size, 0)
+})
+
+test('split geometry publishes synchronously while chat boot is blocked', async () => {
+  const runtime = setup()
+  runtime.show()
+  let ready!: () => void
+  runtime.holdDocument(new Promise(resolve => { ready = resolve }))
+  const one = { kind: 'leaf' as const, id: 'one', tabId: 1 }
+  const two = { kind: 'leaf' as const, id: 'two', tabId: 2 }
+  const single = sanitize.sanitizeNativeBrowserShellState({ shellId: 'lifecycle-test', revision: 1, activeTabId: 1,
+    tabs: [{ tabId: 1, title: 'Source', url: 'radius://chat/' }],
+    splitLayout: { activeSlotId: 'slot', focusedCellId: 'one', slots: [{ id: 'slot', root: one }] } })
+  runtime.updateState(single)
+  assert.equal(runtime.published.at(-1)?.revision, 0)
+  const split = sanitize.sanitizeNativeBrowserShellState({ ...single, revision: 2, nativeLayoutRevision: 2, activeTabId: 2,
+    tabs: [...single.tabs, { tabId: 2, title: 'Chat', url: 'radius://chat/?id=new' }],
+    splitLayout: { activeSlotId: 'slot', focusedCellId: 'two', slots: [{ id: 'slot', root: {
+      kind: 'split', id: 'pair', axis: 'horizontal', sizes: [0.5, 0.5], children: [one, two],
+    } }] } })
+  runtime.updateState(split)
+  assert.equal(runtime.published.at(-1)?.splitLayout.focusedCellId, 'two')
+  ready()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(runtime.published.map(state => state.revision), [0, 2])
+  runtime.destroy()
 })
 
 test('startup waits for restored hidden content viewports, not just sidebar attachment', async () => {
