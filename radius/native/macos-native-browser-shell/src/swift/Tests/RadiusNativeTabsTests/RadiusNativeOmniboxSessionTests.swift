@@ -62,6 +62,28 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testBackspaceFromEmptySiteSearchRestoresCaretAfterTrigger() throws {
+    let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.borderless], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let editor = RadiusNativeOmniboxEditorView(frame: .zero)
+    window.contentView?.addSubview(editor)
+    let site = RadiusAddressFieldSite(id: "x", name: "X", keywords: ["twitter"], color: "#000000", recent: [])
+    XCTAssertTrue(editor.show(request: .init(promptId: "restore", siteSearch: .init(space: false, sites: [site]),
+      anchorRect: anchor, initialValue: ""), onInput: { _ in }, onResolve: { _ in }))
+    let field = try XCTUnwrap(window.firstResponder as? NSTextView)
+    field.insertText("twit", replacementRange: field.selectedRange())
+    XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.insertTab(_:))))
+    XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.deleteBackward(_:))))
+    XCTAssertEqual(field.string, "twit")
+    XCTAssertEqual(field.selectedRange(), NSRange(location: 4, length: 0))
+    XCTAssertTrue(editor.update(.init(suggestions: [suggestion(id: "x", title: "Twitter")])))
+    field.insertText("ter", replacementRange: field.selectedRange())
+    XCTAssertEqual(field.string, "twitter")
+  }
+
   func testSiteSearchActivationHistoryAndStaleReplies() throws {
     let wiki = RadiusAddressFieldSite(id: "wiki", name: "Wikipedia", keywords: ["wiki", "wikipedia"],
       color: "#445566", recent: ["Ada Lovelace"])

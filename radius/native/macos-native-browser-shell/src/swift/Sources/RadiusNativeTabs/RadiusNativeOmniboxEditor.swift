@@ -2287,8 +2287,13 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private func clearScope(preservingDisplayValue: Bool) {
     guard var session else { return }
     let transition = session.isActionsMode ? panelPaintView.captureActionsTransition() : nil
+    let restoresSiteTrigger = session.activeSite != nil && !preservingDisplayValue
     let event = session.clearScope(preservingDisplayValue: preservingDisplayValue)
     self.session = session
+    if restoresSiteTrigger {
+      let trigger = session.displayValue
+      setEditorValue(trigger, selection: NSRange(location: trigger.utf16.count, length: 0))
+    }
     render(selectInitialText: false)
     if let transition {
       panelPaintView.animateActionsTransition(from: transition, reducedMotion: currentAccessibilityAppearance.reduceMotion)
