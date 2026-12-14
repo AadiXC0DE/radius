@@ -5015,8 +5015,14 @@ function startBrowserWindowRuntime(createdWindow: BrowserWindow, profileId: stri
   const loadUndo = () => undo ??= import('./features/tabs/native-recently-closed-service').then(({ NativeRecentlyClosedService, requireNativeUndoWindow }) =>
     new NativeRecentlyClosedService({
       window: requireNativeUndoWindow(createdWindow),
-      policy: () => ({ profileId: currentProfile().id, persistent: profileIdShouldPersistBrowserState(currentProfile().id),
-        excludedTabIds: nativeAgentTabOwnership.ownedTabIds() }),
+      policy: () => {
+        const id = createdWindow.isDestroyed() ? null : profileWindowManager.getWindowProfileId(createdWindow.id)
+        const persistent = profileIdShouldPersistBrowserState(id)
+        if (!id || (persistent && !profileRegistry.hasProfile(id))) {
+          throw Error('Browser window has no profile')
+        }
+        return { profileId: id, persistent, isTabExcluded: tabId => nativeAgentTabOwnership.isOwned(tabId) }
+      },
       authorization: () => runtime.captureAuthorization(), store: nativeRecentlyClosedStore,
       restoreOptions: () => ({ preloadPath: getContentViewKeybindingsPreloadPath(), allowPopups: true,
         allowChromeHistory: currentProfile().allowChromeHistory !== false,
