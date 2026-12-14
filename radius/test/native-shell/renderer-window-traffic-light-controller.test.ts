@@ -37,23 +37,26 @@ test('traffic-light controller serves React fallback and yields to AppKit', asyn
   sidebar.setCollapsed(true)
   assert.deepEqual(visibility, [true, false])
 
+  tabLayout.resolve('sidebar', true)
+  assert.deepEqual(visibility, [true, false, true])
+
   mode.configure({
     isStandaloneWindow: false,
     nativeShellPreference: 'native',
     platform: 'darwin',
   })
   sidebar.setCollapsed(false)
-  assert.deepEqual(visibility, [true, false])
+  assert.deepEqual(visibility, [true, false, true])
 
   mode.reportUnavailable('native shell unavailable')
-  assert.deepEqual(visibility, [true, false, true])
+  assert.deepEqual(visibility, [true, false, true, true])
 
   context.resolve({
     appId: 'app-1',
     mode: 'pwa',
     url: 'https://example.com/app',
   })
-  assert.deepEqual(visibility, [true, false, true, false])
+  assert.deepEqual(visibility, [true, false, true, true, false])
 
   controller.dispose()
 })

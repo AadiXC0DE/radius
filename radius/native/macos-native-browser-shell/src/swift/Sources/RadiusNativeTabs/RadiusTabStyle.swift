@@ -282,11 +282,11 @@ public struct RadiusNativeTabMetrics: Equatable, Sendable {
   public let pinnedSectionTopInset: Double
   public let listTopInset: Double
   public let listBottomInset: Double
-  public let normalLeftInset: Double
-  public let normalRightInset: Double
-  public let groupedLeftInset: Double
-  public let groupedRightInset: Double
-  public let groupHeaderRightInset: Double
+  public var normalLeftInset: Double
+  public var normalRightInset: Double
+  public var groupedLeftInset: Double
+  public var groupedRightInset: Double
+  public var groupHeaderRightInset: Double
   public let rowHeight: Double
   public let rowSpacing: Double
   public let rowCornerRadius: Double
@@ -490,12 +490,21 @@ public struct RadiusNativeTabStyle: Equatable, Sendable {
     return .init(metrics: metrics, motion: .radiusDefaults, appearance: .radiusDefaults)
   }()
 
-  public func metrics(sidebarWidth: Double) -> RadiusNativeTabMetrics {
+  public func metrics(sidebarWidth: Double, sidebarOnRight: Bool = false) -> RadiusNativeTabMetrics {
     var resolved = metrics
     resolved.sidebarWidth = min(
       metrics.sidebarMaximumWidth,
       max(metrics.sidebarMinimumWidth, sidebarWidth)
     )
+    if sidebarOnRight {
+      // Move the row as a unit so indentation and trailing actions keep their reading order.
+      let offset = metrics.normalLeftInset - metrics.normalRightInset
+      resolved.normalLeftInset = metrics.normalRightInset
+      resolved.normalRightInset = metrics.normalLeftInset
+      resolved.groupedLeftInset -= offset
+      resolved.groupedRightInset += offset
+      resolved.groupHeaderRightInset += offset
+    }
     return resolved
   }
 

@@ -504,6 +504,7 @@ public enum RadiusNativeBrowserGeometryEngine {
     sidebarMaximumWidth: CGFloat,
     sidebarCollapsed: Bool,
     sidebarOnRight: Bool = false,
+    systemFullscreen: Bool = false,
     contentFullscreen: Bool,
     contentFullscreenWebContentsId: Int? = nil,
     nativeSplitControlEnabled: Bool = false,
@@ -525,15 +526,17 @@ public enum RadiusNativeBrowserGeometryEngine {
     let sidebarFrame = occupiedSidebarWidth > 0
       ? CGRect(x: sidebarOnRight ? bounds.width - occupiedSidebarWidth : 0, y: 0, width: occupiedSidebarWidth, height: bounds.height)
       : nil
-    let browserContentBounds = CGRect(x: sidebarOnRight ? 0 : occupiedSidebarWidth, y: 0,
-      width: max(0, bounds.width - occupiedSidebarWidth), height: bounds.height)
+    let headerHeight = sidebarOnRight && !systemFullscreen && !contentFullscreen && !pagePopup
+      ? min(bounds.height, RadiusNativeShellProtocol.windowControlsHeaderHeight) : 0
+    let browserContentBounds = CGRect(x: sidebarOnRight ? 0 : occupiedSidebarWidth, y: headerHeight,
+      width: max(0, bounds.width - occupiedSidebarWidth), height: bounds.height - headerHeight)
     let browserCardFrame = contentFullscreen || pagePopup
       ? bounds
       : CGRect(
         x: browserContentBounds.minX + outerInset,
-        y: outerInset,
+        y: browserContentBounds.minY + outerInset,
         width: max(0, browserContentBounds.width - (outerInset * 2)),
-        height: max(0, bounds.height - (outerInset * 2))
+        height: max(0, browserContentBounds.height - (outerInset * 2))
       )
     if let contentFullscreenWebContentsId {
       return RadiusNativeBrowserGeometryLayout(
@@ -609,7 +612,7 @@ public enum RadiusNativeBrowserGeometryEngine {
 
     if sidebarNavigation && !pagePopup {
       let origin = CGPoint(x: sidebarOnRight ? bounds.width - clampedSidebarWidth : 0, y: 0)
-      let chrome = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: clampedSidebarWidth, origin: origin)
+      let chrome = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: clampedSidebarWidth, sidebarOnRight: sidebarOnRight, origin: origin)
       return RadiusNativeBrowserGeometryLayout(
         enabled: true, targetWebContentsId: targetWebContentsId,
         windowContentBounds: bounds, mainRendererFrame: browserContentBounds,

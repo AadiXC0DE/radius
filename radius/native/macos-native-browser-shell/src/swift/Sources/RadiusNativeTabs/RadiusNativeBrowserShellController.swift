@@ -399,9 +399,9 @@ private final class RadiusNativeProjectsHeaderView: NSView, RadiusNativeSidebarP
   override func layout() {
     super.layout()
     toggleButton.frame = CGRect(
-      x: 14, y: 0, width: max(0, bounds.width - 53), height: bounds.height)
-    addButton.frame = CGRect(x: bounds.width - 31, y: 4, width: 22, height: 22)
-    spinner.frame = CGRect(x: bounds.width - 27, y: 8, width: 14, height: 14)
+      x: 6, y: 0, width: max(0, bounds.width - 43), height: bounds.height)
+    addButton.frame = CGRect(x: bounds.width - 29, y: 4, width: 22, height: 22)
+    spinner.frame = CGRect(x: bounds.width - 25, y: 8, width: 14, height: 14)
   }
 
   @objc private func togglePressed() { onToggle?() }
@@ -597,9 +597,9 @@ private final class RadiusNativeSidebarChromeRowView: RadiusNativeInteractiveVie
       break
     case .tabsHeader:
       titleLabel.frame = CGRect(
-        x: 14, y: 0, width: max(0, bounds.width - 82), height: bounds.height)
+        x: 6, y: 0, width: max(0, bounds.width - 72), height: bounds.height)
       let clearWidth = 57 + actionButton.leadingContentInset
-      actionButton.frame = CGRect(x: max(0, bounds.width - 11 - clearWidth), y: 4,
+      actionButton.frame = CGRect(x: max(0, bounds.width - 9 - clearWidth), y: 4,
         width: clearWidth + actionButton.trailingContentInset, height: 22)
     case .newTab:
       let geometry = RadiusTabChromeLayoutEngine.layout(
@@ -2765,7 +2765,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     guard debugSidebarDiffEnabled, let id = activePaneToolbarTargetTabId else { return }
     emit(.openProjectGitDiff(tabId: id, cellId: activePaneToolbarTargetCellId))
   }
-  var debugSidebarAddressFrame: CGRect { RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: CGFloat(metrics.sidebarWidth)) }
+  var debugSidebarAddressFrame: CGRect { RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: CGFloat(metrics.sidebarWidth), sidebarOnRight: state.sidebarOnRight) }
   var debugSidebarPageActionPresentation: RadiusNativeSinglePaneLayout? { activePaneToolbarPresentation }
   var debugPwaInstallControlEnabled: Bool { pwaInstallControlView.debugButtonEnabled }
   var debugCommandFailureMessage: String? { commandFailureMessage }
@@ -3552,7 +3552,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private var metrics: RadiusNativeTabMetrics {
-    style.metrics(sidebarWidth: sidebarPresentationState.sidebarWidth)
+    style.metrics(sidebarWidth: sidebarPresentationState.sidebarWidth, sidebarOnRight: state.sidebarOnRight)
   }
 
   private var presentationState: RadiusNativeBrowserShellState {
@@ -3589,8 +3589,8 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Moving pages paint through the transparent gutter up to the browser
     // card. Rows and fixed controls still use metrics.sidebarWidth; clipping
     // at that logical width would cut a rightward swipe off six points early.
-    let gutter = inset > 0 ? RadiusNativeFloatingSidebarBackdrop.trailingSpace
-      : (state.sidebarOnRight ? 0 : RadiusNativeBrowserGeometryEngine.outerInset)
+    let gutter = state.sidebarOnRight ? 0 : (inset > 0
+      ? RadiusNativeFloatingSidebarBackdrop.trailingSpace : RadiusNativeBrowserGeometryEngine.outerInset)
     let width = CGFloat(metrics.sidebarWidth) + gutter
     return CGRect(x: state.sidebarOnRight ? rootView.bounds.maxX - inset - width : inset, y: inset,
       width: width,
@@ -3746,7 +3746,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     applicationIsActive: @escaping () -> Bool = { NSApplication.shared.isActive }
   ) {
     let style = RadiusNativeTabStyle.sidebarBrowser
-    let metrics = style.metrics(sidebarWidth: state.sidebarWidth)
+    let metrics = style.metrics(sidebarWidth: state.sidebarWidth, sidebarOnRight: state.sidebarOnRight)
     self.sourceView = sourceView
     self.modelSourceView = modelSourceView ?? sourceView
     self.paneColorClientFactory = paneColorClientFactory
@@ -5369,8 +5369,8 @@ final class RadiusNativeBrowserShellController: NSObject {
       return
     }
     trafficLights?.present(in: rootView,
-      horizontalOffset: sidebarNavigationOffset,
-      visible: sidebarVisuallyPresented)
+      horizontalOffset: state.sidebarOnRight ? 0 : sidebarNavigationOffset,
+      visible: state.sidebarOnRight || sidebarVisuallyPresented)
   }
 
   private func scheduleCollapsedSidebarOverlayHide() {
@@ -5454,6 +5454,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       sidebarMaximumWidth: CGFloat(metrics.sidebarMaximumWidth),
       sidebarCollapsed: sidebarCollapsed,
       sidebarOnRight: state.sidebarOnRight,
+      systemFullscreen: enteringSystemFullscreen || parentWindow?.styleMask.contains(.fullScreen) == true,
       contentFullscreen: state.contentFullscreen,
       contentFullscreenWebContentsId: state.contentFullscreenWebContentsId,
       nativeSplitControlEnabled: state.nativeSplitControlEnabled,
@@ -5563,7 +5564,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     spaceCreationCanvas.isHidden = !creatingSpace || browserChromeHidden || spaceCreationCanvas.frame.isEmpty
     pageTopWindowDragView.frame = RadiusNativePageTopWindowDragGeometry.frame(
       in: rootView.bounds, browserCard: browserGeometry.browserCardFrame,
-      hidden: state.pagePopup || browserChromeHidden || state.contentFullscreenWebContentsId != nil ||
+      windowControlsHeader: state.sidebarOnRight, hidden: state.pagePopup || browserChromeHidden || state.contentFullscreenWebContentsId != nil ||
         parentWindow?.styleMask.contains(.fullScreen) == true)
     pageTopWindowDragView.isHidden = pageTopWindowDragView.frame.isEmpty
     let splitGeometry = RadiusNativeSplitPaneGeometryEngine.layoutWithDividers(
@@ -5677,14 +5678,14 @@ final class RadiusNativeBrowserShellController: NSObject {
       )
     } else if let focusedSplitPaneToolbarContext {
       paneToolbarPresentation = focusedSplitPaneToolbarContext.toolbarPresentation
-      paneToolbarGeometry = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: sidebarWidth, origin: revealedSidebarFrame.origin)
+      paneToolbarGeometry = RadiusNativeSidebarBrowserGeometry.toolbar(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight, origin: revealedSidebarFrame.origin)
     } else {
       paneToolbarPresentation = nil
       paneToolbarGeometry = nil
     }
     if floatingSidebarMode, paneToolbarPresentation != nil {
       paneToolbarGeometry = RadiusNativeSidebarBrowserGeometry.toolbar(
-        sidebarWidth: sidebarWidth, origin: revealedSidebarFrame.origin)
+        sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight, origin: revealedSidebarFrame.origin)
     }
     activePaneToolbarPresentation = paneToolbarPresentation
     activePaneToolbarGeometry = paneToolbarGeometry
@@ -5839,14 +5840,14 @@ final class RadiusNativeBrowserShellController: NSObject {
         ? browserGeometry.addressBarFrame.map {
           RadiusNativeNavigationChromeGeometry.frame(addressBarFrame: $0, includesSidebarToggle: false)
         } ?? .zero
-        : RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: sidebarWidth)
+        : RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight)
       // The navigation view stays rooted at the window so the sidebar toggle
       // remains under the pointer. Only the right-hand controls follow the
       // inset address field; extend their parent's hit region by the same amount.
-      let addressRight = sidebarInset + RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth).maxX
+      let addressRight = sidebarInset + RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight).maxX
       let trailingExtension = floatingSidebarMode && !state.sidebarOnRight ? max(0, addressRight - navigationFrame.maxX) : 0
       navigationControlsView.sidebarTrailingExtension = trailingExtension
-      navigationFrame.size.width += trailingExtension
+      navigationFrame.size.width += trailingExtension - (state.sidebarOnRight ? sidebarInset : 0)
       sidebarNavigationFrame = navigationFrame
       navigationControlsView.frame = navigationFrame
       navigationControlsView.isHidden = state.pagePopup || !sidebarVisuallyPresented
@@ -6087,7 +6088,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Equal utility lanes keep the dot cluster centered on the entire sidebar,
     // even when Downloads has nothing to show. All controls share one baseline.
     layoutSidebarFooter()
-    let sidebarAddress = RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth)
+    let sidebarAddress = RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight)
     sidebarSearchContainer.frame = sidebarAddress
     sidebarSearchView.frame = sidebarSearchContainer.bounds
     sidebarSearchContainer.isHidden = creatingSpace || activePaneToolbarPresentation != nil || !sidebarVisuallyPresented || browserChromeHidden
@@ -6184,7 +6185,7 @@ final class RadiusNativeBrowserShellController: NSObject {
   }
 
   private var sidebarNavigationOffset: CGFloat {
-    state.sidebarOnRight ? sidebarView.frame.minX : sidebarView.frame.minX - sidebarView.frame.minY
+    sidebarView.frame.minX + (state.sidebarOnRight ? sidebarView.frame.minY : -sidebarView.frame.minY)
   }
 
   private func presentSidebarChrome() {
@@ -8947,9 +8948,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     let motion = sidebarLayoutMotion
     let sidebarWidth = CGFloat(metrics.sidebarWidth)
     let projectsHeaderFrame = CGRect(
-      x: 0,
+      x: CGFloat(metrics.normalLeftInset),
       y: 0,
-      width: sidebarWidth,
+      width: max(0, sidebarWidth - CGFloat(metrics.normalLeftInset + metrics.normalRightInset)),
       height: CGFloat(metrics.projectsHeaderHeight)
     )
     let scrollTop = scene.projectsHeaderTop

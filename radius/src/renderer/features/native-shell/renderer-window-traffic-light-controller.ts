@@ -47,11 +47,11 @@ export class RendererWindowTrafficLightController {
     const context = this.windowContext.getSnapshot().context
     const isPwaWindow = context.mode === 'pwa'
     const isStandaloneWindow = context.mode !== 'browser'
-    const isSidebar = this.tabLayout.getSnapshot().layout === 'sidebar'
+    const { layout, sidebarOnRight } = this.tabLayout.getSnapshot()
     const sidebarCollapsed = this.sidebar.getSnapshot().collapsed
     const visible = !(
       isPwaWindow
-      || (!isStandaloneWindow && isSidebar && sidebarCollapsed)
+      || (!isStandaloneWindow && layout === 'sidebar' && sidebarCollapsed && !sidebarOnRight)
     )
     if (visible === this.lastVisible) return
     this.lastVisible = visible

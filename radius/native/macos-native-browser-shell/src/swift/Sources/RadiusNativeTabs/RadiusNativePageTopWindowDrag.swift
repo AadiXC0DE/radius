@@ -3,16 +3,16 @@ import AppKit
 /// Only the existing glass ABOVE the browser card is window chrome. Never
 /// infer that a blank-looking portion of a webpage is safe to steal input from.
 enum RadiusNativePageTopWindowDragGeometry {
-  static func frame(in bounds: CGRect, browserCard: CGRect?, hidden: Bool) -> CGRect {
+  static func frame(in bounds: CGRect, browserCard: CGRect?, windowControlsHeader: Bool = false, hidden: Bool) -> CGRect {
     guard !hidden, let card = browserCard,
       [bounds.minX, bounds.minY, bounds.width, bounds.height,
         card.minX, card.minY, card.width, card.height].allSatisfy(\.isFinite),
       !bounds.isEmpty, !card.isEmpty
     else { return .zero }
-    let left = max(bounds.minX, card.minX)
+    let left = max(bounds.minX + (windowControlsHeader ? 82 : 0), card.minX)
     let right = min(bounds.maxX, card.maxX)
     let bottom = min(bounds.maxY, min(card.minY,
-      bounds.minY + RadiusNativeBrowserGeometryEngine.outerInset))
+      bounds.minY + RadiusNativeBrowserGeometryEngine.outerInset + (windowControlsHeader ? RadiusNativeShellProtocol.windowControlsHeaderHeight : 0)))
     guard right > left, bottom > bounds.minY else { return .zero }
     return CGRect(x: left, y: bounds.minY, width: right - left, height: bottom - bounds.minY)
   }

@@ -857,7 +857,7 @@ export function registerNativeBrowserShellHandlers(options: {
       if (existingOwner) releaseOwner(state.shellId, true)
       traceNativeShell('show', { replacedOwner: Boolean(existingOwner), state: traceStateSummary(state) })
       if (
-        mainRendererGeometry.applyState(state, windowContentBounds(sourceWindow)) !== 'applied'
+        mainRendererGeometry.applyState(state, windowContentBounds(sourceWindow), profileSpaceHost(sourceWindow).isFullScreen?.()) !== 'applied'
       ) return refuse('initial-geometry-pending')
       const onDestroyed = () => {
         if (owners.get(state.shellId)?.sender !== sender) return
@@ -1046,9 +1046,10 @@ export function registerNativeBrowserShellHandlers(options: {
       owner.state = state
       traceNativeShell('update', traceStateSummary(state))
       const bounds = windowContentBounds(owner.sourceWindow)
-      if (owner.mainRendererGeometry.applyState(state, bounds) !== 'applied' || !bridge.update(state.shellId, state)) {
+      const systemFullscreen = profileSpaceHost(owner.sourceWindow).isFullScreen?.()
+      if (owner.mainRendererGeometry.applyState(state, bounds, systemFullscreen) !== 'applied' || !bridge.update(state.shellId, state)) {
         owner.state = previousState
-        owner.mainRendererGeometry.applyState(previousState, bounds)
+        owner.mainRendererGeometry.applyState(previousState, bounds, systemFullscreen)
         return false
       }
       reconcileGeometry(owner)

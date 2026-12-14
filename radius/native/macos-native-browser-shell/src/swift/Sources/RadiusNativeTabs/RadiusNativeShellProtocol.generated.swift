@@ -3,6 +3,7 @@ import Foundation
 
 public enum RadiusNativeShellProtocol {
   public static let version = 58
+  public static let windowControlsHeaderHeight: Double = 40
   public static let sidebarWidth: Double = 220
   public static let sidebarMinimumWidth: Double = 180
   public static let navigationControlsWidth: Double = 130

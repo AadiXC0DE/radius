@@ -179,7 +179,7 @@ function AppShell() {
           data-macos-titlebar-spacing={macOSTitlebarSpacing}
           data-sidebar-on-right={!isStandaloneWindow && sidebarOnRight}
           data-reserve-window-buttons={
-            sidebarOnRight && !isStandaloneWindow && !sidebarCollapsed && !windowFullscreen && window.browserShell.platform.os === 'darwin'
+            isSidebar && sidebarOnRight && !isStandaloneWindow && !windowFullscreen && window.browserShell.platform.os === 'darwin'
           }
           data-native-sidebar-mode="react"
           data-native-sidebar-reason="compatibility-root"

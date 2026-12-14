@@ -1324,10 +1324,23 @@ html, body, #app {
   flex-direction: row-reverse;
   --tabs-sidebar-traffic-light-inset: 8px;
   --tabs-sidebar-profile-control-margin-left: 0px;
+  --tabs-sidebar-row-left-inset: 2px;
+  --tabs-sidebar-row-right-inset: 8px;
+  --tabs-sidebar-group-header-right-inset: 8px;
+  --tabs-sidebar-group-tab-right-inset: 14px;
 }
 
-.window-frame[data-reserve-window-buttons='true'] .browser-top-bar__controls {
-  padding-left: 78px;
+:root:not([data-contentview-html-fullscreen='true']) .window-frame[data-reserve-window-buttons='true'] .window-content--sidebar {
+  position: relative;
+  padding-top: calc(var(--window-titlebar-height) + 6px);
+}
+
+:root:not([data-contentview-html-fullscreen='true']) .window-frame[data-reserve-window-buttons='true'] .window-content--sidebar::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 82px;
+  height: var(--window-titlebar-height);
+  -webkit-app-region: drag;
 }
 
 .window-frame[data-sidebar-on-right='true'] .tabs-sidebar__resize-handle {
@@ -3732,7 +3745,7 @@ html, body, #app {
   height: 30px;
   align-items: center;
   gap: 8px;
-  padding: 0 9px 0 14px;
+  padding: 0 calc(var(--tabs-sidebar-row-right-inset) + 7px) 0 calc(var(--tabs-sidebar-row-left-inset) + 6px);
   color: color-mix(in srgb, var(--theme-fg-secondary) 76%, transparent);
   font-size: 13px;
   line-height: 1;
@@ -3851,7 +3864,7 @@ html, body, #app {
   align-items: center;
   margin-right: calc(-1 * var(--tabs-sidebar-row-right-inset));
   margin-left: calc(-1 * var(--tabs-sidebar-row-left-inset));
-  padding: 0 11px 0 14px;
+  padding: 0 calc(var(--tabs-sidebar-row-right-inset) + 9px) 0 calc(var(--tabs-sidebar-row-left-inset) + 6px);
   color: color-mix(in srgb, var(--theme-fg-secondary) 76%, transparent);
   font-size: 13px;
   line-height: 1;
@@ -5536,7 +5549,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-row--tab {
-  padding-left: 32px;
+  padding-left: calc(var(--tabs-sidebar-row-left-inset) + 24px);
   padding-right: var(--tabs-sidebar-group-tab-right-inset);
 }
 
@@ -5544,7 +5557,7 @@ html, body, #app {
   display: flex;
   height: var(--sidebar-grouped-row-height);
   align-items: center;
-  padding-left: 40px;
+  padding-left: calc(var(--tabs-sidebar-row-left-inset) + 32px);
   padding-right: var(--tabs-sidebar-group-tab-right-inset);
   color: color-mix(in srgb, var(--theme-fg-secondary) 72%, transparent);
   pointer-events: none;
