@@ -177,6 +177,21 @@ test('Search Tabs uses the displayed tab icon and fills missing open and closed 
   assert.deepEqual(lookups.sort(), ['https://closed.test', 'https://two.test'])
 })
 
+test('Search Tabs publishes a ready icon while another visible lookup is pending', async () => {
+  let finishSlowLookup!: (icon: string) => void
+  const slow = new Promise<string>(resolve => { finishSlowLookup = resolve })
+  const readyIcon = 'data:image/png;base64,cmVhZHk='
+  const slowIcon = 'data:image/png;base64,c2xvdw=='
+  const f = fixture(async url => url === 'https://one.test' ? slow : readyIcon)
+  let rows: Awaited<ReturnType<typeof f.actions.subactions.read>> = []
+  await f.actions.subactions.read({ path: ['tabs', 'open'], query: '', revision: 1 }, updated => { rows = updated })
+  await flush()
+  assert.deepEqual(rows.map(row => row.faviconDataUri), [undefined, readyIcon])
+  finishSlowLookup(slowIcon)
+  await flush()
+  assert.deepEqual(rows.map(row => row.faviconDataUri), [slowIcon, readyIcon])
+})
+
 test('File Picker uses only native workspace annotations and focuses its new tab after selection changes', async () => {
   const f = fixture(), initial = f.actions.initialSubaction('files')!
   assert(initial.id.startsWith('files:'))

@@ -48,6 +48,26 @@ export function createTabSearchSubactions(promptId: string, host: {
   let closed: TabSearchRecentlyClosedEntry[] = []
   const pageIcons = new Map<string, string | null>()
   let refresh: (() => void) | undefined
+  let iconRefreshQueued = false
+  const favicon = (entry: TabSearchPopoverEntry | TabSearchRecentlyClosedEntry) => {
+    if (entry.faviconDataUri) return entry.faviconDataUri
+    const url = entry.url
+    if (!url || !host.loadPageFavicon || !/^https?:\/\//i.test(url)) return undefined
+    if (pageIcons.has(url)) return pageIcons.get(url) ?? undefined
+
+    pageIcons.set(url, null)
+    void host.loadPageFavicon(url).then(image => {
+      if (!image) return
+      pageIcons.set(url, image)
+      if (iconRefreshQueued) return
+      iconRefreshQueued = true
+      queueMicrotask(() => {
+        iconRefreshQueued = false
+        refresh?.()
+      })
+    }, () => { /* Keep the fallback for this page. */ })
+    return undefined
+  }
   const owned = new Map<string, TabSearchPopoverShowResponse>()
   const valid = () => {
     if (disposed) throw new Error('Search Tabs is disposed.')
@@ -78,14 +98,6 @@ export function createTabSearchSubactions(promptId: string, host: {
         const query = request.query.trim().toLocaleLowerCase()
         const matches = (entry: { title: string; url?: string }) =>
           !query || `${entry.title}\n${entry.url ?? ''}`.toLocaleLowerCase().includes(query)
-        const missingIcons = new Set<string>()
-        const favicon = (entry: TabSearchPopoverEntry | TabSearchRecentlyClosedEntry) => {
-          if (entry.faviconDataUri) return entry.faviconDataUri
-          const url = entry.url
-          if (!url || !host.loadPageFavicon || !/^https?:\/\//i.test(url)) return undefined
-          if (!pageIcons.has(url)) missingIcons.add(url)
-          return pageIcons.get(url) ?? undefined
-        }
         const rows: OmnibarOverlaySuggestion[] = []
         const add = (key: string, title: string, response: TabSearchPopoverShowResponse,
           extras: Partial<OmnibarOverlaySuggestion> = {}) => {
@@ -129,16 +141,6 @@ export function createTabSearchSubactions(promptId: string, host: {
           if (host.footerActions?.history !== false) add('history', 'History', { action: 'open-history', tabId: null }, { sectionTitle: '' })
           if (host.footerActions?.bookmarks !== false) add('bookmarks', 'Bookmarks', { action: 'open-bookmarks', tabId: null },
             host.footerActions?.history === false ? { sectionTitle: '' } : {})
-        }
-        const loadIcon = host.loadPageFavicon
-        if (loadIcon && missingIcons.size) {
-          // Publish rows immediately, then repaint once for this batch of visible URLs.
-          void Promise.all(Array.from(missingIcons, async url => {
-            pageIcons.set(url, null)
-            const image = await loadIcon(url).catch(() => null)
-            pageIcons.set(url, image)
-            return image
-          })).then(images => { if (images.some(Boolean)) refresh?.() })
         }
         return rows
       }
