@@ -402,6 +402,7 @@ export type NativeSettingsToolbarItemSnapshot = {
 }
 
 export type NativeSettingsSnapshot = {
+  showUpToDateToast?: boolean
   selectedPaneId: SettingsSectionId
   selectedToolbarItemId: string
   toolbarItems: NativeSettingsToolbarItemSnapshot[]
