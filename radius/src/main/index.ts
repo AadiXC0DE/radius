@@ -655,6 +655,7 @@ import {
   DIALOG_PLAYGROUND_URL,
   isNewtabUrl,
   isPrintPreviewUrl,
+  FOCUSED_NEWTAB_URL,
   NEWTAB_URL,
   metadataWithRadiusCoreSurfaceInstanceForInternalPageUrl,
   resolveInternalPageAlias,
@@ -1140,6 +1141,8 @@ import {
   BROWSER_SHELL_TEST_FOCUS_WINDOW_CHANNEL,
   BROWSER_SHELL_TEST_IS_WINDOW_FOCUSED_CHANNEL,
   BROWSER_SHORTCUT_RUN_CHANNEL,
+  BROWSER_SHORTCUT_TRIGGER_CHANNEL,
+  type BrowserShortcutTriggerEvent,
   BROWSER_TAB_SHORTCUT_FOCUS_SET_CHANNEL,
   type BrowserShortcutId,
   type BrowserTabShortcutFocusState,
@@ -9323,9 +9326,19 @@ app.whenReady().then(async () => {
             .catch(error => console.error('[main-selection]', error))
           return
         }
-        runtime.session.synchronize()
+        const { model } = runtime.session.synchronize()
+        if (id === 'tabs.split-right') {
+          // A focused page can also forward the same key to the renderer.
+          window.webContents.send(BROWSER_SHORTCUT_TRIGGER_CHANNEL, { id, handledByMain: true } satisfies BrowserShortcutTriggerEvent)
+          if (model.activeTabId === null || options.targetTabId !== undefined && options.targetTabId !== model.activeTabId) return
+          void runtime.executeWhenReady({ type: 'capability', capability: 'splits', command: 'open-url',
+            argument: { tabId: model.activeTabId, direction: 'right',
+              url: FOCUSED_NEWTAB_URL, expectedRevision: model.revision, expectedLayoutRevision: model.layoutRevision } })
+            .catch(error => console.error('[main-split]', error))
+          return
+        }
         void runtime.executeWhenReady({ type: 'capability', capability: 'omnibox', command: 'perform-action',
-          argument: { actionId: id, tabId: runtime.session.getSnapshot().model.activeTabId } })
+          argument: { actionId: id, tabId: model.activeTabId } })
           .catch(error => console.error('[main-actions]', error))
       }
     },

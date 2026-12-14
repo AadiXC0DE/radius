@@ -393,7 +393,7 @@ test('command-d splits right on Mac without conflicting with bookmarks or split 
   )
   assert.ok(handler, 'legacy layouts must also support the split-right shortcut')
   assert.match(handler[1], /if \(!activeTab\) return/)
-  assert.match(handler[1], /runtime\.splitTabWithNewTab\('right', \{ anchorTabId: activeTab\.tabId \}\)/)
+  assert.match(handler[1], /runtime\.splitTabWithUrl\(FOCUSED_NEWTAB_URL, 'right', \{ anchorTabId: activeTab\.tabId \}\)/)
 })
 
 test('command-j and control-backtick share one remappable terminal split command', async () => {
