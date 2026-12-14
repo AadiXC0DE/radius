@@ -75,7 +75,7 @@ export class WindowGroupCreationService {
     const raw = (value.url as string | undefined)?.trim() ?? ''
     const active = value.active !== false
     let receipt = active && !raw && value.tabExtras === undefined && !group.managed && !group.projectId
-      && !group.workspaceKind && !workspace && !nativeScope && group.kind !== 'project-chat'
+      && !group.collapsed && !group.pinned && !group.workspaceKind && !workspace && !nativeScope && group.kind !== 'project-chat'
       ? this.promoteInFolder(model, group) : undefined
     if (!receipt) {
       const url = raw ? normalizeAddressBarInput(raw, isValidAddressBarUrl) : this.port.policy.newTabOptions(undefined, placement, model).url

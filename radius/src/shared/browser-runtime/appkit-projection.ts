@@ -52,9 +52,8 @@ function leaves(node: NativeBrowserShellTabSlotNode): Array<{ id: string; tabId:
 /** Resolve UI aliases and empty product groups against native-owned identities. */
 export function projectNativeGroups(model: BrowserWindowModel, supplemental: NativeBrowserShellState | null,
   progress?: WindowPresentation['groupNameProgress']) {
-  const extraGroups = supplemental ? new Map(supplemental.tabGroups.map(value => [value.id, value])) : null
   return nativeProductGroups(model).map(group => {
-    const extra = extraGroups?.get(`native-${group.nativeGroupId}`) ?? extraGroups?.get(group.id)
+    const extra = supplemental?.tabGroups.find(value => value.id === `native-${group.nativeGroupId}` || value.id === group.id)
     const presentation: NativeBrowserShellTabGroup = {
       id: group.id, managed: group.managed === true, pinned: group.pinned === true,
       name: group.name, tabIds: group.tabIds, color: group.color, collapsed: group.collapsed,
@@ -80,10 +79,9 @@ export function projectNativeSections(model: BrowserWindowModel, supplemental: N
       label: project.projectLabel ?? group.name, kind: project.workspaceKind, sourceProjectPath: project.sourceProjectPath }]] : []
   }))
   const map = buildSidebarGroupSectionMap({ groups, projectsById })
-  const extraSections = supplemental ? new Map(supplemental.tabSections.map(value => [value.id, value])) : null
   return [...new Map([...map.values()].map(section => [section.id, {
     id: section.id, title: section.title ?? '', rootPath: section.rootPath, groupIds: [...section.groupIds],
-    collapsed: extraSections?.get(section.id)?.collapsed ?? false,
+    collapsed: supplemental?.tabSections.find(value => value.id === section.id)?.collapsed ?? false,
   }])).values()]
 }
 
@@ -91,10 +89,6 @@ export function projectNativeSections(model: BrowserWindowModel, supplemental: N
 export function projectAppKitWindow(model: BrowserWindowModel, presentation: WindowPresentation,
   revision: number, supplemental: NativeBrowserShellState | null = null): NativeBrowserShellState {
   const states = new Map(model.states.map(tab => [tab.id, tab]))
-  const extraTabs = supplemental ? new Map(supplemental.tabs.map(tab => [tab.tabId, tab])) : null
-  const extraToolbars = supplemental
-    ? new Map(supplemental.splitPaneToolbars.map(toolbar => [`${toolbar.tabId}:${toolbar.cellId}`, toolbar]))
-    : null
   const address = (tabId: number | null) => {
     const tab = tabId === null ? undefined : states.get(tabId)
     const extra = supplemental?.addressBarPresentation.tabId === tabId ? supplemental.addressBarPresentation : null
@@ -134,13 +128,13 @@ export function projectAppKitWindow(model: BrowserWindowModel, presentation: Win
       extensionActions: [],
       closeSplitVisible: true, closeSplitEnabled: true, trailingExtensionActionCount: 0,
       trailingTerminalActionVisible: false, trailingDiffActionVisible: false, trailingCloseSplitVisible: true,
-      ...extraToolbars?.get(`${leaf.tabId}:${leaf.id}`),
+      ...supplemental?.splitPaneToolbars.find(toolbar => toolbar.tabId === leaf.tabId && toolbar.cellId === leaf.id),
       splitActionVisible: presentation.pagePopup !== true, splitActionEnabled: presentation.pagePopup !== true,
       layoutRevision: revision, cellId: leaf.id, tabId: leaf.tabId, addressBarPresentation: address(leaf.tabId),
     })),
     tabs: model.ids.map(tabId => {
       const tab = states.get(tabId)
-      const extra = extraTabs?.get(tabId)
+      const extra = supplemental?.tabs.find(tab => tab.tabId === tabId)
       // TODO: Resolve titles from saved conversation labels and terminal session state in main
       // so restored Spaces can display them before their renderer attaches.
       const surfaceExtra = extra && extra.url === toUserFacingInternalPageUrl(tab?.url) ? extra : undefined

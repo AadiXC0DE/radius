@@ -231,7 +231,7 @@ export class RadiusWindowRuntime {
     }
   }
 
-  refreshPresentation(): void { this.adapter?.refresh(true) }
+  refreshPresentation(): void { this.adapter?.refresh() }
   private notifyAuthorization(): void {
     for (const changed of [...this.authorizationListeners]) {
       try { changed() } catch (error) { this.report(error) }

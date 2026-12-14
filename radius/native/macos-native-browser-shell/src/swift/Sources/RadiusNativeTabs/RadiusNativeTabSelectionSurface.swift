@@ -66,12 +66,12 @@ struct RadiusNativeTabSelectionPaint: Equatable {
 @MainActor
 final class RadiusNativeTabSelectionSurface: NSView {
   private let fill = CAGradientLayer()
-  private var fillExclusionMask: CAShapeLayer?
+  private let fillExclusionMask = CAShapeLayer()
   private var fillExclusionFrame: CGRect?
   private var fillExclusionRadius: CGFloat = 0
-  private var rim: CAGradientLayer?
-  private var rimMask: CAShapeLayer?
-  private var shadows: [CALayer] = []
+  private let rim = CAGradientLayer()
+  private let rimMask = CAShapeLayer()
+  private let shadows = [CALayer(), CALayer()]
   private var bevel: CAGradientLayer?
   private var selected = false
   private var dark = false
@@ -102,46 +102,13 @@ final class RadiusNativeTabSelectionSurface: NSView {
       fill.mask = nil
       return
     }
-    let mask = fillExclusionMask ?? {
-      let layer = CAShapeLayer()
-      fillExclusionMask = layer
-      return layer
-    }()
     let path = CGMutablePath()
     path.addRect(bounds)
     path.addRoundedRect(in: frame, cornerWidth: fillExclusionRadius, cornerHeight: fillExclusionRadius)
-    mask.frame = bounds
-    mask.fillRule = .evenOdd
-    mask.path = path
-    fill.mask = mask
-  }
-
-  private func ensureRim() -> (CAGradientLayer, CAShapeLayer) {
-    if let rim, let rimMask { return (rim, rimMask) }
-    let gradient = CAGradientLayer()
-    gradient.startPoint = .init(x: 0.5, y: 0)
-    gradient.endPoint = .init(x: 0.5, y: 1)
-    gradient.locations = [0, 0.55, 1]
-    gradient.isHidden = true
-    let mask = CAShapeLayer()
-    mask.fillColor = nil
-    mask.strokeColor = NSColor.black.cgColor
-    mask.lineWidth = 1
-    gradient.mask = mask
-    layer?.addSublayer(gradient)
-    rim = gradient
-    rimMask = mask
-    return (gradient, mask)
-  }
-
-  private func ensureShadows(count: Int) -> [CALayer] {
-    while shadows.count < count {
-      let shadow = CALayer()
-      shadow.isHidden = true
-      layer?.insertSublayer(shadow, below: fill)
-      shadows.append(shadow)
-    }
-    return shadows
+    fillExclusionMask.frame = bounds
+    fillExclusionMask.fillRule = .evenOdd
+    fillExclusionMask.path = path
+    fill.mask = fillExclusionMask
   }
 
   override init(frame frameRect: NSRect) {
@@ -151,12 +118,19 @@ final class RadiusNativeTabSelectionSurface: NSView {
     clipsToBounds = false
     layer?.masksToBounds = false
     setAccessibilityElement(false)
-    fill.startPoint = .init(x: 0.5, y: 0)
-    fill.endPoint = .init(x: 0.5, y: 1)
-    fill.locations = [0, 0.55, 1]
+    for shadow in shadows { layer?.addSublayer(shadow) }
+    for gradient in [fill, rim] {
+      gradient.startPoint = .init(x: 0.5, y: 0)
+      gradient.endPoint = .init(x: 0.5, y: 1)
+      gradient.locations = [0, 0.55, 1]
+      layer?.addSublayer(gradient)
+    }
     fill.masksToBounds = true
-    fill.isHidden = true
-    layer?.addSublayer(fill)
+    rimMask.fillColor = nil
+    rimMask.strokeColor = NSColor.black.cgColor
+    rimMask.lineWidth = 1
+    rim.mask = rimMask
+    for child in layer?.sublayers ?? [] { child.isHidden = true }
     NSWorkspace.shared.notificationCenter.addObserver(self,
       selector: #selector(refreshEnvironment),
       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
@@ -225,58 +199,34 @@ final class RadiusNativeTabSelectionSurface: NSView {
       glassView?.applyEnvironment(reduceTransparency: false, increaseContrast: false)
     }
     glassView?.isHidden = !nativeSelection
-    let rimWasHidden = rim?.isHidden ?? true
-    let bevelWasHidden = bevel?.isHidden ?? true
-    let shadowsWereHidden = !shadows.contains(where: { !$0.isHidden })
-    let wantsChrome = paint != nil && components != .fill && !nativeSelection
     fill.isHidden = paint == nil || nativeSelection
+    rim.isHidden = paint == nil || components == .fill || nativeSelection
+    for shadow in shadows { shadow.isHidden = paint == nil || components == .fill || nativeSelection }
     if let paint {
       fill.colors = paint.fill.map(\.chromeCGColor)
-      if wantsChrome {
-        let (rimLayer, maskLayer) = ensureRim()
-        rimLayer.isHidden = false
-        rimLayer.colors = paint.rim.map(\.chromeCGColor)
-        if maskLayer.lineWidth != paint.rimWidth { maskLayer.lineWidth = paint.rimWidth; needsLayout = true }
-        if let colors = paint.bevel {
-          if bevel == nil {
-            let gradient = CAGradientLayer()
-            gradient.name = "radius.surface.inner-bevel"
-            gradient.startPoint = .init(x: 0.5, y: 0)
-            gradient.endPoint = .init(x: 0.5, y: 1)
-            gradient.masksToBounds = true
-            layer?.insertSublayer(gradient, below: rimLayer)
-            bevel = gradient
-            needsLayout = true
-          }
-          bevel?.colors = colors.map(\.chromeCGColor)
+      rim.colors = paint.rim.map(\.chromeCGColor)
+      if rimMask.lineWidth != paint.rimWidth { rimMask.lineWidth = paint.rimWidth; needsLayout = true }
+      if let colors = paint.bevel {
+        if bevel == nil {
+          let gradient = CAGradientLayer()
+          gradient.name = "radius.surface.inner-bevel"
+          gradient.startPoint = .init(x: 0.5, y: 0)
+          gradient.endPoint = .init(x: 0.5, y: 1)
+          gradient.masksToBounds = true
+          layer?.insertSublayer(gradient, below: rim)
+          bevel = gradient
+          needsLayout = true
         }
-        let shadowLayers = ensureShadows(count: paint.shadows.count)
-        for (index, layer) in shadowLayers.enumerated() {
-          if index < paint.shadows.count {
-            let shadow = paint.shadows[index]
-            layer.isHidden = false
-            layer.shadowColor = shadow.color.withAlpha(1).chromeCGColor
-            layer.shadowOpacity = Float(shadow.color.alpha)
-            layer.shadowRadius = shadow.blur / 2
-            layer.shadowOffset = .init(width: shadow.offsetX, height: shadow.offsetY)
-          } else {
-            layer.isHidden = true
-          }
-        }
-      } else {
-        rim?.isHidden = true
-        for shadow in shadows { shadow.isHidden = true }
+        bevel?.colors = colors.map(\.chromeCGColor)
       }
-    } else {
-      rim?.isHidden = true
-      for shadow in shadows { shadow.isHidden = true }
+      for (layer, shadow) in zip(shadows, paint.shadows) {
+        layer.shadowColor = shadow.color.withAlpha(1).chromeCGColor
+        layer.shadowOpacity = Float(shadow.color.alpha)
+        layer.shadowRadius = shadow.blur / 2
+        layer.shadowOffset = .init(width: shadow.offsetX, height: shadow.offsetY)
+      }
     }
-    bevel?.isHidden = paint?.bevel == nil || !wantsChrome
-    if (rimWasHidden && rim?.isHidden == false)
-      || (bevelWasHidden && bevel?.isHidden == false)
-      || (shadowsWereHidden && shadows.contains(where: { !$0.isHidden })) {
-      needsLayout = true
-    }
+    bevel?.isHidden = paint?.bevel == nil || components == .fill || nativeSelection
     CATransaction.commit()
   }
 
@@ -288,32 +238,27 @@ final class RadiusNativeTabSelectionSurface: NSView {
     layer?.cornerRadius = radius
     glassView?.frame = bounds
     glassView?.setCornerRadius(radius)
-    if fill.frame != bounds { fill.frame = bounds }
-    if fill.cornerRadius != radius { fill.cornerRadius = radius }
+    fill.frame = bounds
+    fill.cornerRadius = radius
     updateFillExclusion()
-    if let rim, let rimMask, !rim.isHidden {
-      rim.frame = bounds
-      rimMask.frame = bounds
-      let inset = rimMask.lineWidth / 2
-      let edge = bounds.insetBy(dx: inset, dy: inset)
-      rimMask.path = CGPath(roundedRect: edge, cornerWidth: max(0, radius - inset),
-        cornerHeight: max(0, radius - inset), transform: nil)
-    }
-    if let bevel, !bevel.isHidden {
-      let lineWidth = rimMask?.lineWidth ?? 1
-      bevel.frame = bounds.insetBy(dx: lineWidth, dy: lineWidth)
-      bevel.cornerRadius = max(0, radius - lineWidth)
+    rim.frame = bounds
+    rimMask.frame = bounds
+    let inset = rimMask.lineWidth / 2
+    let edge = bounds.insetBy(dx: inset, dy: inset)
+    rimMask.path = CGPath(roundedRect: edge, cornerWidth: max(0, radius - inset),
+      cornerHeight: max(0, radius - inset), transform: nil)
+    if let bevel {
+      bevel.frame = bounds.insetBy(dx: rimMask.lineWidth, dy: rimMask.lineWidth)
+      bevel.cornerRadius = max(0, radius - rimMask.lineWidth)
       // Do not stretch a 6-point highlight over the entire results list.
       let height = max(12, bevel.bounds.height)
       bevel.locations = [0, NSNumber(value: Double(6 / height)),
         NSNumber(value: Double(1 - 4 / height)), 1]
     }
-    if shadows.contains(where: { !$0.isHidden }) {
-      let outline = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-      for shadow in shadows where !shadow.isHidden {
-        shadow.frame = bounds
-        shadow.shadowPath = outline
-      }
+    let outline = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    for shadow in shadows {
+      shadow.frame = bounds
+      shadow.shadowPath = outline
     }
     CATransaction.commit()
   }
