@@ -37,6 +37,21 @@ preliminary numbers. The committed samples use the corrected harness.
 It excludes native command execution, the session read, AppKit rendering and
 input-to-paint latency. It is not a whole-browser latency or RSS claim.
 
+The committed `tab-switch-projection-results.json` records clean source
+`7e9c3bd84178d59c50fbeead4453839089724380` against the baseline above.
+At 500 tabs, p95 CPU time in milliseconds was:
+
+| Adapter path | Baseline | Candidate |
+| --- | ---: | ---: |
+| Main-only | 2.35 | 0.51 |
+| Retained renderer presentation | 2.20 | 0.53 |
+| Fresh renderer echo per switch | 5.02 | 2.65 |
+
+Every case published exactly 121 bridge writes (initial state plus 120
+switches including warmup). At 10 tabs the renderer-echo path was effectively
+unchanged, about 0.105 ms p95. Raw samples are included; these are single-run
+microbenchmarks, not a claim that every operation improves by the same factor.
+
 Focused regression coverage includes unchanged-token echoes, same-revision
 metadata, unavailable tokens, clone failures, immutable background-row reuse,
 theme/favicon invalidation, grouping ancestry, removals and disposal. The
