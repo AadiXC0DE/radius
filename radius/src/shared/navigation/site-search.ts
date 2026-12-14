@@ -27,7 +27,7 @@ const entries = [
   ['Google Images', 'img', 'images.google.com', 'https://www.google.com/search?tbm=isch&q=%s', '4285f4'],
   ['Google Translate', 'tr', 'translate.google.com', '/?sl=auto&tl=' + language + '&text=%s&op=translate', '4285f4'],
   ['Stack Overflow', 'so', 'stackoverflow.com', '/search?q=%s', 'f48024'],
-  ['Hacker News', 'hn', 'hn.algolia.com', '/?q=%s', 'ff6600'],
+  ['Hacker News', 'hn', 'news.ycombinator.com', 'https://hn.algolia.com/?q=%s', 'ff6600'],
   ['Product Hunt', 'ph', 'www.producthunt.com', '/search?q=%s', 'da552f'],
   ['Claude', '', 'claude.ai', '/new?q=%s', 'c96442'],
   ['Gmail', '', 'mail.google.com', '/mail/u/0/#search/%s', 'ea4335'],

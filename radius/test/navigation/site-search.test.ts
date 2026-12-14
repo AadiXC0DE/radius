@@ -30,6 +30,9 @@ test('profile learns sites, remembers queries and persists alias and shortcut ed
 
 test('private sessions retain no query history or learned sites', () => {
   const store = new SiteSearchStore(null)
+  const news = store.sites.find(site => site.alias === 'hn')!
+  assert.equal(siteDestination(news, ''), 'https://news.ycombinator.com/')
+  assert.equal(siteDestination(news, 'browser'), 'https://hn.algolia.com/?q=browser')
   store.learn('https://docs.example', 'https://docs.example/search?q=%s')
   store.remember('github.com', 'private')
   assert.ok(store.catalog().sites.every(s => s.recent.length === 0 && !s.keywords.includes('docs.example')))
