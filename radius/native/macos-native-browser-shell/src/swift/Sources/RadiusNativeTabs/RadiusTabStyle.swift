@@ -282,9 +282,9 @@ public struct RadiusNativeTabMetrics: Equatable, Sendable {
   public let pinnedSectionTopInset: Double
   public let listTopInset: Double
   public let listBottomInset: Double
-  public var normalLeftInset: Double
+  public let normalLeftInset: Double
   public var normalRightInset: Double
-  public var groupedLeftInset: Double
+  public let groupedLeftInset: Double
   public var groupedRightInset: Double
   public var groupHeaderRightInset: Double
   public let rowHeight: Double
@@ -497,11 +497,10 @@ public struct RadiusNativeTabStyle: Equatable, Sendable {
       max(metrics.sidebarMinimumWidth, sidebarWidth)
     )
     if sidebarOnRight {
-      // Move the row as a unit so indentation and trailing actions keep their reading order.
+      // The left sidebar has an extra trailing glass gutter. The right sidebar
+      // ends at its logical width, so supply the full outer inset in its rows.
       let offset = metrics.normalLeftInset - metrics.normalRightInset
-      resolved.normalLeftInset = metrics.normalRightInset
       resolved.normalRightInset = metrics.normalLeftInset
-      resolved.groupedLeftInset -= offset
       resolved.groupedRightInset += offset
       resolved.groupHeaderRightInset += offset
     }

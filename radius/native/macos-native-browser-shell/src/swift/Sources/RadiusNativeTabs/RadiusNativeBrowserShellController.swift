@@ -5833,16 +5833,11 @@ final class RadiusNativeBrowserShellController: NSObject {
     if !browserChromeHidden {
       downloadsControlView.isHidden = creatingSpace || !state.downloadsPresentation.visible
       navigationControlsView.sidebarLayout = !state.pagePopup
-      var navigationFrame = state.pagePopup
+      let navigationFrame = state.pagePopup
         ? browserGeometry.addressBarFrame.map {
           RadiusNativeNavigationChromeGeometry.frame(addressBarFrame: $0, includesSidebarToggle: false)
         } ?? .zero
         : RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight)
-      // Back follows the address field. Keep the trailing toggle under the
-      // pointer when the floating sidebar moves inward from either window edge.
-      if floatingSidebarMode {
-        navigationFrame.size.width += state.sidebarOnRight ? sidebarInset : -sidebarInset
-      }
       sidebarNavigationFrame = navigationFrame
       navigationControlsView.frame = navigationFrame
       navigationControlsView.isHidden = state.pagePopup || !sidebarVisuallyPresented
@@ -6194,9 +6189,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     sidebarView.alphaValue = visible ? 1 : 0
     floatingSidebarBackdrop.frame = sidebarView.frame
     floatingSidebarBackdrop.alphaValue = visible ? 1 : 0
-    // Pin/unpin keeps the toggle under the pointer. The presented top inset
-    // tracks that small geometry change, while horizontal drawer travel and
-    // overshoot still carry the whole navigation row with the card.
+    // Carry both ends of the navigation row with the address field throughout drawer travel.
     navigationControlsView.frame = state.pagePopup ? sidebarNavigationFrame : sidebarNavigationFrame.offsetBy(
       dx: sidebarView.frame.minX, dy: 0)
     sidebarCopyButton.frame = sidebarCopyFrame.offsetBy(dx: offset.x, dy: offset.y)
@@ -11676,7 +11669,10 @@ final class RadiusNativeBrowserShellController: NSObject {
     addSpaceButton.update(dark: state.dark, creatingSpace: creatingSpace,
       accent: NSColor.radiusHex(spaceCreationView.colorHex, fallback: .controlAccentColor),
       enabled: canCreateSpace && !spaceCreationView.pending)
-    appUpdateControl.frame = footer.update
+    var updateFrame = footer.update
+    let updateButtonFrame = RadiusNativeSpacesLayout.utilityControlFrame(in: updateFrame)
+    updateFrame.origin.x += CGFloat(metrics.normalLeftInset) - updateButtonFrame.minX
+    appUpdateControl.frame = updateFrame
     // Updates are window-level chrome, including while a temporary Space is open.
     appUpdateControl.update(appUpdatePresentation, dark: state.dark, pending: isCommandPending(.runAppUpdate))
     spacesView.frame = footer.spaces
