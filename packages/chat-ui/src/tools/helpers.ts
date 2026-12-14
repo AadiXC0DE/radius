@@ -162,10 +162,10 @@ export type ToolRoutingIdentity = Pick<ToolItem, 'toolName' | 'tool'>
 
 /**
  * QUARANTINED legacy check: rows literally named `task` (the pre-0.3.x
- * Claude SDK / Pi subagent tool) keep the rich Task card. This is name-only
- * on purpose — kind-declared subagents render the one-line row, and this
- * check must run BEFORE the subagent routing so journaled Task cards never
- * downgrade. Do not extend.
+ * Claude SDK / Pi subagent tool). They have no subagent page, so their
+ * subagent row expands into the task's history. This is name-only on
+ * purpose; kind-declared subagents keep the plain one-line row. Do not
+ * extend.
  */
 export function isTaskTool(toolName?: string): boolean {
   return toolName?.toLowerCase() === 'task'
