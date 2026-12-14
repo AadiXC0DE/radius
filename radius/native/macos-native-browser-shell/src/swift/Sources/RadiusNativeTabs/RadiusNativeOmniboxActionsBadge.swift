@@ -8,9 +8,6 @@ final class RadiusNativeOmniboxActionsBadge: NSView {
   static let height: CGFloat = 24
   // NSTextFieldCell adds four more points on each side of the glyphs.
   static let horizontalPadding: CGFloat = 6
-  private let iconView = NSImageView()
-  private static let iconSize: CGFloat = 16
-  private var iconSpace: CGFloat { iconView.image == nil ? 0 : Self.iconSize + 3 }
   private let label = RadiusNativeTextField(labelWithString: "Actions")
 
   override var isFlipped: Bool { true }
@@ -18,7 +15,7 @@ final class RadiusNativeOmniboxActionsBadge: NSView {
     // The field's intrinsic width can be rounded down or cached at its current
     // clipped width. The cell measures the complete title, including its insets.
     NSSize(width: ceil(label.cell?.cellSize.width ?? label.intrinsicContentSize.width)
-      + Self.horizontalPadding * 2 + iconSpace, height: Self.height)
+      + Self.horizontalPadding * 2, height: Self.height)
   }
 
   override init(frame frameRect: NSRect) {
@@ -32,14 +29,6 @@ final class RadiusNativeOmniboxActionsBadge: NSView {
     label.lineBreakMode = .byTruncatingTail
     label.drawsBackground = false
     label.setAccessibilityElement(false)
-    iconView.imageScaling = .scaleProportionallyUpOrDown
-    iconView.wantsLayer = true
-    iconView.layer?.backgroundColor = NSColor.white.cgColor
-    iconView.layer?.cornerRadius = 4
-    iconView.layer?.masksToBounds = true
-    iconView.contentTintColor = .darkGray
-    iconView.setAccessibilityElement(false)
-    addSubview(iconView)
     addSubview(label)
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
@@ -49,11 +38,8 @@ final class RadiusNativeOmniboxActionsBadge: NSView {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  func update(title: String, icon: NSImage? = nil, accent: RadiusNativeRGBA,
+  func update(title: String, accent: RadiusNativeRGBA,
     accessibility: RadiusNativeOmniboxAccessibilityAppearance) {
-    iconView.image = icon
-    iconView.contentTintColor = icon?.isTemplate == true ? .darkGray : nil
-    iconView.isHidden = icon == nil
     label.stringValue = title
     setAccessibilityLabel("\(title) mode")
     let fill = RadiusNativeActionColor.resolve(accent,
@@ -74,9 +60,8 @@ final class RadiusNativeOmniboxActionsBadge: NSView {
   override func layout() {
     super.layout()
     let height = min(bounds.height, ceil(label.intrinsicContentSize.height))
-    iconView.frame = CGRect(x: Self.horizontalPadding, y: (bounds.height - Self.iconSize) / 2, width: Self.iconSize, height: Self.iconSize)
-    label.frame = CGRect(x: Self.horizontalPadding + iconSpace, y: floor((bounds.height - height) / 2),
-      width: max(0, bounds.width - Self.horizontalPadding * 2 - iconSpace), height: height)
+    label.frame = CGRect(x: Self.horizontalPadding, y: floor((bounds.height - height) / 2),
+      width: max(0, bounds.width - Self.horizontalPadding * 2), height: height)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer?.cornerRadius = bounds.height / 2

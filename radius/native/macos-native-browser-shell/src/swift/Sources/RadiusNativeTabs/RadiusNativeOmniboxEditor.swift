@@ -770,7 +770,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private let siteOfferIcon = NSImageView()
   private var displayedSiteIconURI: String?
   private let siteOfferTitle = RadiusNativeTextField(labelWithString: "")
-  private let siteOfferKey = RadiusNativeTextField(labelWithString: "Tab")
+  private let siteOfferKey = RadiusNativeTextField(labelWithString: "Tab ⇥")
   private let scopeSeparator = NSView()
   private let actionsBadge = RadiusNativeOmniboxActionsBadge(frame: .zero)
   private let footer = RadiusNativeOmniboxFooterView(frame: .zero)
@@ -914,6 +914,7 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
     siteOfferTitle.maximumNumberOfLines = 1
     siteOfferTitle.setAccessibilityIdentifier("radius.omnibar.site-offer")
     siteOfferKey.font = .systemFont(ofSize: 12, weight: .medium)
+    siteOfferKey.setAccessibilityLabel("Tab key")
     siteOfferKey.alignment = .center
     siteOfferKey.setAccessibilityIdentifier("radius.omnibar.site-offer-key")
     siteOfferKey.wantsLayer = true
@@ -1090,7 +1091,9 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
       }
       let iconSize: CGFloat = 16
       let iconGap: CGFloat = 4
-      let available = field.width - iconSize - iconGap - max(64, field.width * 0.32) - keyWidth - 2 * gap
+      let aliasWidth = ceil(textField.attributedStringValue.size().width) + 12
+      let inputReserve = max(64, min(aliasWidth, field.width * 0.32))
+      let available = field.width - iconSize - iconGap - inputReserve - keyWidth - 2 * gap
       let title = labelWidth(fullTitle) <= available ? fullTitle : "Site search"
       if siteOfferTitle.stringValue != title { siteOfferTitle.stringValue = title }
       siteOfferTitle.toolTip = title == fullTitle ? nil : fullTitle
@@ -1581,14 +1584,14 @@ final class RadiusNativeOmniboxEditorView: NSView, NSTextFieldDelegate {
   private func updateScopePresentation() {
     scopeLabel.stringValue = session?.scope?.label ?? ""
     scopeLabel.textColor = .secondaryLabelColor
-    let site = session?.activeSite ?? session?.matchingSite
+    let site = session?.matchingSite
     if displayedSiteIconURI != site?.faviconDataUri || siteOfferIcon.image == nil {
       displayedSiteIconURI = site?.faviconDataUri
       siteOfferIcon.image = displayedSiteIconURI.flatMap(radiusImage(fromDataURI:))
         ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
     }
-    siteOfferIcon.isHidden = session?.matchingSite == nil
-    actionsBadge.update(title: session?.activeSite?.name ?? session?.scope?.label ?? "Actions", icon: session?.activeSite == nil ? nil : siteOfferIcon.image, accent: panelAccent,
+    siteOfferIcon.isHidden = site == nil
+    actionsBadge.update(title: session?.activeSite?.name ?? session?.scope?.label ?? "Actions", accent: panelAccent,
       accessibility: currentAccessibilityAppearance)
   }
 

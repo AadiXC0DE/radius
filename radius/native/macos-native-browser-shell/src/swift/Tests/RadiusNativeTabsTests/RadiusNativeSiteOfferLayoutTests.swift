@@ -41,7 +41,7 @@ final class RadiusNativeSiteOfferLayoutTests: XCTestCase {
     let input = try XCTUnwrap(find("radius.omnibar.input", in: editor))
     XCTAssertEqual(title.stringValue, expectedTitle)
     XCTAssertEqual(title.accessibilityLabel(), "Search " + siteName)
-    XCTAssertEqual(key.stringValue, "Tab")
+    XCTAssertEqual(key.stringValue, "Tab ⇥")
     for label in [title, key] {
       XCTAssertFalse(label.isHiddenOrHasHiddenAncestor)
       XCTAssertGreaterThanOrEqual(label.bounds.width, ceil(label.attributedStringValue.size().width) + 5)
@@ -62,9 +62,9 @@ final class RadiusNativeSiteOfferLayoutTests: XCTestCase {
       XCTAssertTrue(key.isHidden)
       XCTAssertTrue(icon.isHidden)
       let pill = try XCTUnwrap(title.superview?.subviews.compactMap { $0 as? RadiusNativeOmniboxActionsBadge }.first)
-      let pillIcon = try XCTUnwrap(pill.subviews.compactMap { $0 as? NSImageView }.first)
-      XCTAssertFalse(pillIcon.isHiddenOrHasHiddenAncestor)
-      XCTAssertTrue(pillIcon.image === icon.image)
+      XCTAssertFalse(pill.isHiddenOrHasHiddenAncestor)
+      XCTAssertEqual(pill.subviews.compactMap { $0 as? NSTextField }.first?.stringValue, siteName)
+      XCTAssertTrue(pill.subviews.compactMap { $0 as? NSImageView }.isEmpty)
       XCTAssertEqual(editor.debugTextValue, "")
       try snapshot(editor, "active")
     }
