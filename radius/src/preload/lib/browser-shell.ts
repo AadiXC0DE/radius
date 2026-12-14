@@ -14,6 +14,7 @@ import { DURABLE_STATE_FLUSH_CHANNEL } from '@shared/storage/durable-state-flush
 import {
   DIALOG_PLAYGROUND_SHOW_CHANNEL,
   DIALOG_PLAYGROUND_CANCEL_CHANNEL,
+  type DialogPlaygroundHostApi,
   type DialogPlaygroundHostRequest,
   type DialogPlaygroundResult,
 } from '@shared/dialogs/playground'
@@ -2164,7 +2165,7 @@ export const browserShell = {
   dialogPlayground: {
     show: (request: DialogPlaygroundHostRequest) => ipcRenderer.invoke(DIALOG_PLAYGROUND_SHOW_CHANNEL, request) as Promise<DialogPlaygroundResult>,
     cancel: (request: { ownerBrowserTabId: number }) => ipcRenderer.invoke(DIALOG_PLAYGROUND_CANCEL_CHANNEL, request) as Promise<boolean>,
-  },
+  } satisfies DialogPlaygroundHostApi,
   showJavaScriptDialog: (request: BrowserShellJavaScriptDialogRequest) => {
     return ipcRenderer.invoke(
       JAVASCRIPT_DIALOG_SHOW_CHANNEL,

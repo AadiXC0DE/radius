@@ -51,6 +51,7 @@ jobs:
         run: |
           pnpm verify:terminal-engine
           pnpm check:native-shell-protocol
+          pnpm typecheck:browser-shell-contract
           pnpm generate:agent-harness-manifests
           pnpm build:radius-cli
           pnpm exec electron-vite build
