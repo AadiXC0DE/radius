@@ -165,17 +165,32 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
     }
   }
 
-  func testWindowButtonsStayHiddenOnBothSidebarSides() throws {
-    for right in [false, true] {
-      try withShell(sidebarOnRight: right, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]) {
-        controller, window, _, _, _ in
-        let buttons = try RadiusNativeWindowChromePolicy.trafficLightButtonTypes.map { try XCTUnwrap(window.standardWindowButton($0)) }
-        XCTAssertTrue(buttons.allSatisfy(\.isHidden))
-        XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
-        XCTAssertTrue(buttons.allSatisfy(\.isHidden))
-        XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
-        XCTAssertTrue(buttons.allSatisfy(\.isHidden))
+  func testSwitchingBackToLeftRestoresNativeWindowButtonsAndTheirToolbarSpace() throws {
+    try withShell(styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]) {
+      controller, window, canvas, _, _ in
+      let buttons = try RadiusNativeWindowChromePolicy.trafficLightButtonTypes.map { try XCTUnwrap(window.standardWindowButton($0)) }
+      let left = controller.state
+      let right = RadiusNativeBrowserShellState(shellId: left.shellId, sidebarOnRight: true,
+        activeTabId: left.activeTabId, sidebarWidth: left.sidebarWidth,
+        singlePaneLayout: left.singlePaneLayout, tabs: left.tabs)
+      let back = try XCTUnwrap(descendants(canvas).first { $0.accessibilityIdentifier() == "radius.toolbar.navigate-back" })
+      for next in [left, right, left, right, left] {
+        controller.update(state: next)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertTrue(buttons.allSatisfy { $0.isHidden == next.sidebarOnRight })
+        if !next.sidebarOnRight {
+          let nav = back.convert(back.bounds, to: canvas)
+          for button in buttons {
+            let frame = button.convert(button.bounds, to: canvas)
+            XCTAssertLessThan(frame.maxX, nav.minX)
+            XCTAssertEqual(frame.midY, nav.midY, accuracy: 0.01)
+          }
+        }
       }
+      XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+      XCTAssertTrue(buttons.allSatisfy(\.isHidden))
+      XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
+      XCTAssertTrue(buttons.allSatisfy { !$0.isHidden })
     }
   }
 

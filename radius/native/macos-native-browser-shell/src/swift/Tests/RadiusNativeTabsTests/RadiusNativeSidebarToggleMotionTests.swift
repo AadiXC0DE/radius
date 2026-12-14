@@ -382,7 +382,7 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     }
   }
 
-  func testWindowButtonsStayHiddenThroughoutSidebarMotion() throws {
+  func testLeftWindowButtonsFollowSidebarMotion() throws {
     let f = try Fixture(windowControls: true)
     defer { f.close() }
     let close = try XCTUnwrap(f.window.standardWindowButton(.closeButton))
@@ -395,12 +395,14 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
         f.advance(0.01)
         f.window.contentView?.layoutSubtreeIfNeeded()
         f.refresh()
-        XCTAssertTrue(close.isHidden)
+        XCTAssertFalse(close.isHidden)
+        XCTAssertEqual(close.convert(close.bounds, to: f.window.contentView).minX,
+          f.controller.debugSidebarFrameInRoot.minX + 16, accuracy: 0.01)
         XCTAssertTrue(close.target === originalTarget)
         XCTAssertEqual(close.action, originalAction)
       }
       f.settle()
-      XCTAssertTrue(close.isHidden)
+      XCTAssertEqual(close.isHidden, collapsed)
     }
   }
 

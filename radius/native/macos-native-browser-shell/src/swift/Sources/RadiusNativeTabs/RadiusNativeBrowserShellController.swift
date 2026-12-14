@@ -5399,7 +5399,8 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       return
     }
-    trafficLights?.present(in: rootView, horizontalOffset: 0, visible: false)
+    trafficLights?.present(in: rootView, horizontalOffset: state.sidebarOnRight ? 0 : sidebarView.frame.minX,
+      visible: !state.sidebarOnRight && sidebarVisuallyPresented)
   }
 
   private func scheduleCollapsedSidebarOverlayHide() {
@@ -5871,7 +5872,8 @@ final class RadiusNativeBrowserShellController: NSObject {
         ? browserGeometry.addressBarFrame.map {
           RadiusNativeNavigationChromeGeometry.frame(addressBarFrame: $0, includesSidebarToggle: false)
         } ?? .zero
-        : RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight, floating: sidebarCollapsed)
+        : RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight,
+          floating: sidebarCollapsed, hasWindowButtons: !originalTrafficLightVisibility.isEmpty)
       sidebarNavigationFrame = navigationFrame
       navigationControlsView.frame = navigationFrame
       navigationControlsView.isHidden = state.pagePopup || !sidebarVisuallyPresented
@@ -6202,6 +6204,9 @@ final class RadiusNativeBrowserShellController: NSObject {
     var viewport = navigationControlsView.convert(sidebarView.bounds, from: sidebarView)
     viewport.origin.x -= sidebarLeadingGutter
     viewport.size.width += sidebarLeadingGutter
+    if !state.sidebarOnRight && !originalTrafficLightVisibility.isEmpty {
+      viewport = viewport.intersection(navigationControlsView.bounds)
+    }
     navigationControlsView.presentSpaceCreation(translation: x, viewport: viewport,
       hidden: spaceCreationActive && !spaceCreationEntering, interactive: !spaceCreationActive)
     for view in [sidebarSearchContainer, sidebarCopyButton, sidebarPageButton] {
