@@ -884,6 +884,24 @@ final class RadiusNativeFloatingSidebarTests: XCTestCase {
       accuracy: tolerance, "Tab scrolling must leave room for the moving footer", file: file, line: line)
   }
 
+  func testHiddenSidebarLeavesEqualSlimPageMargins() throws {
+    for right in [false, true] {
+      for split in [false, true] {
+        try withShell(split: split, sidebarOnRight: right) { controller, _, canvas, geometry, _ in
+          let docked = try XCTUnwrap(geometry()?.browserCardFrame)
+          XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+          let hidden = try XCTUnwrap(geometry()?.browserCardFrame?.cgRect)
+          XCTAssertEqual(hidden.minX, 2)
+          XCTAssertEqual(canvas.bounds.maxX - hidden.maxX, 2)
+          XCTAssertTrue(controller.revealCollapsedSidebarOverlay())
+          XCTAssertEqual(geometry()?.browserCardFrame?.cgRect, hidden)
+          XCTAssertTrue(controller.requestSidebarToggleFromShortcut())
+          XCTAssertEqual(geometry()?.browserCardFrame, docked)
+        }
+      }
+    }
+  }
+
   func testButtonCollapseStaysHiddenUntilEdgeRevealThenRetainsHoverDismissal() throws {
     try withShell { controller, window, canvas, readGeometry, intents in
       let pointerWindow = try XCTUnwrap(window as? PointerWindow)

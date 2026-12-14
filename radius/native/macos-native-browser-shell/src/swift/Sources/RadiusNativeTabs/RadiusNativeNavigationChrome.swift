@@ -230,8 +230,9 @@ final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTa
   // The sidebar row includes vertical click padding around the original glass.
   private var visualBounds: CGRect {
     guard (superview as? RadiusNativeNavigationControlsView)?.sidebarLayout == true else { return bounds }
-    let padding = max(0, bounds.height - RadiusNativeNavigationChromeGeometry.buttonSize) / 2
-    return bounds.insetBy(dx: 0, dy: padding)
+    let size = RadiusNativeNavigationChromeGeometry.buttonSize
+    return bounds.insetBy(dx: max(0, bounds.width - size) / 2,
+      dy: max(0, bounds.height - size) / 2)
   }
 
   var visualFrame: CGRect { convert(visualBounds, to: superview) }
@@ -241,7 +242,7 @@ final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTa
     let rect = visualBounds
     let radius = min(RadiusNativeNavigationChromeGeometry.controlCornerRadius, min(rect.width, rect.height) / 2)
     layer?.cornerRadius = radius
-    if rect.height < bounds.height {
+    if rect != bounds {
       let clip = (layer?.mask as? CAShapeLayer) ?? CAShapeLayer()
       clip.frame = bounds
       clip.path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
@@ -430,10 +431,11 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       backButton.isHidden = !navigationButtons.contains(backButton)
       forwardButton.isHidden = !navigationButtons.contains(forwardButton)
       reloadButton.isHidden = false
-      let compactSize = min(size, availableWidth / CGFloat(navigationButtons.count))
+      // Keep the 28pt glyph backgrounds separate inside one continuous click region.
+      let buttonPitch = min(size + 8, availableWidth / CGFloat(navigationButtons.count))
       downloadsControlView?.frame = CGRect(x: sidebarButton.frame.minX - gap - side, y: 0, width: side, height: side)
       for (index, button) in navigationButtons.enumerated() {
-        button.frame = CGRect(x: CGFloat(index) * compactSize, y: 0, width: compactSize, height: side)
+        button.frame = CGRect(x: CGFloat(index) * buttonPitch, y: 0, width: buttonPitch, height: side)
       }
     } else {
       backButton.isHidden = false
@@ -444,7 +446,9 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
     sidebarGlass.setControlFrame(sidebarButton.visualFrame)
     sidebarGlass.setCornerRadius(RadiusNativeNavigationChromeGeometry.controlCornerRadius)
     // One material for the visible navigation cluster, never one per arrow.
-    let navigationFrames = [backButton, forwardButton, reloadButton].filter { !$0.isHidden }.map(\.visualFrame)
+    let navigationFrames = [backButton, forwardButton, reloadButton].filter { !$0.isHidden }.map {
+      CGRect(x: $0.frame.minX, y: $0.visualFrame.minY, width: $0.frame.width, height: $0.visualFrame.height)
+    }
     navigationGlass.isHidden = navigationFrames.isEmpty
     navigationGlass.setControlFrame(navigationFrames.reduce(CGRect.null) { $0.union($1) })
     navigationGlass.setCornerRadius(min(RadiusNativeNavigationChromeGeometry.controlCornerRadius,

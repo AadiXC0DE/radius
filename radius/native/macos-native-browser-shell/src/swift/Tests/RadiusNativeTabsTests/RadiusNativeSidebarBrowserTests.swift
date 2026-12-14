@@ -405,7 +405,8 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
           let frame = button.convert(button.bounds, to: canvas)
           XCTAssertEqual(frame.minY, 8, id)
           XCTAssertEqual(frame.height, 32, id)
-          XCTAssertEqual(frame.width, RadiusNativeNavigationChromeGeometry.buttonSize, id)
+          XCTAssertEqual(frame.width, id == "toggle-sidebar" ? 28 : 36, id)
+          XCTAssertEqual((button as? RadiusNativeNavigationButton)?.visualFrame.size, CGSize(width: 28, height: 28))
           for x in [frame.minX + 1, frame.midX, frame.maxX - 1] {
             for y in [frame.minY + 1, frame.midY, frame.maxY - 1] {
               XCTAssertTrue(root.hitTest(CGPoint(x: x, y: y)) === button, id)
