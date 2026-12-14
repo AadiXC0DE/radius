@@ -1,0 +1,149 @@
+# CodeQL security scanning (advanced setup).
+#
+# Replaces GitHub's default setup, which scanned every language on every push,
+# never cancelled superseded runs, and let Swift autobuild pick
+# radius/native/pane-kit, so the browser shell's Swift was never analyzed.
+#
+# - Pull requests: actions, C/C++, JS/TS and Python always (each is a
+#   source-only scan, about a minute on Linux). Swift only when the PR
+#   touches the Swift package, because it needs a macOS compile.
+# - Pushes to main and the weekly schedule: every language, full scan.
+# - A newer push to the same PR cancels the older run.
+name: CodeQL
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect Swift changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      swift: ${{ steps.filter.outputs.swift }}
+    steps:
+      - name: Check changed files
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "swift=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A PR can list up to 3,000 files; --paginate walks all pages.
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[].filename')
+          if grep -qE '(\.swift$|(^|/)Package\.(swift|resolved)$|^radius/native/(macos-native-browser-shell|pane-kit)/|^\.github/(workflows/codeql\.yml|codeql/))' <<<"$files"; then
+            echo "swift=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "swift=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  analyze-source:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, c-cpp, javascript-typescript, python]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+
+  analyze-swift:
+    name: Analyze (swift)
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
+    # Standard hosted macOS runners are free for public repositories.
+    # macos-26 ships the Xcode 26 toolchain that swift-tools-version 6.2 needs.
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    env:
+      SWIFT_PACKAGE: radius/native/macos-native-browser-shell/src/swift
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The scratch path lives outside the checkout so third-party package
+      # sources (Motion) stay out of the analyzed source root.
+      #
+      # Cache only fetched package sources. Never cache compiled output:
+      # CodeQL extracts Swift by watching the compiler, so a cached build
+      # would leave it nothing to analyze.
+      - name: Restore SwiftPM dependency checkouts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/swift-scratch/repositories
+            ${{ runner.temp }}/swift-scratch/checkouts
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('radius/native/macos-native-browser-shell/src/swift/Package.resolved') }}
+
+      - name: Resolve Swift packages
+        run: xcrun swift package resolve --package-path "$SWIFT_PACKAGE" --scratch-path "$RUNNER_TEMP/swift-scratch"
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: swift
+          build-mode: manual
+          config-file: ./.github/codeql/codeql-config.yml
+
+      # RadiusNativeTabs depends on every other target in the package and on
+      # pane-kit's RadiusPaneKit, so building it compiles all shipped Swift.
+      # A debug build skips whole-module optimization and finishes sooner.
+      - name: Build browser shell Swift package
+        run: |
+          xcrun swift --version
+          xcrun swift build \
+            --package-path "$SWIFT_PACKAGE" \
+            --scratch-path "$RUNNER_TEMP/swift-scratch" \
+            --product RadiusNativeTabs
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:swift
