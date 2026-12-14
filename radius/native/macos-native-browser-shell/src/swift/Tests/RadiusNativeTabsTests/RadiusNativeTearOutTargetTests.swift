@@ -444,7 +444,7 @@ final class RadiusNativeTearOutTargetTests: XCTestCase {
     )
     XCTAssertGreaterThan(initialTargetLayout.tabBarRect.width, 0)
     XCTAssertNil(initialGeometry.sidebarFrame)
-    XCTAssertEqual(try XCTUnwrap(initialGeometry.viewportRect).x, 2, accuracy: 0.001)
+    XCTAssertEqual(try XCTUnwrap(initialGeometry.viewportRect).x, 4, accuracy: 0.001)
     XCTAssertLessThan(controller.debugSidebarFrameInRoot.minX, 0)
     XCTAssertEqual(controller.debugSidebarOpacity, 0, accuracy: 0.001)
 

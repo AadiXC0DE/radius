@@ -527,7 +527,7 @@ public enum RadiusNativeBrowserGeometryEngine {
       : nil
     let browserContentBounds = CGRect(x: sidebarOnRight ? 0 : occupiedSidebarWidth, y: 0,
       width: max(0, bounds.width - occupiedSidebarWidth), height: bounds.height)
-    let horizontalInset: CGFloat = sidebarNavigation && sidebarCollapsed ? 2 : outerInset
+    let horizontalInset: CGFloat = sidebarNavigation && sidebarCollapsed ? 4 : outerInset
     let browserCardFrame = contentFullscreen || pagePopup
       ? bounds
       : CGRect(
@@ -997,8 +997,8 @@ public struct RadiusNativeSplitGeometryLayout: Equatable, Sendable {
 ///
 /// These constants intentionally encode the current visual axioms rather than
 /// reading DOM coordinates: the browser card already supplies the outer margin,
-/// so splits share its top, bottom, and sidebar-facing edges. Interior edges
-/// and the trailing edge keep a three-point inset around each pane.
+/// so outer panes align with its four edges. Only edges facing a divider
+/// receive the additional per-pane inset.
 /// The Electron-owned split tree and sizes remain authoritative; AppKit owns
 /// the resulting presentation geometry.
 public enum RadiusNativeSplitPaneGeometryEngine {
@@ -1147,9 +1147,10 @@ public enum RadiusNativeSplitPaneGeometryEngine {
   static func paneFrame(_ frame: CGRect, outerBounds: CGRect) -> CGRect {
     let inner = inset(frame, by: childInset)
     let left = frame.minX == outerBounds.minX ? frame.minX : inner.minX
+    let right = abs(frame.maxX - outerBounds.maxX) < 0.000001 ? outerBounds.maxX : inner.maxX
     let top = frame.minY == outerBounds.minY ? frame.minY : inner.minY
     let bottom = frame.maxY == outerBounds.maxY ? frame.maxY : inner.maxY
-    return CGRect(x: left, y: top, width: inner.maxX - left, height: bottom - top)
+    return CGRect(x: left, y: top, width: right - left, height: bottom - top)
   }
 
   private static func resolvedSizes(_ sizes: [Double]?, count: Int) -> [Double] {
