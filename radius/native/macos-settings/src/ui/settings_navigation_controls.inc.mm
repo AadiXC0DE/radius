@@ -180,24 +180,56 @@
 }
 @end
 
-// Snapshot updates may rebuild a row synchronously with its action. Carry the
-// visible lens position across that rebuild so an immediate backend response
-// doesn't erase the animation. Never extend an in-flight animation's deadline.
-// Keep native segmented-control tracking, keyboard selection and accessibility.
 @interface RadiusSidebarPositionControl : NSSegmentedControl
 @end
 
-@implementation RadiusSidebarPositionControl
+@implementation RadiusSidebarPositionControl {
+  NSNumber* _pressedCard;
+}
 - (BOOL)isFlipped {
   return YES;
 }
 
+- (NSRect)cardFrameForSegment:(NSInteger)segment {
+  CGFloat width = NSWidth(self.bounds) / self.segmentCount;
+  return NSInsetRect(NSMakeRect(NSMinX(self.bounds) + segment * width, NSMinY(self.bounds),
+                       width, NSHeight(self.bounds)),
+    3, 2);
+}
+
+- (NSInteger)cardAtPoint:(NSPoint)point {
+  for (NSInteger i = 0; i < self.segmentCount; i++) {
+    // Include the outer pixel of the drawn selection border.
+    if (NSPointInRect(point, NSInsetRect([self cardFrameForSegment:i], -1, -1))) return i;
+  }
+  return NSNotFound;
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  if (self.hidden || !NSPointInRect([self convertPoint:point fromView:self.superview], self.bounds)) return nil;
+  return self;
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  NSInteger card = [self cardAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+  _pressedCard = self.enabled && card != NSNotFound && [self isEnabledForSegment:card] ? @(card) : nil;
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  NSNumber* pressed = _pressedCard;
+  _pressedCard = nil;
+  NSInteger card = [self cardAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+  if (!pressed || card != pressed.integerValue || !self.enabled || ![self isEnabledForSegment:card]) return;
+  self.selectedSegment = card;
+  self.needsDisplay = YES;
+  [self sendAction:self.action to:self.target];
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
-  CGFloat width = NSWidth(self.bounds) / 2;
   NSColor* accent = NSColor.controlAccentColor;
   for (NSInteger i = 0; i < self.segmentCount; i++) {
     BOOL selected = self.selectedSegment == i;
-    NSRect tile = NSInsetRect(NSMakeRect(i * width, 0, width, NSHeight(self.bounds)), 3, 2);
+    NSRect tile = [self cardFrameForSegment:i];
     NSBezierPath* border = [NSBezierPath bezierPathWithRoundedRect:tile xRadius:9 yRadius:9];
     [NSColor.controlBackgroundColor setFill];
     [border fill];
