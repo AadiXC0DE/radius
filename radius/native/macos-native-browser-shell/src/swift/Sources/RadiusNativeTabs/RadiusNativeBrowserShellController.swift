@@ -5521,13 +5521,16 @@ final class RadiusNativeBrowserShellController: NSObject {
     // Center the form in the visible sidebar, including the gutter before
     // the browser card. Keep the title at the top and actions above the dock.
     let creationTop = RadiusNativeSidebarBrowserGeometry.headerHeight - RadiusNativeSpaceCreationLayout.topInset
-    spaceCreationView.frame = CGRect(x: 0, y: creationTop,
-      width: sidebarWidth + RadiusNativeBrowserGeometryEngine.outerInset,
+    // On the right the docked page gutter precedes the sidebar. A floating
+    // card already contains the entire visible form area within its bounds.
+    let pageGutter = state.sidebarOnRight && !sidebarCollapsed ? RadiusNativeBrowserGeometryEngine.outerInset : 0
+    spaceCreationView.frame = CGRect(x: -pageGutter, y: creationTop,
+      width: revealedSidebarFrame.width + pageGutter,
       height: max(0, sidebarView.bounds.height - creationTop - RadiusNativeSidebarBrowserGeometry.footerHeight))
     // The form includes the browser gutter for visual centering, but its
     // scrollbar must end before the overlaid sidebar resize target.
     let creationResizeFrame = RadiusNativeSidebarResizeHandle.hitFrame(sidebarWidth: sidebarWidth, height: 0)
-    let creationScrollerInset = max(0, spaceCreationView.bounds.width - creationResizeFrame.minX)
+    let creationScrollerInset = state.sidebarOnRight ? 0 : max(0, spaceCreationView.bounds.width - creationResizeFrame.minX)
     if spaceCreationView.bodyScroll.scrollerInsets.right != creationScrollerInset {
       spaceCreationView.bodyScroll.scrollerInsets.right = creationScrollerInset
     }
