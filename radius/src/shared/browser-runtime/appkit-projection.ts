@@ -1,3 +1,4 @@
+import { isChatAppFavicon } from '../tabs/chat-app-favicon'
 import type { BrowserWindowModel } from './window-session'
 import { nativeProductGroups } from '../tabs/native-product-groups'
 import { tabTitleOverrideFromMetadata } from '../tabs/tab-title-override-metadata'
@@ -141,6 +142,8 @@ export function projectAppKitWindow(model: BrowserWindowModel, presentation: Win
       const surfaceTitle = (surface === 'chat' || surface === 'terminal') ? surfaceExtra?.title.trim() : null
       const title = tabTitleOverrideFromMetadata(tab?.metadata) ?? (surfaceTitle || tab?.title || tab?.url || 'New Tab')
       const theme = presentation.dark ? 'dark' : 'light'
+      const faviconStatus = surfaceExtra?.faviconStatus
+      const appFavicon = surface === 'chat' ? surfaceExtra?.favicons.find(isChatAppFavicon) : undefined
       // The renderer knows whether an idle chat has messages. Keep its bubble
       // in the native window's theme when the unread status clears.
       const chatFaviconOverride = surface === 'chat' && !surfaceExtra?.faviconStatus &&
@@ -152,9 +155,10 @@ export function projectAppKitWindow(model: BrowserWindowModel, presentation: Win
       const candidates = image ? [image] : extra?.url === tab?.url ? extra?.favicons : tab?.favicons
       const icons = tab?.url?.startsWith('radius://terminal/')
         ? [getTerminalPageFaviconDataUri(theme)]
-        : getBrowserTabFaviconsForUrl(tab?.url, candidates, undefined, extra?.faviconStatus, undefined, chatFaviconOverride, theme)
+        : getBrowserTabFaviconsForUrl(tab?.url, candidates, undefined, faviconStatus, undefined, appFavicon ?? chatFaviconOverride, theme)
       return {
         ...extra,
+        faviconStatus,
         tabId, title, url: tab?.url ?? '',
         active: model.activeTabId === tabId, pinned: Boolean(tab?.pinned), loading: Boolean(tab?.loading),
         canGoBack: Boolean(tab?.canGoBack), canGoForward: Boolean(tab?.canGoForward),

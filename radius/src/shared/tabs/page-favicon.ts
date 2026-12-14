@@ -1,3 +1,4 @@
+import { isChatAppFavicon } from './chat-app-favicon.ts'
 import { isChatPageUrl, parseSubagentPageUrl } from '../chat/chat-url.ts'
 import {
   parseFileViewerPageUrl,
@@ -173,7 +174,7 @@ export function getProjectSettingsPageFaviconDataUri(theme?: BrowserTabFaviconTh
 export function isRadiusChromeFavicon(favicon: string | null | undefined): boolean {
   const normalizedFavicon = favicon?.trim()
   if (!normalizedFavicon) return false
-  return RADIUS_CHROME_FAVICON_DATA_URIS.has(normalizedFavicon)
+  return RADIUS_CHROME_FAVICON_DATA_URIS.has(normalizedFavicon) || isChatAppFavicon(normalizedFavicon)
 }
 
 export function isRadiusInternalPageFavicon(favicon: string | null | undefined): boolean {

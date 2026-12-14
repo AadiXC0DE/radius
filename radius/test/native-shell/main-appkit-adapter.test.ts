@@ -15,6 +15,8 @@ import type { BrowserWindowCommand, BrowserWindowModel } from '../../src/shared/
 import type { NativeBrowserShellCommandResult, NativeBrowserShellIntent, NativeBrowserShellState } from '../../src/shared/native-shell/contracts'
 import type { TabContextMenuShowResponse } from '../../src/shared/tabs/tab-context-menu'
 
+import { getChatAppFavicon } from '../../src/shared/tabs/chat-app-favicon'
+
 const presentation = { shellId: 'main', profileName: 'Test', accentColor: '#4285f4', dark: false, privateWindow: false }
 test('main projection provides product icons and native cached website pixels without a renderer', () => {
   const f = setup()
@@ -55,6 +57,27 @@ test('AppKit keeps the chat bubble when the renderer clears the unread indicator
     ...native, tabs: [{ ...readChat, url: 'radius://chat/?id=previous' }],
   })
   assert.deepEqual(stale.tabs[0].favicons, [getRadiusInternalPageFaviconDataUri('dark')])
+  f.adapter.dispose(); f.session.dispose()
+})
+
+test('AppKit preserves the active conversation’s app artwork through working, attention and read states', () => {
+  const f = setup()
+  const url = 'radius://chat/?id=first'
+  f.change({ states: [{ id: 11, url }] })
+  const model = f.session.getSnapshot().model
+  const native = projectAppKitWindow(model, presentation, 1)
+  const tab = native.tabs[0]
+  for (const faviconStatus of ['streaming', 'done', undefined] as const) {
+    const icon = getChatAppFavicon('claude', faviconStatus === 'done')!
+    const supplemental = { ...native, tabs: [{ ...tab, faviconStatus, favicons: [icon] }] }
+    const state = projectAppKitWindow(model, presentation, 2, supplemental)
+    assert.deepEqual(state.tabs[0].favicons, [icon])
+    assert.equal(state.tabs[0].faviconStatus, faviconStatus)
+    const previous = { ...supplemental.tabs[0], url: 'radius://chat/?id=previous' }
+    const stale = projectAppKitWindow(model, presentation, 3, { ...native, tabs: [previous] })
+    assert.equal(stale.tabs[0].faviconStatus, undefined)
+    assert.deepEqual(stale.tabs[0].favicons, [getRadiusInternalPageFaviconDataUri()])
+  }
   f.adapter.dispose(); f.session.dispose()
 })
 

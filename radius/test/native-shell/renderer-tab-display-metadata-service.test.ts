@@ -12,6 +12,11 @@ import {
   type RendererTabDisplayMetadataDependencies,
 } from '../../src/renderer/features/tabs/runtime/renderer-tab-display-metadata-service.ts'
 
+import { getChatAppFavicon } from '../../src/shared/tabs/chat-app-favicon'
+import { DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION } from '../../src/shared/chat/browser-shell-runtime-selection'
+import { CLAUDE_CODE_PROVIDER_ID } from '../../src/shared/claude-code/claude-code-runtime'
+import { CURSOR_AGENT_PROVIDER_ID } from '../../src/shared/cursor/cursor-agent-runtime'
+
 function stateSource<T>(initial: T) {
   let snapshot = initial
   const listeners = new Set<() => void>()
@@ -66,6 +71,14 @@ test('tab display metadata service derives chrome and discard protection from wi
   const metadata = new Map<number, BrowserTabDisplayMetadata | null>()
   const dependencies: RendererTabDisplayMetadataDependencies = {
     appearance,
+    runtime: {
+      getRuntimeSelection: id => ({
+        ...DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION,
+        provider: id === 'chat-1' ? CLAUDE_CODE_PROVIDER_ID : CURSOR_AGENT_PROVIDER_ID,
+      }),
+      getRuntimeSelectionForTab: () => assert.fail('An existing chat must use its conversation runtime'),
+      subscribe: () => () => {},
+    },
     chat,
     clearConversationFaviconStatus: (conversationId) => { cleared.push(conversationId) },
     diffStats,
@@ -128,8 +141,14 @@ test('tab display metadata service derives chrome and discard protection from wi
   assert.deepEqual(discardable, [[2, false]])
   assert.equal(metadata.get(1)?.displayTitle, 'First chat')
   assert.equal(metadata.get(1)?.faviconStatus, 'done')
+  assert.equal(metadata.get(1)?.faviconOverride, getChatAppFavicon('claude', true))
+  assert.equal(metadata.get(2)?.faviconOverride, getChatAppFavicon('cursor', false))
+  assert.equal(metadata.get(2)?.faviconStatus, 'streaming')
   assert.equal(metadata.get(2)?.displayTitle, 'Second chat')
   assert.deepEqual(cleared, ['chat-1'])
+  chat.publish({ ...chat.getSnapshot(), conversationFaviconStatusById: { 'chat-2': 'streaming' } })
+  assert.equal(metadata.get(1)?.faviconOverride, getChatAppFavicon('claude', false))
+  assert.equal(metadata.get(1)?.faviconStatus, undefined)
   assert.equal(metadata.get(3)?.displayTitle, 'config.toml')
   assert.equal(metadata.get(3)?.faviconTheme, 'light')
   appearance.publish({ preference: 'dark', resolvedTheme: 'dark', revision: 2 })
