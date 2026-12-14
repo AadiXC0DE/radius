@@ -168,6 +168,7 @@ import {
   persistChatTurnCompletedHistory,
   persistChatTurnStartedHistory,
 } from './chat-turn-history-sync'
+import { getClaudeCodeSessionStore } from '../claude-code/session-map'
 import { claudeSessionRuntime } from '../claude-code/session-runtime'
 import {
   captureTurnWorktreeSnapshot,
@@ -489,6 +490,7 @@ function isTerminalTurnEventKind(kind: RadiusAgentEventKind): kind is ActiveTurn
 }
 
 function remoteHostForTurn(source: BrowserShellRuntimeProvider, id: string, cwd: string): string | undefined {
+  if (source === 'claude-code') return getClaudeCodeSessionStore().getTurnRemoteHost(id, cwd)
   if (source !== 'codex-bridge') return undefined
   const store = getCodexBridgeThreadStore()
   return store.getLocation(id)?.host ?? (store.getCodexThreadId(id) ? undefined : remoteProjectOf(cwd)?.host)

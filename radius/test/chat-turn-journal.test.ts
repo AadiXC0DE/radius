@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { childTurnDiffDataSource } from '../src/main/lib/chat/subagent-turn-diff.ts'
+import { ClaudeCodeSessionStore } from '../src/main/lib/claude-code/session-map.ts'
+import { remoteProjectPath } from '../src/main/lib/remote-macs/remote-project.ts'
 import { readInspectorChanges } from '../src/main/lib/chat/inspector-changes.ts'
 import { projectSubagentTurns } from '../src/main/lib/codex/subagent-tracker.ts'
 import { ChatTurnHydration } from '../src/main/lib/chat/chat-turn-hydration.ts'
@@ -1812,5 +1814,34 @@ test('overview follows parent and child edits outside a dirty starting checkout'
       status: 'running', model: 'codex', activeTurnIndex: 0, replaceFromTurnIndex: 0, createdAt: 3 })
     assert.deepEqual((await readInspectorChanges('conversation-1', journal, [], children)).changedFolders, [])
     assert.deepEqual((await readInspectorChanges('unrelated-chat', journal, [], children)).changedFolders, [])
+  })
+})
+
+test('Claude edits on another Mac stay out of local file reviews after the session returns home', async () => {
+  await withJournal(async (journal, db, dir) => {
+    const id = 'conversation-1'
+    const sessions = new ClaudeCodeSessionStore(db)
+    const target = join(dir, 'shared.txt')
+    const project = remoteProjectPath({ host: 'studio', cwd: dir })
+    function recordEdit(index: number, cwd: string) {
+      const turnId = 'turn-' + index
+      const remoteHost = sessions.getTurnRemoteHost(id, cwd)
+      journal.createTurn({ id: turnId, conversationId: id, requestId: 'request-' + index, model: 'claude-code',
+        activeTurnIndex: index, createdAt: index, status: 'completed', remoteHost })
+      journal.appendEvents([{ ...event(1, 'file.patch.updated', { projectPath: dir, toolId: 'write',
+        file: { path: target, kind: 'add', linesAdded: 1, patch: '@@ -0,0 +1 @@\n+edit' } }),
+        turnId, source: 'claude-code' }])
+      return remoteHost
+    }
+    assert.equal(recordEdit(0, project), 'studio')
+    sessions.setClaudeSessionId(id, 'session')
+    sessions.setLocation(id, { host: 'mini', cwd: dir })
+    assert.equal(recordEdit(1, dir), 'mini')
+    sessions.setLocation(id, null)
+    assert.equal(recordEdit(2, project), undefined)
+    const changes = await readInspectorChanges(id, journal, [], new CodexSubagentStore(join(dir, 'children')), {
+      folders: [], files: [], reviewPath: target,
+    })
+    assert.deepEqual(changes.fileReviews?.map(review => review.turnId), ['turn-2'])
   })
 })
