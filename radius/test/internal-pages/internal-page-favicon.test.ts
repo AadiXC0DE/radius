@@ -10,7 +10,7 @@ const faviconContracts = [
     page: 'chat',
     declaration: /<link rel="icon" type="image\/svg\+xml" href="\.\/assets\/favicon\.svg" \/>/,
     assetPath: 'assets/favicon.svg',
-    description: 'the logomark favicon asset',
+    description: 'the chat bubble fallback',
   },
   {
     page: 'diffs',

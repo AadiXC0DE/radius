@@ -5,7 +5,7 @@ import type {
   MoveTabToSidebarSlotResult,
 } from '@renderer/features/tabs/runtime/browser-tab-model'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
-import { getBrowserTabFaviconsForUrl } from '@renderer/features/tabs/lib/chat-page-favicon'
+import { getBrowserTabFaviconsForUrl, isRadiusProductLogo } from '@renderer/features/tabs/lib/chat-page-favicon'
 import { tabTitleOverrideFromMetadata } from '@renderer/features/tabs/lib/tab-title-override-metadata'
 import type {
   ReorderTabGroupOptions,
@@ -365,7 +365,7 @@ function tabFromAuthority(
     : current?.url ?? ''
   const nativeFavicons = stringFavicons(state?.favicons)
     ?? (typeof state?.favicon === 'string' ? [state.favicon] : current?.favicons ?? [])
-  const favicons = hasDisplayMetadataAuthority
+  const favicons = hasDisplayMetadataAuthority || isRadiusProductLogo(nativeFavicons[0])
     ? getBrowserTabFaviconsForUrl(
         url,
         nativeFavicons,

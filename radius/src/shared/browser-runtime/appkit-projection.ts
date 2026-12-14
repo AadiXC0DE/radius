@@ -1,4 +1,7 @@
-import { isChatAppFavicon } from '../tabs/chat-app-favicon'
+import { runtimeModelIconName } from '../chat/runtime-model-icon'
+import { isChatCreationUrl } from '../chat/chat-creation-seed'
+import { readNewtabPresentationSeedFromUrl } from '../internal-pages/newtab-presentation-seed'
+import { getChatAppFavicon, isChatAppFavicon } from '../tabs/chat-app-favicon'
 import type { BrowserWindowModel } from './window-session'
 import { nativeProductGroups } from '../tabs/native-product-groups'
 import { tabTitleOverrideFromMetadata } from '../tabs/tab-title-override-metadata'
@@ -6,10 +9,7 @@ import { browserShellTabExtrasFromMetadata } from '../tabs/tab-extras'
 import { tabGroupProjectContext } from '../tabs/tab-project-context'
 import { buildSidebarGroupSectionMap } from '../tabs/sidebar-sections'
 import {
-  CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI,
-  CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
-  getChatPageConversationFaviconDataUri,
   getTerminalPageFaviconDataUri,
 } from '../tabs/page-favicon'
 import { toUserFacingInternalPageUrl } from '../internal-pages/urls'
@@ -144,18 +144,20 @@ export function projectAppKitWindow(model: BrowserWindowModel, presentation: Win
       const theme = presentation.dark ? 'dark' : 'light'
       const faviconStatus = surfaceExtra?.faviconStatus
       const appFavicon = surface === 'chat' ? surfaceExtra?.favicons.find(isChatAppFavicon) : undefined
-      // The renderer knows whether an idle chat has messages. Keep its bubble
-      // in the native window's theme when the unread status clears.
-      const chatFaviconOverride = surface === 'chat' && !surfaceExtra?.faviconStatus &&
-        surfaceExtra?.favicons.some(icon => icon === CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI ||
-          icon === CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI)
-        ? getChatPageConversationFaviconDataUri(theme)
+      // A new tab can reach AppKit before renderer metadata. Its own creation
+      // seed describes the selected runtime even on that first projection.
+      const draftRuntime = !appFavicon && tab?.url && isChatCreationUrl(tab.url)
+        ? browserShellTabExtrasFromMetadata(tab.metadata)?.startChatRuntime
+          ?? readNewtabPresentationSeedFromUrl(tab.url)?.runtime.selection
         : undefined
+      const chatFaviconOverride = appFavicon ?? (draftRuntime
+        ? getChatAppFavicon(runtimeModelIconName(draftRuntime), faviconStatus === 'done')
+        : undefined)
       const image = favicons?.get(tabId)
       const candidates = image ? [image] : extra?.url === tab?.url ? extra?.favicons : tab?.favicons
       const icons = tab?.url?.startsWith('radius://terminal/')
         ? [getTerminalPageFaviconDataUri(theme)]
-        : getBrowserTabFaviconsForUrl(tab?.url, candidates, undefined, faviconStatus, undefined, appFavicon ?? chatFaviconOverride, theme)
+        : getBrowserTabFaviconsForUrl(tab?.url, candidates, undefined, faviconStatus, undefined, chatFaviconOverride, theme)
       return {
         ...extra,
         faviconStatus,

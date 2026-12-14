@@ -9,7 +9,6 @@ import { buildRadiusCoreExtensionSurfaceUrl } from '../../src/shared/radius-core
 import {
   getChatPageConversationFaviconDataUri,
   getChatPageDoneFaviconDataUri,
-  getRadiusInternalPageFaviconDataUri,
 } from '../../src/shared/tabs/page-favicon'
 import type { BrowserWindowCommand, BrowserWindowModel } from '../../src/shared/browser-runtime/window-session'
 import type { NativeBrowserShellCommandResult, NativeBrowserShellIntent, NativeBrowserShellState } from '../../src/shared/native-shell/contracts'
@@ -56,7 +55,17 @@ test('AppKit keeps the chat bubble when the renderer clears the unread indicator
   const stale = projectAppKitWindow(model, darkPresentation, 4, {
     ...native, tabs: [{ ...readChat, url: 'radius://chat/?id=previous' }],
   })
-  assert.deepEqual(stale.tabs[0].favicons, [getRadiusInternalPageFaviconDataUri('dark')])
+  assert.deepEqual(stale.tabs[0].favicons, [getChatPageConversationFaviconDataUri('dark')])
+  f.adapter.dispose(); f.session.dispose()
+})
+
+test('AppKit paints the seeded agent favicon on the first frame of a new chat', () => {
+  const f = setup()
+  f.change({ states: [{ id: 11, url: 'radius://chat/', metadata: { radius: { tabExtras: {
+    startChatRuntime: { provider: 'claude-code', model: 'claude-sonnet-4-5', intelligenceLevel: 'medium', speed: 'standard', agentExecutionMode: 'project' },
+  } } } }] })
+  const native = projectAppKitWindow(f.session.getSnapshot().model, presentation, 1)
+  assert.deepEqual(native.tabs[0].favicons, [getChatAppFavicon('claude', false)])
   f.adapter.dispose(); f.session.dispose()
 })
 
@@ -76,7 +85,7 @@ test('AppKit preserves the active conversation’s app artwork through working, 
     const previous = { ...supplemental.tabs[0], url: 'radius://chat/?id=previous' }
     const stale = projectAppKitWindow(model, presentation, 3, { ...native, tabs: [previous] })
     assert.equal(stale.tabs[0].faviconStatus, undefined)
-    assert.deepEqual(stale.tabs[0].favicons, [getRadiusInternalPageFaviconDataUri()])
+    assert.deepEqual(stale.tabs[0].favicons, [getChatPageConversationFaviconDataUri()])
   }
   f.adapter.dispose(); f.session.dispose()
 })

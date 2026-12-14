@@ -1,6 +1,7 @@
 import { isChatAppFavicon } from './chat-app-favicon.ts'
 import { isChatPageUrl, parseSubagentPageUrl } from '../chat/chat-url.ts'
 import {
+  isNewtabUrl,
   parseFileViewerPageUrl,
   parseProjectSettingsPageUrl,
 } from '../internal-pages/urls.ts'
@@ -99,11 +100,8 @@ export function getChatPageDoneFaviconDataUri(_color?: string | null, theme?: Br
     : CHAT_PAGE_DONE_FAVICON_DATA_URI
 }
 
-// Compatibility exports for callers that still think in chat-specific terms.
-// Empty chat pages use the Radius logomark. Once the conversation has message
-// activity it uses Lucide's chat bubble, including during active agent runs;
-// native tab chrome owns the trailing spinner. Unviewed completions add a blue dot.
-export const CHAT_PAGE_FAVICON_DATA_URI = RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI
+// A chat may paint before its runtime has been resolved.
+export const CHAT_PAGE_FAVICON_DATA_URI = CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI
 
 const TERMINAL_PAGE_FAVICON_LIGHT_COLOR = '#24292f'
 
@@ -177,6 +175,10 @@ export function isRadiusChromeFavicon(favicon: string | null | undefined): boole
   return RADIUS_CHROME_FAVICON_DATA_URIS.has(normalizedFavicon) || isChatAppFavicon(normalizedFavicon)
 }
 
+export function isRadiusProductLogo(icon: string | undefined): boolean {
+  return icon === RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI || icon === RADIUS_INTERNAL_PAGE_DARK_FAVICON_DATA_URI
+}
+
 export function isRadiusInternalPageFavicon(favicon: string | null | undefined): boolean {
   const normalizedFavicon = favicon?.trim()
   return normalizedFavicon === RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI ||
@@ -237,16 +239,17 @@ export function getBrowserTabFaviconsForUrl(
   theme?: BrowserTabFaviconTheme | null,
 ): string[] {
   const override = faviconOverride?.trim()
-  if (override) return [override]
+  const productLogo = isRadiusProductLogo(override)
+  if (override && !productLogo) return [override]
 
   const subagent = parseSubagentPageUrl(url)
   if (subagent) return [getSubagentFaviconDataUri(subagent.threadId ? subagent.name : null)]
 
-  if (isChatPageUrl(url)) {
-    if (status === 'streaming') return [getChatPageConversationFaviconDataUri(theme)]
+  if (isChatPageUrl(url) || isNewtabUrl(url) || parseRadiusCoreSurfaceUrl(url)?.surfaceName === 'newtab') {
     if (status === 'done') return [getChatPageDoneFaviconDataUri(badgeColor, theme)]
-    return [getRadiusInternalPageFaviconDataUri(theme)]
+    return [getChatPageConversationFaviconDataUri(theme)]
   }
+  if (override) return [override]
 
   if (isDiffsPageUrl(url)) {
     return [DIFFS_PAGE_FAVICON_DATA_URI]

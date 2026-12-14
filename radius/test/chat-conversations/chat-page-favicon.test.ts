@@ -32,45 +32,17 @@ test('native child chats keep a distinct subagent icon regardless of parent acti
     [], null), [atlas])
 })
 
-test('Radius internal page URLs use the full Radius logomark favicon', () => {
-  for (const url of [
-    'radius://chat/',
-    'radius://chat/?id=chat-1',
-    'radius://newtab/',
-    'radius://chat/',
-    'radius://chat/?id=legacy-chat-1',
-    'radius://chat/',
-    'chrome://newtab',
-    'chrome://new-tab-page/',
-  ]) {
-    assert.deepEqual(
-      getBrowserTabFaviconsForUrl(
-        url,
-        ['data:image/png;base64,generic'],
-        null,
-      ),
-      [RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI],
-    )
+test('chat startup ignores stale Radius logos in both themes and across new-tab aliases', () => {
+  for (const url of ['radius://chat/', 'radius://chat/?id=restored', 'radius://newtab/', 'chrome://newtab',
+    'chrome://new-tab-page/', 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/newtab/index.html']) {
+    for (const theme of ['light', 'dark'] as const) {
+      const bubble = theme === 'dark' ? CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI : CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI
+      for (const override of [undefined, RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI, RADIUS_INTERNAL_PAGE_DARK_FAVICON_DATA_URI]) {
+        assert.deepEqual(getBrowserTabFaviconsForUrl(url, [RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI],
+          null, null, null, override, theme), [bubble])
+      }
+    }
   }
-
-  assert.match(RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI, /^data:image\/png;base64,/)
-})
-
-test('Radius internal page favicon can be emitted as theme-specific artwork', () => {
-  assert.deepEqual(
-    getBrowserTabFaviconsForUrl(
-      'radius://chat/',
-      ['data:image/png;base64,generic'],
-      null,
-      null,
-      null,
-      null,
-      'dark',
-    ),
-    [RADIUS_INTERNAL_PAGE_DARK_FAVICON_DATA_URI],
-  )
-  assert.match(RADIUS_INTERNAL_PAGE_DARK_FAVICON_DATA_URI, /^data:image\/png;base64,/)
-  assert.notEqual(RADIUS_INTERNAL_PAGE_DARK_FAVICON_DATA_URI, RADIUS_INTERNAL_PAGE_FAVICON_DATA_URI)
 })
 
 test('chrome webui URLs use the Radius logomark favicon when Chromium emits no favicon', () => {

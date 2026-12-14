@@ -26,7 +26,6 @@ import type {
 } from './browser-tab-display-metadata'
 import {
   getChatPageConversationFaviconDataUri,
-  getRadiusInternalPageFaviconDataUri,
   getSubagentFaviconDataUri,
 } from './chat-page-favicon.ts'
 
@@ -237,19 +236,15 @@ export function deriveChatTabDisplayMetadata(
     return {
       displayTitle: DEFAULT_CHAT_CHROME_TITLE,
       displayTitleSource: 'chat',
-      faviconOverride: getChatAppFavicon(state.appIcon, false) ?? getRadiusInternalPageFaviconDataUri(faviconTheme),
+      faviconOverride: getChatAppFavicon(state.appIcon, false) ?? getChatPageConversationFaviconDataUri(faviconTheme),
     }
   }
 
   const conversation = findChatTabConversation(chatId, state)
   const faviconStatus = conversation ? state.conversationFaviconStatusById?.[chatId] ?? null : null
   const hoverPreviewText = conversation ? state.conversationHoverPreviewTextById?.[chatId]?.trim() || null : null
-  const fallbackFavicon = !faviconStatus
-    ? conversation?.lastMessageAt
-      ? getChatPageConversationFaviconDataUri(faviconTheme)
-      : getRadiusInternalPageFaviconDataUri(faviconTheme)
-    : null
-  const faviconOverride = (conversation && getChatAppFavicon(state.appIcon, faviconStatus === 'done')) ?? fallbackFavicon
+  const faviconOverride = getChatAppFavicon(state.appIcon, faviconStatus === 'done')
+    ?? (faviconStatus ? null : getChatPageConversationFaviconDataUri(faviconTheme))
   return {
     displayTitle: conversation
       ? normalizeChatChromeTitle(conversation.label)
