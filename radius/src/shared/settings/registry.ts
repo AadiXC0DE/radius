@@ -9,7 +9,7 @@ import { isSettingsSectionAvailable } from './availability'
 
 export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
   { id: 'general', label: 'General', icon: 'sliders' },
-  { id: 'command-palette', label: 'Command Palette', icon: 'keyboard' },
+  { id: 'command-palette', label: 'Command Palette', icon: 'search' },
   { id: 'appearance', label: 'Appearance', icon: 'tabs' },
   { id: 'extensions', label: 'Extensions', icon: 'cpu' },
   { id: 'account', label: 'Account', icon: 'account' },
@@ -27,8 +27,8 @@ export const SETTINGS_GROUP_DEFINITIONS: SettingsGroupDefinition[] = [
 ]
 
 export const SETTINGS_SECTION_DEFINITIONS: SettingsSectionDefinition[] = [
-  { id: 'command-palette', label: 'Command Palette', groupId: 'command-palette', icon: 'keyboard', showInSidebar: true, showInNativeGroup: true },
-  { id: 'search-sites', label: 'Search', groupId: 'command-palette', icon: 'keyboard', showInSidebar: false, showInNativeGroup: false },
+  { id: 'command-palette', label: 'Command Palette', groupId: 'command-palette', icon: 'search', showInSidebar: true, showInNativeGroup: true },
+  { id: 'search-sites', label: 'Search', groupId: 'command-palette', icon: 'search', showInSidebar: false, showInNativeGroup: false },
   { id: 'saved-data', label: 'Saved in Radius', groupId: 'passwords', icon: 'key', showInSidebar: false, showInNativeGroup: false },
   { id: 'passwords', label: 'Passwords', groupId: 'passwords', icon: 'key', aliases: ['password', 'password-manager'], showInSidebar: false, showInNativeGroup: false },
   { id: 'autofill', label: 'Autofill', groupId: 'autofill', icon: 'creditcard', aliases: ['cards', 'addresses', 'payments'], showInSidebar: true, showInNativeGroup: true },
@@ -140,7 +140,7 @@ export const SETTINGS_NAV_SECTION_GROUPS: SettingsSectionId[][] = [
 export const SETTINGS_NATIVE_TOOLBAR_ITEMS: NativeSettingsToolbarItemSnapshot[] = [
   { id: 'general', label: 'General', paneId: 'general', icon: 'gearshape' },
   { id: 'appearance', label: 'Appearance', paneId: 'appearance', icon: 'circle.lefthalf.filled' },
-  { id: 'command-palette', label: 'Command Palette', paneId: 'command-palette', icon: 'command' },
+  { id: 'command-palette', label: 'Command Palette', paneId: 'command-palette', icon: 'magnifyingglass' },
   { id: 'sync', label: 'Sync', paneId: 'sync', icon: 'arrow.triangle.2.circlepath' },
   { id: 'shortcuts', label: 'Shortcuts', paneId: 'shortcuts', icon: 'keyboard' },
   { id: 'chat', label: 'AI', paneId: 'chat', icon: 'character.cursor.ibeam' },

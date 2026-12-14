@@ -29,6 +29,7 @@ test('native toolbar labels and icons agree with the shared registry the rendere
     items.map(({ paneId, label }) => [paneId, label]),
     SETTINGS_NATIVE_TOOLBAR_ITEMS.map(({ paneId, label }) => [paneId, label]),
   )
+  assert.equal(items.find(item => item.paneId === 'command-palette')?.icon, 'magnifyingglass')
   assert.equal(items.find(item => item.paneId === 'sync')?.icon, 'arrow.triangle.2.circlepath')
   assert.equal(items.find(item => item.paneId === 'about')?.icon, 'info.circle')
 })

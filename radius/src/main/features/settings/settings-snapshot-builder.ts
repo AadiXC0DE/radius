@@ -126,6 +126,7 @@ const NATIVE_ICON_TO_SF_SYMBOL: Record<SettingsIconId, string> = {
   tabs: 'square.on.square',
   privacy: 'hand.raised',
   keyboard: 'keyboard',
+  search: 'magnifyingglass',
   'message-square': 'message',
   providers: 'character.cursor.ibeam',
   memory: 'signature',
@@ -174,7 +175,7 @@ const NATIVE_PANE_DEFINITIONS: NativePaneDefinition[] = SETTINGS_SECTION_DEFINIT
   .map((section) => ({
     sectionId: section.id,
     toolbarLabel: section.label,
-    toolbarIcon: section.id === 'command-palette' ? 'command' : section.id === 'sync' ? 'arrow.triangle.2.circlepath' : NATIVE_ICON_TO_SF_SYMBOL[section.icon] ?? 'gearshape',
+    toolbarIcon: section.id === 'sync' ? 'arrow.triangle.2.circlepath' : NATIVE_ICON_TO_SF_SYMBOL[section.icon] ?? 'gearshape',
     kind: nativePaneKindForSection(section.id),
   }))
 
@@ -1682,9 +1683,9 @@ export async function buildNativeSettingsSnapshot(
   const canEditSites = Boolean(siteProfile && !getProfileRegistry().getProfile(siteProfile)?.offTheRecord)
   panes['command-palette'] = {
     id: 'command-palette', label: 'Command Palette', title: 'Command Palette', toolbarLabel: 'Command Palette',
-    toolbarIcon: 'command', kind: 'rows',
+    toolbarIcon: 'magnifyingglass', kind: 'rows',
     rows: [{
-      id: 'search-sites', label: 'Search', description: 'Site search shortcuts and custom sites',
+      id: 'search-sites', label: 'Search', leadingIcon: 'magnifyingglass', description: 'Site search shortcuts and custom sites',
       buttonLabel: 'Manage…', buttonEnabled: canEditSites,
       actionPayload: { type: 'select-section', section: 'search-sites' },
     }],
@@ -1693,7 +1694,7 @@ export async function buildNativeSettingsSnapshot(
     const sites = siteSearchStore(generalDownloadSession(siteProfile).storagePath)
     panes['search-sites'] = {
       id: 'search-sites', parentPaneId: 'command-palette', label: 'Search', title: 'Search', toolbarLabel: 'Command Palette',
-      toolbarIcon: 'command', kind: 'rows',
+      toolbarIcon: 'magnifyingglass', kind: 'rows',
       rows: [
         { id: 'site-search-shortcut', label: 'After a site name or alias', value: sites.space ? 'Space or Tab' : 'Tab',
           menuOptions: [true, false].map(space => ({ id: space ? 'space-tab' : 'tab', label: space ? 'Space or Tab' : 'Tab',

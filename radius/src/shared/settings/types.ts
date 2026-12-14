@@ -67,6 +67,7 @@ export type SettingsGroupId =
   | 'about'
 
 export type SettingsIconId =
+  | 'search'
   | 'key'
   | 'creditcard'
   | 'account'
