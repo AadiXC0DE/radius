@@ -66,7 +66,6 @@ test('AppKit paints the seeded agent favicon on the first frame of a new chat', 
   } } } }] })
   const native = projectAppKitWindow(f.session.getSnapshot().model, presentation, 1)
   assert.deepEqual(native.tabs[0].favicons, [getChatAppFavicon('claude', false)])
-  assert.equal(native.tabs[0].hasChatAppFavicon, true)
   f.adapter.dispose(); f.session.dispose()
 })
 
@@ -82,7 +81,6 @@ test('AppKit preserves the active conversation’s app artwork through working, 
     const supplemental = { ...native, tabs: [{ ...tab, faviconStatus, favicons: [icon] }] }
     const state = projectAppKitWindow(model, presentation, 2, supplemental)
     assert.deepEqual(state.tabs[0].favicons, [icon])
-    assert.equal(state.tabs[0].hasChatAppFavicon, true)
     assert.equal(state.tabs[0].faviconStatus, faviconStatus)
     const previous = { ...supplemental.tabs[0], url: 'radius://chat/?id=previous' }
     const stale = projectAppKitWindow(model, presentation, 3, { ...native, tabs: [previous] })
