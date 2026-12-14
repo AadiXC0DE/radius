@@ -499,7 +499,7 @@ public struct RadiusNativeTabStyle: Equatable, Sendable {
     if sidebarOnRight {
       // The browser card already supplies the full page-side gap when docked.
       resolved.normalLeftInset = floating ? metrics.normalLeftInset : 0
-      resolved.normalRightInset = floating ? 4 : Double(RadiusNativeBrowserGeometryEngine.outerInset)
+      resolved.normalRightInset = floating ? 6 : 8
       resolved.groupedLeftInset += resolved.normalLeftInset - metrics.normalLeftInset
       resolved.groupedRightInset += resolved.normalRightInset - metrics.normalRightInset
       resolved.groupHeaderRightInset += resolved.normalRightInset - metrics.normalRightInset
