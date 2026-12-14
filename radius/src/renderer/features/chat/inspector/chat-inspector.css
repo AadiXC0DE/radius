@@ -375,6 +375,13 @@
 .chat-inspector-pr-icon[data-status=unknown]{opacity:.55}
 .chat-inspector-agent-favicon{flex:none}
 .chat-inspector-attachment-link{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (hover: hover) {
+  .chat-inspector-row:not(:hover) > .chat-inspector-detach:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 .chat-inspector-pr-suggestion > .chat-inspector-attach-pr {
   flex: none;
   padding: 4px 8px;
