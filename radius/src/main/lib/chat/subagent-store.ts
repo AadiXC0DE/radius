@@ -28,7 +28,12 @@ type StoredChild = {
   message?: { clientMessageId: string; baseRunCount: number }
 }
 const runIdentity = (run: SubagentDetail['runs'][number]) => run.turnId ?? run.key
-const fallbackReads = new Map<string, { expiresAt: number; detail: Promise<SubagentDetail | undefined> }>()
+type HistoryRead = {
+  expiresAt: number
+  detail: Promise<SubagentDetail | undefined>
+  initialPrompt?: string
+}
+const fallbackReads = new Map<string, HistoryRead>()
 const FALLBACK_CACHE_LIMIT = 16
 const FALLBACK_CACHE_MS = 60_000
 
@@ -263,8 +268,12 @@ export class SubagentStore {
     // IPC creates a fresh store per read. Share a bounded cache (including
     // in-flight reads) so idle split tabs do not spawn a Codex process each second.
     // Local captures above always win, so a new parent turn updates immediately.
-    const key = this.fallbackKeyPrefix(conversationId) + threadId
+    const key = this.fallbackKeyPrefix(conversationId) + threadId + '\0' + version
     let cached = fallbackReads.get(key)
+    if (result.detail && cached?.initialPrompt) {
+      result.detail.initialPrompt = cached.initialPrompt
+      return result
+    }
     if (!cached || cached.expiresAt <= Date.now()) {
       fallbackReads.delete(key)
       while (fallbackReads.size >= FALLBACK_CACHE_LIMIT) {
@@ -275,15 +284,14 @@ export class SubagentStore {
       cached = { expiresAt: Date.now() + FALLBACK_CACHE_MS, detail: Promise.resolve().then(() =>
         version === this.invalidationVersion(conversationId) ? readHistory(threadId) : undefined) }
       const entry = cached
-      entry.detail = entry.detail.catch(error => { entry.expiresAt = Date.now() + 5_000; throw error })
+      // A local transcript needs only the assignment from this background read.
+      // The child page polls, so its next read can pick up the resolved prompt.
+      void entry.detail.then(detail => { entry.initialPrompt = detail?.initialPrompt ?? undefined },
+        () => { entry.expiresAt = Date.now() + 5_000 })
       fallbackReads.set(key, entry)
     }
-    // Legacy captures still own the transcript. Recover just their assignment
-    // when native history is available, and keep them readable offline.
-    const detail = await cached.detail.catch(error => {
-      if (result.detail) return undefined
-      throw error
-    })
+    if (result.detail) return result
+    const detail = await cached.detail
     // Pruning during an RPC invalidates that response, but later reads of an
     // unrelated retained child remain eligible for native history.
     const current = this.read(conversationId, threadId)

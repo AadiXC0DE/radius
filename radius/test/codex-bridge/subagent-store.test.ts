@@ -118,12 +118,19 @@ test('polling and concurrent readers reuse fallback history while new local capt
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test('recovers only the assignment for a legacy capture and keeps local output when offline', async () => {
+test('opens a legacy capture before history resolves and adds only the recovered assignment on a later read', async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'child-assignment-'))
   try {
     const store = new CodexSubagentStore(root)
     store.write('chat', 'request', child)
-    const recovered = await store.readWithFallback('chat', 'child', async () => ({ ...child, initialPrompt: 'Inspect layout', runs: [] }))
+    let resolveHistory!: (value: CodexSubagentDetail) => void
+    const history = new Promise<CodexSubagentDetail>(resolve => { resolveHistory = resolve })
+    const opening = store.readWithFallback('chat', 'child', () => history)
+    const first = await Promise.race([opening, new Promise<undefined>(resolve => setImmediate(resolve))])
+    assert.deepEqual(first?.detail, child, 'local transcript must open while the provider is still pending')
+    resolveHistory({ ...child, initialPrompt: 'Inspect layout', runs: [] })
+    await new Promise(resolve => setImmediate(resolve))
+    const recovered = await store.readWithFallback('chat', 'child', async () => assert.fail('reuse the in-flight lookup'))
     assert.deepEqual(recovered.detail, { ...child, initialPrompt: 'Inspect layout' })
     assert.ok(!('initialPrompt' in recovered.agents[0]))
     store.write('offline', 'request', child)
