@@ -12,7 +12,10 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
   )
 
   @MainActor
-  func testSiteSearchInAddressAndNewTabEditors() {
+  func testSiteSearchInAddressAndNewTabEditors() throws {
+    func descendants(_ view: NSView) -> [NSView] {
+      view.subviews.flatMap { [$0] + descendants($0) }
+    }
     for palette in [false, true] {
       let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 800, height: 600),
         styleMask: [.borderless], backing: .buffered, defer: false)
@@ -30,6 +33,11 @@ final class RadiusNativeOmniboxSessionTests: XCTestCase {
         onInput: { _ in }, onResolve: { response = $0 }))
       editor.debugReplaceText("wikipedia")
       XCTAssertTrue(editor.debugPerformCommand(#selector(NSResponder.insertTab(_:))))
+      editor.layoutSubtreeIfNeeded()
+      let badge = try XCTUnwrap(descendants(editor).compactMap { $0 as? RadiusNativeOmniboxActionsBadge }.first)
+      XCTAssertFalse(badge.isHiddenOrHasHiddenAncestor)
+      XCTAssertEqual(badge.accessibilityLabel(), "Wikipedia mode")
+      XCTAssertGreaterThan(badge.frame.width, badge.frame.height)
       XCTAssertNil(response)
       XCTAssertEqual(editor.debugTextValue, "")
       XCTAssertTrue(editor.debugTextFieldIsFirstResponder)
