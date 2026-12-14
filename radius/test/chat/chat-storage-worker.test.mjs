@@ -87,6 +87,23 @@ test('built storage worker persists ordered history, restores after restart, and
       tool.run(id, id, 'tool.started', at, JSON.stringify({ payload: { toolName: 'CodexCommandExec', args: { cwd } } }))
     }
     assert.deepEqual(await call('inspectorWorkDirectories', 'worker-chat'), ['/main', '/feature/src'])
+
+    // An older chat may have only its patch event, with no indexed edit or command cwd.
+    const editTurn = 'nested-edit'
+    const editChat = 'edit-only-chat'
+    turn.run(editTurn, editChat, editTurn, 'completed', 'fixture', 5, null)
+    const patchEvent = {
+      protocol: 'radius.agent.event', version: 1, kind: 'file.patch.updated',
+      turnId: editTurn, conversationId: editChat, eventId: 'edit:1', seq: 1, createdAt: 5,
+      source: 'pi', runId: 'edit-run', payload: {
+        projectPath: dir, toolId: 'patch',
+        file: { path: 'worktree/src/file.ts', kind: 'modify', patch: '@@ -1 +1 @@\n-old\n+new' },
+      },
+    }
+    tool.run(editTurn, patchEvent.eventId, patchEvent.kind, patchEvent.createdAt, JSON.stringify(patchEvent))
+    db.prepare('UPDATE turns SET file_index_current = 0 WHERE id = ?').run(editTurn)
+    assert.deepEqual(await call('inspectorWorkDirectories', editChat), [join(dir, 'worktree', 'src')])
+    assert.equal(db.prepare('SELECT file_index_current FROM turns WHERE id = ?').get(editTurn).file_index_current, 1)
     db.prepare('INSERT INTO chat_visualizations (id, conversation_id, source_id, path, html, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run('b'.repeat(64), visualization.conversationId, visualization.sourceId, visualization.path, '<button>Saved artifact</button>', 1)
     assert.equal((await call('loadVisualization', visualization)).html, '<button>Saved artifact</button>')
