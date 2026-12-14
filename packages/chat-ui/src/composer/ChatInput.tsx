@@ -8,7 +8,6 @@ import { T3RuntimePicker } from './t3-picker/T3RuntimePicker'
 import { ComposerControlTooltip } from './t3-picker/primitives'
 import {
   ArrowUp,
-  Folder,
   Lightbulb,
   X,
   Zap,
@@ -27,6 +26,7 @@ import type { Editor } from '@tiptap/react'
 
 import { ImagePreviewCard } from '../components/ImagePreviewCard'
 import { FileAttachmentCard } from '../components/FileAttachmentCard'
+import { ChatPathIcon } from '../components/ChatPathIcon'
 import { PageReferenceCard } from '../components/PageReferenceCard'
 import { QuoteReferenceCard } from '../components/QuoteReferenceCard'
 import { GeneratingIndicator } from '../components/GeneratingIndicator'
@@ -952,7 +952,7 @@ export function ChatInput({
           value={modelValue} groups={modelFeature.groups!} defaultModel={modelFeature.defaultModel} favorites={modelFeature.favorites}
           effort={intelligenceFeature ? { ...intelligenceFeature, value: intelligenceValue,
             onChange: (level) => handleIntelligenceChange(level, false) } : undefined}
-          disabled={disabled} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused}
+          disabled={disabled || modelFeature.disabled} enableShortcut={modelFeature.enableShortcut ?? isEditorFocused}
           openDirection={modelFeature.openDirection} onActivate={modelFeature.onActivate}
           onChange={(model, selection) => handleModelChange(model, selection, false)}
           onDefaultModelChange={modelFeature.onDefaultModelChange}
@@ -986,7 +986,7 @@ export function ChatInput({
                   }
                 : undefined
             }
-            disabled={disabled}
+            disabled={disabled || modelFeature.disabled}
             onOpenSettings={modelFeature.onOpenSettings}
             settingsLabel={modelFeature.settingsLabel}
             openDirection={modelFeature.openDirection}
@@ -1174,10 +1174,11 @@ export function ChatInput({
             {/* TipTap mounts after the first commit. Reserve its empty 22.5px
                 text line + 20px vertical padding immediately, so measuring the
                 floating composer cannot move an already painted transcript. */}
-            <div data-chat-composer-editor-row="true" className={cn('relative min-h-[42.5px]', showFocusHint && '[&_.chat-input-scroll]:pr-24')}>
+            <div data-chat-composer-editor-row="true" data-chat-composer-focus-hint-visible={showFocusHint || undefined} className="relative min-h-[42.5px]">
               {showFocusHint ? (
                 <div
                   aria-hidden="true"
+                  data-chat-composer-focus-hint=""
                   className="pointer-events-none absolute right-1 top-2.5 z-10 select-none whitespace-nowrap text-[11px] leading-4 text-[var(--chat-input-placeholder)]"
                 >
                   {focusHint}
@@ -1218,10 +1219,10 @@ export function ChatInput({
                 {renderToolbarAction(attachmentFeature?.imagePicker)}
                 {projectContextFeature?.item ? (
                   <div
-                    className="flex h-8 min-w-0 max-w-[220px] items-center gap-1.5 rounded-md border border-[var(--chat-input-border)] bg-[var(--chat-surface-muted)] px-2 text-[13px] text-[var(--chat-toolbar-icon-hover)]"
+                    className="flex h-8 min-w-0 max-w-[220px] items-center gap-0.5 rounded-md border border-[var(--chat-input-border)] bg-[var(--chat-surface-muted)] px-2 text-[13px] text-[var(--chat-toolbar-icon-hover)]"
                     title={projectContextFeature.item.path}
                   >
-                    <Folder className="size-3.5 shrink-0 text-[var(--chat-toolbar-icon)]" />
+                    <ChatPathIcon path={projectContextFeature.item.path} kind="folder" className="size-3.5" />
                     <span className="truncate">{projectContextFeature.item.label}</span>
                     {!projectContextFeature.item.locked && projectContextFeature.onRemove ? (
                       <button

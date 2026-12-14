@@ -6,11 +6,38 @@ import { MainAppKitAdapter } from '../../src/main/browser-runtime/main-appkit-ad
 import { projectAppKitWindow } from '../../src/shared/browser-runtime/appkit-projection'
 import { sanitizeNativeBrowserShellState } from '../../src/shared/native-shell/sanitize'
 import { buildRadiusCoreExtensionSurfaceUrl } from '../../src/shared/radius-core-surfaces'
+import {
+  getChatPageConversationFaviconDataUri,
+  getChatPageDoneFaviconDataUri,
+} from '../../src/shared/tabs/page-favicon'
 import type { BrowserWindowCommand, BrowserWindowModel } from '../../src/shared/browser-runtime/window-session'
 import type { NativeBrowserShellCommandResult, NativeBrowserShellIntent, NativeBrowserShellState } from '../../src/shared/native-shell/contracts'
 import type { TabContextMenuShowResponse } from '../../src/shared/tabs/tab-context-menu'
 
+import { getChatAppFavicon } from '../../src/shared/tabs/chat-app-favicon'
+
 const presentation = { shellId: 'main', profileName: 'Test', accentColor: '#4285f4', dark: false, privateWindow: false }
+
+test('fresh renderer envelopes retain equal owned rows without aliasing caller input', () => {
+  const f = setup()
+  f.adapter.present({ ...structuredClone(f.states.at(-1)!), shellId: 'renderer', revision: 100 })
+  f.adapter.refresh(true)
+  const first = f.adapter.presentedTabs
+  const envelope = { ...structuredClone(f.states.at(-1)!), shellId: 'renderer', revision: 101 }
+  delete envelope.tabs[0].faviconStatus
+  const publications = f.states.length
+  f.adapter.present(envelope)
+  assert.equal(f.states.length, publications, 'Equal wire values must not cause another bridge write')
+  f.adapter.refresh(true)
+  const retained = f.adapter.presentedTabs
+  assert.equal(retained.length, first.length)
+  for (let i = 0; i < first.length; i++) assert.equal(retained[i], first[i])
+  envelope.tabs[0].favicons.push('data:image/png;base64,foreign')
+  f.adapter.refresh(true)
+  assert.ok(!f.adapter.presentedTabs[0].favicons.includes('data:image/png;base64,foreign'))
+  f.adapter.dispose(); f.session.dispose()
+})
+
 test('main projection provides product icons and native cached website pixels without a renderer', () => {
   const f = setup()
   f.change({ ids: [11, 22, 33], states: [
@@ -24,6 +51,63 @@ test('main projection provides product icons and native cached website pixels wi
   assert.notEqual(state.tabs[0].favicons[0], state.tabs[1].favicons[0])
   assert.equal(state.tabs[2].favicons[0], images.get(33))
   assert.equal('favicons' in state, false)
+  f.adapter.dispose(); f.session.dispose()
+})
+
+test('AppKit clears the unresolved agent icon when the renderer clears the unread indicator', () => {
+  const f = setup()
+  const chatUrl = 'radius://chat/?id=first'
+  f.change({ states: [{ id: 11, url: buildRadiusCoreExtensionSurfaceUrl('chat', { query: { id: 'first' } })! }] })
+  const model = f.session.getSnapshot().model
+  const native = projectAppKitWindow(model, presentation, 1)
+  const rendererChat = { ...native.tabs[0], url: chatUrl }
+  const darkPresentation = { ...presentation, dark: true }
+  const unread = projectAppKitWindow(model, darkPresentation, 2, {
+    ...native,
+    tabs: [{ ...rendererChat, faviconStatus: 'done', favicons: [getChatPageDoneFaviconDataUri()] }],
+  })
+  assert.deepEqual(unread.tabs[0].favicons, [getChatPageDoneFaviconDataUri(null, 'dark')])
+
+  const readChat = { ...rendererChat, favicons: [getChatPageConversationFaviconDataUri()] }
+  const read = projectAppKitWindow(model, darkPresentation, 3, { ...native, tabs: [readChat] })
+  assert.deepEqual(read.tabs[0].favicons, [getChatPageConversationFaviconDataUri('dark')])
+  assert.equal(read.tabs[0].faviconStatus, undefined)
+
+  const stale = projectAppKitWindow(model, darkPresentation, 4, {
+    ...native, tabs: [{ ...readChat, url: 'radius://chat/?id=previous' }],
+  })
+  assert.deepEqual(stale.tabs[0].favicons, [getChatPageConversationFaviconDataUri('dark')])
+  f.adapter.dispose(); f.session.dispose()
+})
+
+test('AppKit paints the seeded agent favicon on the first frame of a new chat', () => {
+  const f = setup()
+  f.change({ states: [{ id: 11, url: 'radius://chat/', metadata: { radius: { tabExtras: {
+    startChatRuntime: { provider: 'claude-code', model: 'claude-sonnet-4-5', intelligenceLevel: 'medium', speed: 'standard', agentExecutionMode: 'project' },
+  } } } }] })
+  const native = projectAppKitWindow(f.session.getSnapshot().model, presentation, 1)
+  assert.deepEqual(native.tabs[0].favicons, [getChatAppFavicon('claude', false)])
+  f.adapter.dispose(); f.session.dispose()
+})
+
+test('AppKit preserves the active conversation’s app artwork through working, attention and read states', () => {
+  const f = setup()
+  const url = 'radius://chat/?id=first'
+  f.change({ states: [{ id: 11, url }] })
+  const model = f.session.getSnapshot().model
+  const native = projectAppKitWindow(model, presentation, 1)
+  const tab = native.tabs[0]
+  for (const faviconStatus of ['streaming', 'done', undefined] as const) {
+    const icon = getChatAppFavicon('claude', faviconStatus === 'done')!
+    const supplemental = { ...native, tabs: [{ ...tab, faviconStatus, favicons: [icon] }] }
+    const state = projectAppKitWindow(model, presentation, 2, supplemental)
+    assert.deepEqual(state.tabs[0].favicons, [icon])
+    assert.equal(state.tabs[0].faviconStatus, faviconStatus)
+    const previous = { ...supplemental.tabs[0], url: 'radius://chat/?id=previous' }
+    const stale = projectAppKitWindow(model, presentation, 3, { ...native, tabs: [previous] })
+    assert.equal(stale.tabs[0].faviconStatus, undefined)
+    assert.deepEqual(stale.tabs[0].favicons, [getChatPageConversationFaviconDataUri()])
+  }
   f.adapter.dispose(); f.session.dispose()
 })
 

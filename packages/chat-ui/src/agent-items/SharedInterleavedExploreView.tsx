@@ -8,6 +8,7 @@ import type {
   InterleavedItem,
   ToolItem,
 } from '@inspector/chat-core'
+import { ChatPathIcon } from '../components/ChatPathIcon'
 import { CappedPre } from '../tools/CappedPre'
 import { CommandOutputArchive } from '../tools/CommandOutputArchive'
 import {
@@ -49,7 +50,7 @@ import { BrowserActivityIcon } from './BrowserActivityIcon'
 import { MeasuredDisclosure } from '../components/MeasuredDisclosure'
 import { ChatVirtualRowGeometryContext } from '../contexts/ChatVirtualRowGeometryContext'
 
-const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline'
+const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 items-center gap-0.5 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline'
 
 function isToolVisible(tool: ToolItem): boolean {
   // Claude's ToolSearch only materializes deferred tool definitions. It is
@@ -60,6 +61,8 @@ function isToolVisible(tool: ToolItem): boolean {
     const toolName = tool.toolName?.toLowerCase() ?? ''
     if (tool.tool?.protocol === 'mcp' || isMcpTool(tool.toolName)) return true
     if (getBrowserHarnessPresentationToolName(tool)) return true
+    // Older Claude streams can include a start event before the path arrives.
+    if (tool.toolName === 'Write' || tool.toolName === 'Edit') return Boolean(pathFromTool(tool))
     if (tool.tool?.kind === 'edit' || tool.tool?.kind === 'write' || /(?:edit|write|patch|filechange)/.test(toolName)) return true
     const payload = tool.payload as Record<string, unknown> | undefined
     const args = payload?.args as Record<string, unknown> | undefined
@@ -127,6 +130,7 @@ type WorkDetail = {
   fileName?: string
   workspacePath?: string
   isMemoryRead?: boolean
+  stoppedFileChange?: boolean
   /** A Claude Code hook: counted as a hook, not as a command. */
   isHook?: boolean
   /** A tool call named after its tool: its row still opens to what the tool answered. */
@@ -293,12 +297,29 @@ function webFetchTargetLabel(item: ToolItem, fallbackLabel: string): string {
 }
 
 function fileChangeDetail(item: ToolItem): WorkDetail {
-  const { args, projectPath, success, streamingOutput } = extractPayload(item)
+  const { args, projectPath, success, streamingOutput, error } = extractPayload(item)
   const change = describeFileChange({ args, projectPath, success, streamingOutput })
+  const running = item.status === 'started' || item.status === 'streaming'
+  const write = item.toolName === 'Write'
+  if (write || item.toolName === 'Edit') {
+    const stopped = item.status === 'cancelled' || item.status === 'skipped'
+    const failed = Object.keys(error).length > 0
+    if (stopped || failed) {
+      const named = Boolean(shellArgPath(args) || shellArgPath(success))
+      const prefix = stopped ? 'Stopped' : 'Failed'
+      const operation = write ? 'file write' : 'edit'
+      return {
+        key: item.key, verb: 'called', tool: item, stoppedFileChange: true,
+        label: named ? operation + ' for ' + change.fileName : operation,
+        prefix: { active: prefix, settled: prefix },
+      }
+    }
+  }
 
   return {
     key: item.key,
     verb: change.verb,
+    ...(running && write ? { prefix: { active: 'Writing', settled: 'Wrote' } } : {}),
     ...(!change.isMultiFile ? { filePath: change.path } : {}),
     fileName: change.fileName,
     ...(projectPath ? { workspacePath: projectPath } : {}),
@@ -488,7 +509,7 @@ function classifyTool(item: ToolItem): WorkDetail {
         tool: item,
       }
     }
-    if (file) return { key: item.key, verb: 'explored', label: getFileName(file) || file, tool: item }
+    if (file) return { key: item.key, verb: 'explored', label: getFileName(file) || file, filePath: file, tool: item }
     if (command) return { key: item.key, verb: 'ran', label: command, tool: item }
     return { key: item.key, verb: 'explored', label: 'file', tool: item }
   }
@@ -645,6 +666,9 @@ function uniqueNonEmpty(values: string[]): string[] {
 
 function generateWorkSummary(model: WorkModel): string {
   const { counts } = model
+  if (model.details.length === 1 && model.details[0].stoppedFileChange) {
+    return detailTitle(model.details[0], false)
+  }
   if (model.details.length > 0 && model.details.every((detail) => detail.isMemoryRead)) {
     return model.details.some((detail) => detail.isRunning) ? 'Reading memory' : 'Read memory'
   }
@@ -816,6 +840,13 @@ function FileNameLink({
   const filePath = detail.filePath?.trim()
   const workspacePath = detail.workspacePath ?? hostWorkspacePath
 
+  const content = (
+    <>
+      <ChatPathIcon path={filePath ?? detail.fileName} className="size-3.5" />
+      <span className="truncate">{detail.fileName}</span>
+    </>
+  )
+
   if (filePath && openInEditor && mode === 'target') {
     return (
       <span
@@ -824,7 +855,7 @@ function FileNameLink({
         className={`${FILE_LINK_CLASS_NAME} cursor-pointer`}
         title={`Open ${filePath}`}
       >
-        {detail.fileName}
+        {content}
       </span>
     )
   }
@@ -843,12 +874,12 @@ function FileNameLink({
         }}
         onKeyDown={(event) => event.stopPropagation()}
       >
-        {detail.fileName}
+        {content}
       </button>
     )
   }
 
-  return <span data-interleaved-file-link="" className={FILE_LINK_CLASS_NAME}>{detail.fileName}</span>
+  return <span data-interleaved-file-link="" className={FILE_LINK_CLASS_NAME}>{content}</span>
 }
 
 function filePathFromEventTarget(target: EventTarget | null): string | null {
@@ -886,7 +917,10 @@ function WorkDetailContent({
   return (
     <>
       <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
-      <span className="min-w-0 truncate text-(--browser-chrome-icon)" title={detail.label}>{detail.label}</span>
+      <span className="flex min-w-0 items-center gap-0.5">
+        {detail.filePath ? <ChatPathIcon path={detail.filePath} className="size-3.5" /> : null}
+        <span className="truncate text-(--browser-chrome-icon)" title={detail.label}>{detail.label}</span>
+      </span>
     </>
   )
 }
