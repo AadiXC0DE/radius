@@ -2,6 +2,7 @@ import type { ChatMessageLike } from '@inspector/contracts'
 import {
   BaseAgentAdapter,
   buildMcpToolMetadata,
+  countDiffLines,
   resolveMcpToolIdentity,
 } from '@inspector/chat-core'
 import type {
@@ -158,16 +159,8 @@ function stringField(value: unknown): string {
 
 function summarizeDiff(diff?: string): { additions: number; deletions: number } {
   if (!diff) return { additions: 0, deletions: 0 }
-  let additions = 0
-  let deletions = 0
-  for (const line of diff.split('\n')) {
-    if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) {
-      continue
-    }
-    if (line.startsWith('+')) additions += 1
-    if (line.startsWith('-')) deletions += 1
-  }
-  return { additions, deletions }
+  const { added, removed } = countDiffLines(diff)
+  return { additions: added, deletions: removed }
 }
 
 function isUnifiedPatch(diff?: string): boolean {
