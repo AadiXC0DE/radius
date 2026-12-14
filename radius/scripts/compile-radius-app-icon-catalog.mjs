@@ -76,7 +76,7 @@ try {
   if (compile.status !== 0 || /<key>com\.apple\.actool\.(document\.)?errors<\/key>/.test(compile.stdout)) {
     console.error(compile.stdout)
     console.error(compile.stderr)
-    fail('actool failed to compile the app icon catalog.')
+    throw new Error('actool failed to compile the app icon catalog.')
   }
   if (/<key>com\.apple\.actool\.warnings<\/key>/.test(compile.stdout)) {
     console.warn(`[app-icon-catalog] actool reported warnings:\n${compile.stdout}`)
