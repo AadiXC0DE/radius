@@ -11,6 +11,15 @@ import type { InspectorEditRow, InspectorReviewRow } from './inspector-journal-q
 type Reader = Pick<ChatTurnJournal, 'inspectorVersion' | 'prepareInspectorIndex' | 'getInspectorQueries'>
 const childStore = new SubagentStore()
 
+function retainConversation<T>(entries: Map<string, T>, id: string, value: T) {
+  entries.delete(id)
+  if (entries.size >= 32) {
+    const oldest = entries.keys().next().value
+    if (oldest !== undefined) entries.delete(oldest)
+  }
+  entries.set(id, value)
+}
+
 const childReceipts = new WeakMap<SubagentStore, Map<string, { version: string; data: string }>>()
 function readChildReceipts(id: string, children: SubagentStore, version: string) {
   let entries = childReceipts.get(children)
@@ -29,8 +38,7 @@ function readChildReceipts(id: string, children: SubagentStore, version: string)
     }
   })
   const data = JSON.stringify(receipts)
-  if (entries.size >= 32) entries.delete(entries.keys().next().value!)
-  entries.set(id, { version, data })
+  retainConversation(entries, id, { version, data })
   return data
 }
 
@@ -48,7 +56,8 @@ async function indexChanges(id: string, turns: Reader, outputs: string[], childr
   }
   const roots = new Map<string, string | null>()
   async function gitRoot(dir: string): Promise<string | null> {
-    if (roots.has(dir)) return roots.get(dir)!
+    const cached = roots.get(dir)
+    if (cached !== undefined) return cached
     const parent = path.dirname(dir)
     const marker = await stat(path.join(dir, '.git')).catch(() => null)
     const root = marker?.isFile() || marker?.isDirectory() ? dir : dir === parent ? null : await gitRoot(parent)
@@ -100,8 +109,7 @@ export async function readInspectorChanges(
   if (!entry || entry.version !== version || entry.children !== children) {
     const index = indexChanges(id, turns, outputs, children, childVersion)
     entry = { version, children, index }
-    if (entries.size >= 32) entries.delete(entries.keys().next().value!)
-    entries.set(id, entry)
+    retainConversation(entries, id, entry)
     index.catch(() => { if (entries.get(id)?.index === index) entries.delete(id) })
   }
   const index = await entry.index

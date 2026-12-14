@@ -4,7 +4,12 @@ import { ChatInspector } from '../../../src/renderer/features/chat/inspector/cha
 import { inspectorClient } from '../../../src/renderer/features/chat/inspector/inspector-client'
 import { requestChatInspectorOpen } from '../../../src/renderer/features/chat/inspector/inspector-navigation'
 import type { ChatInspectorApi } from '../../../src/shared/chat/inspector'
-const api: ChatInspectorApi = request => (window as any).inspectorSmoke.request(request)
+declare global {
+  interface Window {
+    inspectorSmoke: { request: ChatInspectorApi; record: (value: unknown) => Promise<void> }
+  }
+}
+const api: ChatInspectorApi = request => window.inspectorSmoke.request(request)
 const root = document.createElement('div')
 root.className = 'codex-subagent-parent'; root.dataset.customSummary = 'true'
 document.body.append(root)
@@ -16,14 +21,14 @@ document.head.append(theme)
 createRoot(root).render(<>
   <main className="codex-subagent-parent-content"><div className="transcript-scroll" data-streaming-style-part="chat-scroll-container"><div className="transcript"><h1>Chat inspector</h1><div className="reply">Add worktree and pull request status to the chat.</div><p>The inspector shares one snapshot with the native tab indicators. Checks, reviews and merge readiness remain separate.</p><p>Opening attachments and child chats keeps this conversation and its draft mounted.</p></div></div><div className="composer-frame" data-chat-input-frame><div className="composer"><input aria-label="Draft message" placeholder="Ask a follow-up…" defaultValue="Keep my draft" /></div></div></main>
   <ChatInspector conversationId="inspector-smoke" chatTitle="Wire the chat inspector" inSplitPane={new URLSearchParams(location.search).has("splitPane")} workspacePath="/fixture/worktree" api={api}
-    agents={[{ threadId: 'child-1', name: 'Atlas', status: 'running', updatedAt: Date.now() }, { threadId: 'child-2', name: 'Lyra', status: 'completed', updatedAt: Date.now() }] as any}
-    onOpenSubagent={id => (window as any).inspectorSmoke.record({ child: id })}
-    onOpenTarget={target => (window as any).inspectorSmoke.record({ target })}
-    onOpenChanges={(projectPath, review) => (window as any).inspectorSmoke.record(review?.turnId ? { diff: projectPath, turnId: review.turnId, file: review.initialFilePath } : { diff: projectPath, mode: review?.mode })}
+    agents={[{ threadId: 'child-1', agentPath: '/root/atlas', name: 'Atlas', status: 'running', updatedAt: Date.now() }, { threadId: 'child-2', agentPath: '/root/lyra', name: 'Lyra', status: 'completed', updatedAt: Date.now() }]}
+    onOpenSubagent={id => window.inspectorSmoke.record({ child: id })}
+    onOpenTarget={target => window.inspectorSmoke.record({ target })}
+    onOpenChanges={(projectPath, review) => window.inspectorSmoke.record(review?.turnId ? { diff: projectPath, turnId: review.turnId, file: review.initialFilePath } : { diff: projectPath, mode: review?.mode })}
     backgroundTasks={<BackgroundTasksStrip
       tasks={[{ key: 'fixture-task', taskId: 'fixture-task', label: 'Running in background: Local preview', isSubagent: false }]}
       onStopTask={async task => {
-        await (window as any).inspectorSmoke.record({ stop: task.taskId })
+        await window.inspectorSmoke.record({ stop: task.taskId })
         return 'stopped'
       }}
       presentation="inline"
