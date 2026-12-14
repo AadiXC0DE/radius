@@ -1,6 +1,6 @@
 import { projectFolderIconDataUri } from '@inspector/brand-icons/file-icons'
 import * as React from 'react'
-import { GitBranch, Layers, ChevronRight, ExternalLink, X, Paperclip, ListChecks, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Workflow } from 'lucide-react'
+import { Layers, ChevronRight, ExternalLink, X, Paperclip, ListChecks, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from 'lucide-react'
 import type { SubagentSummary } from '@inspector/chat-core'
 import type { ActivePlanProgress } from '../plan-progress/plan-progress-model'
 import type { CitationSourceSnapshot } from '../components/citation-hydration-helpers'
@@ -143,8 +143,15 @@ export function ChatInspector(props: ChatInspectorProps) {
     </button>
   }
   const branchContent = <>
-    {workspace?.isWorktree ? <Workflow size={16} aria-hidden="true" /> : workspace ? <GitBranch size={14} aria-hidden="true" /> : <Layers size={14} aria-hidden="true" />}
-    <span>{workspace ? `Review branch · ${branchLabel}` : branchLabel}</span>
+    {workspace ? (
+      <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.35} aria-hidden="true">
+        <path d="M4 4.5v7M4 11.5c0-5 8-1.5 8-7" />
+        <circle cx="4" cy="3" r="1.5" />
+        <circle cx="4" cy="13" r="1.5" />
+        <circle cx="12" cy="3" r="1.5" />
+      </svg>
+    ) : <Layers size={14} aria-hidden="true" />}
+    <span>{branchLabel}</span>
   </>
   const chatTitle = props.chatTitle?.trim() || 'New Chat'
   const folderName = workspacePath ? projectLabelForRootPath(workspacePath) : null
@@ -234,7 +241,7 @@ export function ChatInspector(props: ChatInspectorProps) {
         {attachments.map(attachment => <div className="chat-inspector-row chat-inspector-row-with-actions" key={`${attachment.kind}:${attachment.key}`}>
           <Paperclip size={14} aria-hidden="true" />
           <button type="button" className="chat-inspector-attachment-link" title={attachment.target} onClick={() => openAttachment(attachment)}>{attachment.label}</button>
-          <button type="button" aria-label={`Detach ${attachment.label}`} title="Detach reference only" disabled={busy} onClick={() => void perform(() => client.mutate({ action: 'detach', kind: attachment.kind, key: attachment.key }))}><X size={12} /></button>
+          <button type="button" className="chat-inspector-detach" aria-label={`Detach ${attachment.label}`} title="Detach reference only" disabled={busy} onClick={() => void perform(() => client.mutate({ action: 'detach', kind: attachment.kind, key: attachment.key }))}><X size={12} /></button>
         </div>)}
       </Collection>
     </div>
