@@ -90,8 +90,6 @@
   --sidebar-group-row-enter-duration: 180ms;
   --sidebar-group-row-exit-duration: 130ms;
   --tabs-sidebar-toggle-duration: 120ms;
-  --tabs-sidebar-traffic-light-inset: 72px;
-  --tabs-sidebar-profile-control-margin-left: 6px;
   --tabs-sidebar-row-left-inset: 8px;
   --tabs-sidebar-row-right-inset: 2px;
   --tabs-sidebar-group-header-right-inset: 2px;
@@ -1173,7 +1171,6 @@ html, body, #app {
 
 .window-frame[data-macos-titlebar-spacing='expanded'] {
   --window-mac-titlebar-controls-margin: 91px;
-  --tabs-sidebar-profile-control-margin-left: 12px;
 }
 
 :root.dark .window-frame {
@@ -1322,16 +1319,10 @@ html, body, #app {
 
 .window-frame[data-tab-layout='sidebar'][data-sidebar-on-right='true'] {
   flex-direction: row-reverse;
-  --tabs-sidebar-traffic-light-inset: 8px;
-  --tabs-sidebar-profile-control-margin-left: 0px;
   --tabs-sidebar-row-left-inset: 2px;
   --tabs-sidebar-row-right-inset: 8px;
   --tabs-sidebar-group-header-right-inset: 8px;
   --tabs-sidebar-group-tab-right-inset: 14px;
-}
-
-.window-frame[data-reserve-window-buttons='true'] .tabs-sidebar__header {
-  padding-right: 82px;
 }
 
 .window-frame[data-sidebar-on-right='true'] .tabs-sidebar__resize-handle {
@@ -3636,27 +3627,14 @@ html, body, #app {
 }
 
 .tabs-sidebar__header {
-  /* Reserved drag region so macOS traffic lights stay uncovered. The
-     row of action icons is offset from the left by the traffic-light
-     inset so the lights and the icons line up on the same horizontal
-     band — matches the design reference. */
   -webkit-app-region: drag;
   flex-shrink: 0;
   height: var(--window-titlebar-height);
   display: flex;
   align-items: center;
-  padding-left: var(--tabs-sidebar-traffic-light-inset, 72px);
+  padding-left: var(--tabs-sidebar-row-left-inset);
   padding-right: 8px;
   transition: opacity var(--tabs-sidebar-toggle-duration, 120ms) ease;
-}
-
-/* Native macOS fullscreen hides the traffic lights, so reclaim their header
- * inset. The profile selector's 8px left edge then matches the pinned-tab
- * grid below it. This is deliberately scoped to the sidebar fullscreen state;
- * windowed layouts continue to reserve room for the traffic lights. */
-.window-frame[data-window-fullscreen='true'][data-tab-layout='sidebar'] {
-  --tabs-sidebar-traffic-light-inset: 8px;
-  --tabs-sidebar-profile-control-margin-left: 0px;
 }
 
 .tabs-sidebar__header-actions {
@@ -3666,28 +3644,11 @@ html, body, #app {
   /* Stretch across the header so the trailing chevron can pin itself to
      the sidebar's right edge with `margin-left: auto`. */
   width: 100%;
-  /* Nudge the action row down so the profile pill / icon optically
-   * centres against the macOS traffic lights to its left rather than
-   * sitting visually above them (the lights have their own vertical
-   * inset and read a couple of pixels lower than the geometric centre
-   * of the titlebar). */
   transform: translateY(3px);
 }
 
-/* Profile-switcher pill / icon sits directly to the right of the macOS
- * traffic lights. The traffic-light inset on the header covers the
- * lights themselves; this rule adds a small extra left margin so the
- * pill clears the lights with breathing room rather than crowding
- * them. macOS 26+ uses a larger margin via the outer frame's titlebar
- * spacing attribute because its Liquid Glass chrome reads wider next
- * to custom controls. The tiny extra vertical nudge lines the pill up
- * with the lights below — they read a hair lower than the row's
- * geometric centre even after `.tabs-sidebar__header-actions` has
- * already been shifted down. Keep this transform equal to
- * `.tabs-sidebar__header-trailing` so the profile selector and tab
- * search button share the same top and bottom edges. */
+/* Align the profile selector with the trailing header buttons. */
 .tabs-sidebar__header-actions > :first-child {
-  margin-left: var(--tabs-sidebar-profile-control-margin-left, 6px);
   transform: translateY(2px);
 }
 

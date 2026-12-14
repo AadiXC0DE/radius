@@ -13,7 +13,6 @@ import {
   rendererWindowFullscreenStore,
   type RendererWindowFullscreenStore,
 } from './renderer-window-fullscreen-store'
-import { rendererSidebarPresentationStore } from './renderer-sidebar-presentation-store'
 import {
   RendererWindowTrafficLightController,
 } from './renderer-window-traffic-light-controller'
@@ -123,17 +122,12 @@ function ensureWindowTrafficLightController(): void {
   windowTrafficLightController ??= new RendererWindowTrafficLightController(
     {
       setVisible: (visible) => window.browserShell.setTrafficLightsVisible(visible),
-      onResize: (listener) => {
-        window.addEventListener('resize', listener)
-        return () => window.removeEventListener('resize', listener)
-      },
       reportError: (error) => {
         console.warn('[browser-shell] failed to update traffic-light visibility', error)
       },
     },
     rendererWindowContextStore,
     rendererNativeBrowserShellModeStore,
-    rendererSidebarPresentationStore,
     rendererTabLayoutPreferenceStore,
   )
 }

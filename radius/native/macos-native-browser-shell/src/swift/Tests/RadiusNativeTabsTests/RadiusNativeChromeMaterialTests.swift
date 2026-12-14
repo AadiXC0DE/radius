@@ -30,8 +30,8 @@ final class RadiusNativeChromeMaterialTests: XCTestCase {
         XCTAssertFalse(sidebar.frame.intersects(navigation.frame))
         XCTAssertEqual(navigation.cornerRadius, min(10, min(navigation.frame.width, navigation.frame.height) / 2))
         XCTAssertEqual(sidebar.cornerRadius, 10)
-        XCTAssertEqual(controls.frame.minX + navigation.frame.maxX,
-          RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: width).maxX)
+        XCTAssertEqual(controls.frame.minX + navigation.frame.minX,
+          RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: width).minX)
         XCTAssertTrue(glasses.elementsEqual(controls.subviews.compactMap { $0 as? RadiusNativeGlassEffectView }, by: { $0 === $1 }))
         let toggle = try XCTUnwrap(controls.subviews.compactMap { $0 as? NSButton }.first {
           $0.accessibilityIdentifier() == "radius.toolbar.toggle-sidebar"

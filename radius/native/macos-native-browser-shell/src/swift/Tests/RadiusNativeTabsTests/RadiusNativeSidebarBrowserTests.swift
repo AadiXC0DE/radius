@@ -374,7 +374,7 @@ final class RadiusNativeSidebarBrowserTests: XCTestCase {
     for width in [CGFloat(180), 220, 290, 360] {
       let address = RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: width)
       let navigation = RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: width)
-      XCTAssertEqual(navigation.minX, 82)
+      XCTAssertEqual(navigation.minX, address.minX)
       XCTAssertEqual(navigation.maxX, address.maxX)
       XCTAssertEqual(navigation.minY, 12)
       XCTAssertEqual(navigation.height, 28)

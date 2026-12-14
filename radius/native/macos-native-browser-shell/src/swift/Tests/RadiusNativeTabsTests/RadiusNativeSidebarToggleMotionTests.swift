@@ -382,11 +382,9 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
     }
   }
 
-  func testNativeTrafficLightsFollowHeaderAndStayUnclippedUntilDismissalFinishes() throws {
+  func testWindowButtonsStayHiddenThroughoutSidebarMotion() throws {
     let f = try Fixture(windowControls: true)
     defer { f.close() }
-    let root = try f.view("radius.native-shell.root")
-    let toggle = try f.view("radius.toolbar.toggle-sidebar")
     let close = try XCTUnwrap(f.window.standardWindowButton(.closeButton))
     let originalTarget = close.target
     let originalAction = close.action
@@ -397,19 +395,12 @@ final class RadiusNativeSidebarToggleMotionTests: XCTestCase {
         f.advance(0.01)
         f.window.contentView?.layoutSubtreeIfNeeded()
         f.refresh()
-        let toggleFrame = toggle.convert(toggle.bounds, to: root)
-        let frame = close.convert(close.bounds, to: root)
-        XCTAssertEqual(frame.midY, toggleFrame.midY, accuracy: 0.001)
-        XCTAssertEqual(frame.minX - toggleFrame.minX, 16 - RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: 260).minX, accuracy: 0.001)
-        XCTAssertFalse(close.isHidden)
-        XCTAssertLessThanOrEqual(close.visibleRect.minY, close.bounds.minY)
-        XCTAssertGreaterThanOrEqual(close.visibleRect.maxY, close.bounds.maxY,
-          "The native titlebar must not clip the bottom of the relocated control")
+        XCTAssertTrue(close.isHidden)
         XCTAssertTrue(close.target === originalTarget)
         XCTAssertEqual(close.action, originalAction)
       }
       f.settle()
-      XCTAssertEqual(close.isHidden, collapsed)
+      XCTAssertTrue(close.isHidden)
     }
   }
 

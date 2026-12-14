@@ -7984,12 +7984,7 @@ function registerWindowControlHandlers(): void {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window) return false
     if (activeProfileSpaceWindow(window) !== window) return false
-    const host = profileSpaceHost(window)
-    if (getWindowContext(window).mode === 'browser') {
-      const preferences = getNativeSettingsPreferences()
-      applyTrafficLightPositionForLayout(host, preferences.tabLayout, preferences.sidebarOnRight)
-    }
-    setTrafficLightVisibility(host, visible !== false)
+    setTrafficLightVisibility(profileSpaceHost(window), visible !== false)
     return true
   })
 

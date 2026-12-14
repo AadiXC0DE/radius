@@ -285,8 +285,6 @@ final class RadiusNativeNavigationButton: NSButton, RadiusNativeSidebarPointerTa
 
 final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
   var sidebarLayout = false { didSet { needsLayout = true } }
-  /// Extra width for inset-mode alignment, not extra space for sizing buttons.
-  var sidebarTrailingExtension: CGFloat = 0 { didSet { needsLayout = true } }
   var compactSplit = false { didSet { needsLayout = true } }
   var downloadsControlView: RadiusNativeDownloadsControlView? {
     didSet {
@@ -384,13 +382,12 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       button.frame = CGRect(x: CGFloat(index) * step, y: 0, width: size, height: size)
     }
     if sidebarLayout {
-      sidebarButton.frame = CGRect(x: 0, y: 0, width: size, height: size)
+      sidebarButton.frame = CGRect(x: bounds.maxX - size, y: 0, width: size, height: size)
       let showsDownloads = downloadsControlView?.isHidden == false
       let gap = RadiusNativeNavigationChromeGeometry.gap
-      let leadingWidth = showsDownloads ? size + gap + size : size
+      let trailingWidth = showsDownloads ? size + gap + size : size
       let clusterGap = showsDownloads ? gap : 2
-      let layoutWidth = max(0, bounds.width - sidebarTrailingExtension)
-      let availableWidth = max(0, layoutWidth - leadingWidth - clusterGap)
+      let availableWidth = max(0, bounds.width - trailingWidth - clusterGap)
       // At the minimum sidebar width, retain Downloads and Reload without
       // overlapping hit targets. Restore Back, then Forward as room returns.
       let navigationButtons = availableWidth >= 54 ? [backButton, forwardButton, reloadButton]
@@ -399,11 +396,9 @@ final class RadiusNativeNavigationControlsView: RadiusNativeInteractiveView {
       forwardButton.isHidden = !navigationButtons.contains(forwardButton)
       reloadButton.isHidden = false
       let compactSize = min(size, availableWidth / CGFloat(navigationButtons.count))
-      let navigationX = layoutWidth - CGFloat(navigationButtons.count) * compactSize + sidebarTrailingExtension
-      // Downloads is its own glass square beside the navigation island.
-      downloadsControlView?.frame = CGRect(x: navigationX - gap - size, y: 0, width: size, height: size)
+      downloadsControlView?.frame = CGRect(x: sidebarButton.frame.minX - gap - size, y: 0, width: size, height: size)
       for (index, button) in navigationButtons.enumerated() {
-        button.frame = CGRect(x: navigationX + CGFloat(index) * compactSize, y: 0, width: compactSize, height: size)
+        button.frame = CGRect(x: CGFloat(index) * compactSize, y: 0, width: compactSize, height: size)
       }
     } else {
       backButton.isHidden = false

@@ -132,16 +132,12 @@ export function getTrafficLightPositionForLayout(
 export function applyTrafficLightPositionForLayout(
   window: BrowserWindow,
   layout: TabLayoutPreference,
-  sidebarOnRight = false,
 ): void {
   if (window.isDestroyed()) return
   const position = getTrafficLightPositionForLayout(layout)
   const candidate = window as WithWindowButtonControls
   if (typeof candidate.setWindowButtonPosition === 'function') {
-    // The three macOS buttons span 60 points from the red leading edge to the green trailing edge.
-    candidate.setWindowButtonPosition(layout === 'sidebar' && sidebarOnRight && !window.isFullScreen()
-      ? { x: Math.max(0, window.getContentBounds().width - position.x - 60), y: position.y }
-      : position)
+    candidate.setWindowButtonPosition(position)
   }
 }
 

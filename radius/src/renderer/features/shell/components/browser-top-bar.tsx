@@ -330,7 +330,6 @@ export default function BrowserTopBar({
             isPagePopupChrome ? 'browser-top-bar__controls--page-popup' : ''
           }`}
         >
-        {!sidebarOnRight && sidebarToggle}
         {!isPagePopupChrome ? (
           <>
             <Tooltip title="Click to go back" shortcutId="nav.back">
@@ -465,7 +464,7 @@ export default function BrowserTopBar({
             ) : null}
           </div>
         ) : null}
-        {sidebarOnRight && sidebarToggle}
+        {sidebarToggle}
         </div>
       </div>
       {showBookmarksBar ? (

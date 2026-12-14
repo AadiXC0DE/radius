@@ -5368,10 +5368,7 @@ final class RadiusNativeBrowserShellController: NSObject {
       }
       return
     }
-    trafficLights?.present(in: rootView,
-      horizontalOffset: sidebarNavigationOffset,
-      trailingEdge: state.sidebarOnRight ? sidebarView.frame.maxX : nil,
-      visible: sidebarVisuallyPresented)
+    trafficLights?.present(in: rootView, horizontalOffset: 0, visible: false)
   }
 
   private func scheduleCollapsedSidebarOverlayHide() {
@@ -5841,13 +5838,11 @@ final class RadiusNativeBrowserShellController: NSObject {
           RadiusNativeNavigationChromeGeometry.frame(addressBarFrame: $0, includesSidebarToggle: false)
         } ?? .zero
         : RadiusNativeSidebarBrowserGeometry.navigation(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight)
-      // The navigation view stays rooted at the window so the sidebar toggle
-      // remains under the pointer. Only the right-hand controls follow the
-      // inset address field; extend their parent's hit region by the same amount.
-      let addressRight = sidebarInset + RadiusNativeSidebarBrowserGeometry.address(sidebarWidth: sidebarWidth, sidebarOnRight: state.sidebarOnRight).maxX
-      let trailingExtension = floatingSidebarMode && !state.sidebarOnRight ? max(0, addressRight - navigationFrame.maxX) : 0
-      navigationControlsView.sidebarTrailingExtension = trailingExtension
-      navigationFrame.size.width += trailingExtension - (state.sidebarOnRight ? sidebarInset : 0)
+      // Back follows the address field. Keep the trailing toggle under the
+      // pointer when the floating sidebar moves inward from either window edge.
+      if floatingSidebarMode {
+        navigationFrame.size.width += state.sidebarOnRight ? sidebarInset : -sidebarInset
+      }
       sidebarNavigationFrame = navigationFrame
       navigationControlsView.frame = navigationFrame
       navigationControlsView.isHidden = state.pagePopup || !sidebarVisuallyPresented
@@ -6184,10 +6179,6 @@ final class RadiusNativeBrowserShellController: NSObject {
       interactive: abs(x) < 0.01 && !spaceCreationActive)
   }
 
-  private var sidebarNavigationOffset: CGFloat {
-    sidebarView.frame.minX + (state.sidebarOnRight ? sidebarView.frame.minY : -sidebarView.frame.minY)
-  }
-
   private func presentSidebarChrome() {
     guard isAttached else { return }
     let visible = sidebarVisuallyPresented
@@ -6207,7 +6198,7 @@ final class RadiusNativeBrowserShellController: NSObject {
     // tracks that small geometry change, while horizontal drawer travel and
     // overshoot still carry the whole navigation row with the card.
     navigationControlsView.frame = state.pagePopup ? sidebarNavigationFrame : sidebarNavigationFrame.offsetBy(
-      dx: sidebarNavigationOffset, dy: 0)
+      dx: sidebarView.frame.minX, dy: 0)
     sidebarCopyButton.frame = sidebarCopyFrame.offsetBy(dx: offset.x, dy: offset.y)
     urlBarSurfaces.presentSidebar(offset: offset, hidden: !visible)
     updateNativeWindowChrome()
