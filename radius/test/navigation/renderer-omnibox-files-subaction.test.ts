@@ -168,13 +168,39 @@ test('scorePreparedFilePickerEntry matches scorePreparedFilePickerPath across AS
     const preparedQuery = prepareFilePickerQuery(rawQuery)
     for (const path of paths) {
       const entry = prepareFilePickerEntry(path)
+      const expected = scorePreparedFilePickerPath(path, preparedQuery)
       assert.equal(
         scorePreparedFilePickerEntry(entry, preparedQuery),
-        scorePreparedFilePickerPath(path, preparedQuery),
+        expected,
         `mismatch for path=${path} query=${rawQuery}`,
       )
+      if (expected !== null) {
+        assert.equal(
+          scorePreparedFilePickerEntry(entry, preparedQuery, expected),
+          expected,
+          `pruned at exact minScore for path=${path} query=${rawQuery}`,
+        )
+      }
     }
   }
+})
+
+test('scorePreparedFilePickerEntry does not prune long fuzzy matches with finite minScore', () => {
+  const longQuery = prepareFilePickerQuery(`${'a'.repeat(40)}b`)
+  const fuzzyEntry = prepareFilePickerEntry(`${'a'.repeat(20)}x${'a'.repeat(20)}b.ts`)
+  assert.equal(scorePreparedFilePickerPath(fuzzyEntry.path, longQuery), 508)
+  assert.equal(scorePreparedFilePickerEntry(fuzzyEntry, longQuery, 504), 508)
+  assert.equal(scorePreparedFilePickerEntry(fuzzyEntry, longQuery, 508), 508)
+  assert.equal(scorePreparedFilePickerEntry(fuzzyEntry, longQuery, 520), null)
+
+  // Very long query whose subsequence score exceeds 800 (checks 800/650/500 cutoffs too).
+  const veryLongQuery = prepareFilePickerQuery(`${'a'.repeat(120)}b`)
+  const veryLongEntry = prepareFilePickerEntry(`${'a'.repeat(60)}x${'a'.repeat(60)}b.ts`)
+  const unpruned = scorePreparedFilePickerPath(veryLongEntry.path, veryLongQuery)
+  assert(unpruned !== null && unpruned > 800)
+  assert.equal(scorePreparedFilePickerEntry(veryLongEntry, veryLongQuery, unpruned - 1), unpruned)
+  assert.equal(scorePreparedFilePickerEntry(veryLongEntry, veryLongQuery, unpruned), unpruned)
+  assert.equal(scorePreparedFilePickerEntry(veryLongEntry, veryLongQuery, 900), null)
 })
 
 test('file results open real grouped file tabs with correct encoded paths and project', async () => {

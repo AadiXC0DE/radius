@@ -98,18 +98,20 @@ function scoreNormalizedEntry(
   if (!query) return 100 - depth * 4 - candidate.length / 100
   if (basename === query) return 1000 - depth
   if (basename.startsWith(query)) return 900 - basename.length / 10 - depth
-  if (800 - depth < minScore) return null
+  // Subsequence starts at 350 and gains at most +4 per matched code point
+  // (and loses >= 0 per gap), so `350 + charCount * 4 - depth` is a safe
+  // upper bound. Include it in every earlier cutoff so long queries whose
+  // subsequence score beats 500/650/800 are never pruned prematurely.
+  const subsequenceUpperBound = 350 + charCount * 4 - depth
+  if (Math.max(800 - depth, subsequenceUpperBound) < minScore) return null
   const basenameIndex = basename.indexOf(query)
   if (basenameIndex >= 0) return 800 - basenameIndex * 4 - depth
-  if (650 - depth < minScore) return null
+  if (Math.max(650 - depth, subsequenceUpperBound) < minScore) return null
   const candidateIndex = candidate.indexOf(query)
   if (candidateIndex >= 0) return 650 - candidateIndex - depth
-  if (500 - depth < minScore) return null
+  if (Math.max(500 - depth, subsequenceUpperBound) < minScore) return null
   if (tokens.length > 1 && tokens.every(token => candidate.includes(token))) return 500 - depth - candidate.length / 100
-  // Subsequence score starts at 350 and gains at most +4 per consecutive pair
-  // (and loses >= 0 per gap), so `350 + (charCount - 1) * 4 - depth` is an exact
-  // upper bound. Prune before scanning when the Top-K floor already exceeds it.
-  if (350 + Math.max(0, charCount - 1) * 4 - depth < minScore) return null
+  if (subsequenceUpperBound < minScore) return null
   const subsequence = (value: string) => {
     let next = 0, previous = -1, score = 350
     for (const char of query) {

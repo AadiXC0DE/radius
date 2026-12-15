@@ -17,7 +17,7 @@ const SKIP = new Set(['.git', 'node_modules', '.next', '.nuxt', '.turbo', '.cach
 const pathCollator = new Intl.Collator()
 
 type Index = { entries: PreparedFilePickerEntry[]; truncated: boolean; source: 'git' | 'scan' }
-type RankedCandidate = { path: string; score: number }
+type RankedCandidate = { path: string; score: number; index: number }
 
 const cache = new Map<string, { expires: number; value: Promise<Index> }>()
 const inside = (path: string) => Boolean(path) && !isAbsolute(path) && path !== '..' && !path.startsWith('../')
@@ -34,9 +34,9 @@ function hasGitSegment(path: string): boolean {
   return false
 }
 
-/** Returns negative when `a` ranks better than `b` (higher score, or lexicographically earlier path). */
+/** Returns negative when `a` ranks better than `b` (higher score, earlier path, or earlier original index). */
 function compareCandidates(a: RankedCandidate, b: RankedCandidate): number {
-  return b.score - a.score || pathCollator.compare(a.path, b.path)
+  return b.score - a.score || pathCollator.compare(a.path, b.path) || a.index - b.index
 }
 
 /**
@@ -94,13 +94,16 @@ function rankTopCandidates(
     }
 
     if (!full) {
-      heap.push({ path: entry.path, score })
+      heap.push({ path: entry.path, score, index: i })
       siftUp(heap.length - 1)
     } else {
       hasMoreMatches = true
       const worst = heap[0]
-      if (score > worst.score || (score === worst.score && pathCollator.compare(entry.path, worst.path) < 0)) {
-        heap[0] = { path: entry.path, score }
+      if (
+        score > worst.score ||
+        (score === worst.score && (pathCollator.compare(entry.path, worst.path) || i - worst.index) < 0)
+      ) {
+        heap[0] = { path: entry.path, score, index: i }
         siftDown(0)
       }
     }
@@ -118,7 +121,7 @@ function rankAllCandidates(
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]
     const score = scorePreparedFilePickerEntry(entry, query)
-    if (score !== null) ranked.push({ path: entry.path, score })
+    if (score !== null) ranked.push({ path: entry.path, score, index: i })
   }
   ranked.sort(compareCandidates)
   return ranked

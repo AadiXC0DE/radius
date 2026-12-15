@@ -87,3 +87,49 @@ test('fills limit via full-ranked fallback when top window contains mostly delet
     )
   } finally { clearWorkspaceFileSearchCache(); await rm(root, { recursive: true, force: true }) }
 })
+
+test('long fuzzy match outranks earlier window-filling substring matches', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-files-long-fuzzy-'))
+  try {
+    execFileSync('git', ['init', '-q', root])
+    const query = `${'a'.repeat(40)}b`
+    const fuzzyFile = `${'a'.repeat(20)}x${'a'.repeat(20)}b.ts`
+    // 17 earlier files (ASCII '_' < 'a') each score 800 - 74 * 4 = 504, filling
+    // the Top-K window for maxFiles=1 (windowSize = 1 + 16 = 17).
+    for (let i = 0; i < 17; i++) {
+      await writeFile(join(root, `${'_'.repeat(74)}${query}-${String(i).padStart(2, '0')}.ts`), 'ok')
+    }
+    await writeFile(join(root, fuzzyFile), 'ok')
+    execFileSync('git', ['-C', root, 'add', '.'])
+
+    const result = await searchWorkspaceFiles({ rootPath: root, query, maxFiles: 1 })
+    assert.equal(result.success, true)
+    assert.deepEqual(result.files.map(file => file.path), [fuzzyFile])
+  } finally { clearWorkspaceFileSearchCache(); await rm(root, { recursive: true, force: true }) }
+})
+
+test('preserves original listing order for tied canonically equivalent Unicode paths', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-files-unicode-tie-'))
+  try {
+    execFileSync('git', ['init', '-q', root])
+    execFileSync('git', ['-C', root, 'config', 'core.precomposeunicode', 'false'])
+    const decomposed = 'e\u0301.ts'
+    const composed = '\u00e9.ts'
+    const lowerScored = '🚀\u00e9.ts'
+    await writeFile(join(root, decomposed), 'ok')
+    await writeFile(join(root, composed), 'ok')
+    await writeFile(join(root, lowerScored), 'ok')
+    const blob = execFileSync('git', ['-C', root, 'hash-object', '-w', '--stdin'], { input: 'ok', encoding: 'utf8' }).trim()
+    // Register both Unicode spellings explicitly in index order (UTF-8: e\u0301 < \u00e9 < 🚀\u00e9).
+    const indexLines = [
+      `100644 ${blob}\t${decomposed}`,
+      `100644 ${blob}\t${composed}`,
+      `100644 ${blob}\t${lowerScored}`,
+    ].join('\n') + '\n'
+    execFileSync('git', ['-C', root, 'update-index', '--index-info'], { input: indexLines })
+
+    const result = await searchWorkspaceFiles({ rootPath: root, query: '\u00e9', maxFiles: 5 })
+    assert.equal(result.success, true)
+    assert.deepEqual(result.files.map(file => file.path), [decomposed, composed, lowerScored])
+  } finally { clearWorkspaceFileSearchCache(); await rm(root, { recursive: true, force: true }) }
+})
