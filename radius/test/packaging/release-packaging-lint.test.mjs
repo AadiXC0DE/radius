@@ -333,6 +333,39 @@ test('release packaging lint accepts a 1x DMG background matching its window', (
   assert.deepEqual(validateReleasePackaging(fixture).errors, [])
 })
 
+function windowsIconFixture(winSection) {
+  return createFixture({
+    packageJson: { name: 'fixture-app', version: '1.0.0', type: 'module', dependencies: {}, devDependencies: {} },
+    builderConfig: [
+      'files:',
+      '  - out/**',
+      "  - '!out/internal-pages/**'",
+      'mac:',
+      '  icon: resources/build/icons/radius-prod.icns',
+      'dmg:',
+      '  icon: resources/build/icons/radius-prod.icns',
+      ...winSection,
+      '',
+    ].join('\n'),
+    mainSource: "import { app } from 'electron'\n",
+    iconName: 'radius-prod.icns',
+  })
+}
+
+test('release packaging lint requires the production icon when a win section is configured', () => {
+  const missing = validateReleasePackaging(windowsIconFixture(['win:', '  target:', '    - nsis']))
+  assert.ok(missing.errors.includes('win.icon must point at the production app icon.'), missing.errors.join('\n'))
+
+  const dev = validateReleasePackaging(windowsIconFixture(['win:', '  icon: resources/build/icons/radius-dev.png']))
+  assert.match(dev.errors.join('\n'), /win\.icon must not use the development icon/)
+
+  const production = validateReleasePackaging(windowsIconFixture(['win:', '  icon: resources/build/icons/radius-prod.icns']))
+  assert.deepEqual(production.errors, [])
+
+  const absent = validateReleasePackaging(windowsIconFixture([]))
+  assert.deepEqual(absent.errors, [])
+})
+
 function createFixture({ packageJson, builderConfig, mainSource, iconName, packages = {}, dmgBackground = null }) {
   const root = mkdtempSync(path.join(tmpdir(), 'radius-release-packaging-lint-'))
 
