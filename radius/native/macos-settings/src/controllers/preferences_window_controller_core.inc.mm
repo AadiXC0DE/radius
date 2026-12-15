@@ -8,6 +8,7 @@
 @property(nonatomic, strong) FlippedView* paneContainer;
 @property(nonatomic, strong) RadiusSettingsSidebarView* settingsSidebar;
 @property(nonatomic, strong) NSView* pageChrome;
+@property(nonatomic, strong) RadiusSearchSitesView* searchSitesView;
 @property(nonatomic, weak) NSView* updateRow;
 @property(nonatomic, strong) NSView* updateToast;
 @property(nonatomic, weak) NSTextField* pageChromeTitle;
@@ -124,6 +125,7 @@
 - (void)rebindSpaceLook;
 - (void)commitInlineSpaceName:(NSTextField*)sender;
 - (void)renderProfilesPane:(NSDictionary*)pane;
+- (void)editSearchSite:(NSDictionary*)payload;
 - (void)renderRowsPane:(NSDictionary*)pane;
 - (void)renderFallbackPane:(NSDictionary*)pane;
 - (void)renderAboutPane:(NSDictionary*)pane;
