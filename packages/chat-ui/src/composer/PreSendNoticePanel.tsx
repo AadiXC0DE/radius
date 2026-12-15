@@ -31,13 +31,17 @@ export function PreSendNoticePanel({ notice }: PreSendNoticePanelProps) {
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return
+      const capturing = event.eventPhase === Event.CAPTURING_PHASE
+      const inTextField = isEditableTarget(event.target)
       if (event.key === 'Escape') {
+        // esc from the composer waits so an open @ or / menu closes first
+        if (inTextField && capturing) return
         event.preventDefault()
         onDismiss()
         return
       }
       // digits typed into the composer are text, not choices
-      if (event.altKey || event.ctrlKey || event.metaKey || isEditableTarget(event.target)) return
+      if (!capturing || event.altKey || event.ctrlKey || event.metaKey || inTextField) return
       const digit = Number(event.key)
       if (Number.isInteger(digit) && digit >= 1 && digit <= options.length) {
         const option = options[digit - 1]
@@ -48,7 +52,11 @@ export function PreSendNoticePanel({ notice }: PreSendNoticePanelProps) {
       }
     }
     window.addEventListener('keydown', handleKeyDown, true)
-    return () => window.removeEventListener('keydown', handleKeyDown, true)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
   }, [options, onDismiss, onSelect])
 
   return (

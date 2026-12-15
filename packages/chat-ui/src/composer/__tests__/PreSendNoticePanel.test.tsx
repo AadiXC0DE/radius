@@ -72,6 +72,26 @@ describe('PreSendNoticePanel keys', () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
+  it('dismisses once on Esc outside text fields', () => {
+    press(document.body, { key: 'Escape' })
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets Esc close an open @ or / menu before the notice', () => {
+    let menuOpen = true
+    // stands in for the suggestion menu, which handles esc in the editor
+    composer.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !menuOpen) return
+      menuOpen = false
+      event.preventDefault()
+    })
+    press(composer, { key: 'Escape' })
+    expect(menuOpen).toBe(false)
+    expect(onDismiss).not.toHaveBeenCalled()
+    press(composer, { key: 'Escape' })
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
   it('lets Esc cancel an input method composition', () => {
     press(composer, { key: 'Escape', isComposing: true })
     expect(onDismiss).not.toHaveBeenCalled()
