@@ -58,3 +58,32 @@ test('non-Git scan skips build trees; invalid and missing roots report failures'
     }
   } finally { clearWorkspaceFileSearchCache(); await rm(root, { recursive: true, force: true }) }
 })
+
+test('fills limit via full-ranked fallback when top window contains mostly deleted tracked files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'radius-files-fallback-'))
+  try {
+    execFileSync('git', ['init', '-q', root])
+    const blob = execFileSync('git', ['-C', root, 'hash-object', '-w', '--stdin'], { input: '', encoding: 'utf8' }).trim()
+    // 35 top-ranked root files exist only in the Git index (simulating tracked deletions),
+    // exceeding the Top-K window for maxFiles=5 (windowSize = 5 + 16 = 21).
+    const deletedIndexLines = Array.from({ length: 35 }, (_, i) => `100644 ${blob}\ta-${String(i).padStart(2, '0')}.ts`)
+    execFileSync('git', ['-C', root, 'update-index', '--index-info'], { input: deletedIndexLines.join('\n') + '\n' })
+
+    // Create 8 real files at deeper paths so they rank strictly below the 35 deleted root files.
+    await mkdir(join(root, 'deep/nested'), { recursive: true })
+    for (let i = 0; i < 8; i++) {
+      await writeFile(join(root, `deep/nested/real-${i}.ts`), 'ok')
+    }
+    // Also verify dotfile names starting with `.git` (like `.gitignore`, `.github/...`) are kept.
+    await mkdir(join(root, '.github'), { recursive: true })
+    await writeFile(join(root, '.github/ci.yml'), 'ok')
+
+    const result = await searchWorkspaceFiles({ rootPath: root, query: '', maxFiles: 5 })
+    assert.equal(result.success, true)
+    assert.equal(result.files.length, 5)
+    assert.deepEqual(
+      result.files.map(file => file.path),
+      ['.github/ci.yml', 'deep/nested/real-0.ts', 'deep/nested/real-1.ts', 'deep/nested/real-2.ts', 'deep/nested/real-3.ts'],
+    )
+  } finally { clearWorkspaceFileSearchCache(); await rm(root, { recursive: true, force: true }) }
+})

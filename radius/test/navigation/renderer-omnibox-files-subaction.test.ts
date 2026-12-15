@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createFilePickerSubactions, filePickerAction, openFilePickerWorkspaces, type FilePickerWorkspace } from '../../src/renderer/features/navigation/services/renderer-omnibox-subactions'
-import { parseFilePickerQuery, scoreFilePickerPath } from '../../src/shared/files/file-picker'
+import {
+  parseFilePickerQuery,
+  prepareFilePickerEntry,
+  prepareFilePickerQuery,
+  scoreFilePickerPath,
+  scorePreparedFilePickerEntry,
+  scorePreparedFilePickerPath,
+} from '../../src/shared/files/file-picker'
 import { parseFileViewerPageUrl } from '../../src/shared/internal-pages/urls'
 import { parseNativeOmnibarInputEvent, parseOmnibarSubactionRequest } from '../../src/main/features/navigation/omnibar-native-payload'
 
@@ -127,6 +134,47 @@ test('canonically equivalent spellings rank as exact filename matches', () => {
   assert.equal(scoreFilePickerPath(`src/${decomposed}`, composed), exact)
   assert.equal(scoreFilePickerPath(`src/${composed}`, decomposed), exact)
   assert.equal(scoreFilePickerPath('src/cafe.ts', composed), null)
+})
+
+test('scorePreparedFilePickerEntry matches scorePreparedFilePickerPath across ASCII, Unicode, multi-token, and fuzzy queries', () => {
+  const paths = [
+    'README.md',
+    'src/App.tsx',
+    'src/browser-shell-model.ts',
+    'src/renderer/model.ts',
+    'packages\\chat-ui\\src\\ChatInput.tsx',
+    'src/caf\u00e9.ts',
+    'src/cafe\u0301.ts',
+    '.github/workflows/ci.yml',
+    'deep/a/b/c/module-042/component-987.tsx',
+    'docs/🚀-launch-2026.md',
+  ]
+  const queries = [
+    '',
+    'app',
+    'APP.TSX',
+    'bsm',
+    'src model',
+    'chat input',
+    'caf\u00e9',
+    'cafe\u0301',
+    'mod42',
+    'c987',
+    '🚀2026',
+    'zzzz',
+    'ci.yml',
+  ]
+  for (const rawQuery of queries) {
+    const preparedQuery = prepareFilePickerQuery(rawQuery)
+    for (const path of paths) {
+      const entry = prepareFilePickerEntry(path)
+      assert.equal(
+        scorePreparedFilePickerEntry(entry, preparedQuery),
+        scorePreparedFilePickerPath(path, preparedQuery),
+        `mismatch for path=${path} query=${rawQuery}`,
+      )
+    }
+  }
 })
 
 test('file results open real grouped file tabs with correct encoded paths and project', async () => {
