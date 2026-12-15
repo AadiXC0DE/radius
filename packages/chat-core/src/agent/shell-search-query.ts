@@ -21,6 +21,7 @@ const GREP_VALUE_OPTIONS = new Set([
   '-A', '--after-context', '-B', '--before-context', '-C', '--context',
   '-m', '--max-count', '-d', '--directories', '-D', '--devices',
   '--include', '--exclude', '--exclude-dir', '--exclude-from', '--max-depth', '--threads',
+  '--binary-files', '--label', '--group-separator', '--include-dir',
 ])
 // Not checked against ag or ack: the list this parser used for every tool before.
 const OTHER_SEARCH_VALUE_OPTIONS = new Set([
