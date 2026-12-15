@@ -27,7 +27,6 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
   }
 
   private func withShell(pinnedCount: Int = 0, grouped: Bool = false,
-    selectionAnimationClock: RadiusRowAnimationClock? = nil,
     _ body: (RadiusNativeBrowserShellController, HoverWindow,
     NSView, NSScrollView, [RadiusNativeTabRowView], () -> [[String: Any]]) throws -> Void) throws {
     _ = NSApplication.shared
@@ -43,7 +42,7 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
     var intents: [[String: Any]] = []
     let controller = RadiusNativeBrowserShellController(sourceView: source, state: state,
       intentDelivery: .legacyJSON { intents.append($0) }, sidebarPreferenceStore: .init(defaults: defaults),
-      selectionAnimationClock: selectionAnimationClock, applicationIsActive: { true })
+      applicationIsActive: { true })
     controller.debugSetReducedMotion(true)
     XCTAssertTrue(controller.attach())
     canvas.layoutSubtreeIfNeeded()
@@ -272,13 +271,11 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
     }
   }
 
-  func testAnimatedSelectionPreservesHoverForNormalAndPinnedTabs() throws {
+  func testSelectionSnapsForExternalUpdatesAndClicksOnNormalAndPinnedTabs() throws {
     for pinnedCount in [0, 6] {
       for dark in [false, true] {
         for reducedMotion in [false, true] {
-          var now: Double = 0
-          let clock = RadiusRowAnimationClock(now: { now }, automaticallyDriven: false)
-          try withShell(pinnedCount: pinnedCount, selectionAnimationClock: clock) {
+          try withShell(pinnedCount: pinnedCount) {
             controller, window, _, _, rows, _ in
             controller.debugSetReducedMotion(reducedMotion)
             controller.update(state: state(shellId: controller.state.shellId,
@@ -291,18 +288,14 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
             controller.update(state: state(shellId: controller.state.shellId,
               pinnedCount: pinnedCount, active: 2, dark: dark, revision: 2), animated: true)
             XCTAssertEqual(row.isAccessibilitySelected(), true)
-            XCTAssertEqual(controller.debugSelectionGlideAnimating, !reducedMotion)
-            if reducedMotion {
-              XCTAssertEqual(row.debugBackgroundFillColors, hover)
-              return
-            }
+            let sidebar = try XCTUnwrap(row.superview)
+            let surface = try XCTUnwrap(descendants(sidebar).first {
+              $0.identifier?.rawValue == (pinnedCount == 0
+                ? "radius.tab.selection-glide.document" : "radius.tab.selection-glide.pinned")
+            })
+            let parent = try XCTUnwrap(surface.superview)
+            XCTAssertEqual(surface.frame, row.selectionFrame(in: parent))
             XCTAssertEqual(row.debugBackgroundFillColors, hover)
-            now = 0.04; clock.advance()
-            XCTAssertEqual(row.debugBackgroundFillColors, hover,
-              "Partial overlap must not start fading the destination")
-
-            // A click during an externally initiated glide snaps to its destination.
-            let midway = controller.debugSelectionGlideFrame
             let next = rows[2]
             try move(next.convert(.init(x: next.bounds.midX, y: next.bounds.midY), to: nil),
               controller: controller, window: window)
@@ -313,14 +306,9 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
             next.mouseDown(with: down)
             controller.update(state: state(shellId: controller.state.shellId,
               pinnedCount: pinnedCount, active: 3, dark: dark, revision: 3), animated: true)
-            XCTAssertNotEqual(controller.debugSelectionGlideFrame, midway)
-            XCTAssertFalse(controller.debugSelectionGlideAnimating)
+            XCTAssertEqual(surface.frame, next.selectionFrame(in: parent))
             XCTAssertEqual(next.debugBackgroundFillColors, nextHover)
             XCTAssertNil(row.debugBackgroundFillColors)
-            now = 0.12; clock.advance()
-            XCTAssertFalse(controller.debugSelectionGlideAnimating)
-            XCTAssertEqual(next.debugBackgroundFillColors, nextHover)
-            XCTAssertEqual(clock.activeCount, 0)
           }
         }
       }
@@ -397,7 +385,6 @@ final class RadiusNativeTabScrollHoverTests: XCTestCase {
         XCTAssertFalse(selection.isHidden)
         XCTAssertEqual(selection.alphaValue, 1)
         XCTAssertEqual(selection.frame, row.selectionFrame(in: try XCTUnwrap(selection.superview)))
-        XCTAssertFalse(controller.debugSelectionGlideAnimating)
         XCTAssertEqual(row.debugBackgroundFillColors, hoverFill)
         try capture("\(theme)-selected")
         let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: point,
