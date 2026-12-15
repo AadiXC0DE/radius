@@ -152,7 +152,7 @@ final class RadiusNativeTabAudioTests: XCTestCase {
     let title = try XCTUnwrap(view.subviews.compactMap { $0 as? RadiusNativeInlineTabTitle }.first)
     var commands: [String] = []
     row.onSplitSegmentCommand = { segment, command in XCTAssertEqual(segment.tabId, 9); commands.append(command) }
-    row.onActivateSplitSegment = { _ in XCTFail("Audio control must not activate the split pane") }
+    row.onActivateSplitSegment = { _, _ in XCTFail("Audio control must not activate the split pane") }
     XCTAssertLessThan(audio.frame.maxX, title.frame.minX)
     let point = audio.convert(CGPoint(x: audio.bounds.midX, y: audio.bounds.midY), to: row)
     XCTAssertTrue(row.hitTest(point) === audio)

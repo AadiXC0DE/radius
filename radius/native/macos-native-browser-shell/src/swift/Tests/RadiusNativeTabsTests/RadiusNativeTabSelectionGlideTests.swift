@@ -405,7 +405,7 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
     }
   }
 
-  func testControllerPreservesHoverUntilSelectionGlidesIntoPlaceWithoutMovingRows() throws {
+  func testClickSnapsSelectionToTheRowWithoutMovingRows() throws {
     let time = Time()
     let clock = RadiusRowAnimationClock(now: { time.now }, automaticallyDriven: false)
     let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 1000, height: 760),
@@ -450,23 +450,12 @@ final class RadiusNativeTabSelectionGlideTests: XCTestCase {
     controller.update(state: state(10, revision: 2), animated: true)
     root.layoutSubtreeIfNeeded()
     XCTAssertEqual(controller.state.activeTabId, 10)
-    XCTAssertEqual(controller.debugSelectionGlideFrame, original)
-    XCTAssertTrue(controller.debugSelectionGlideAnimating)
-    XCTAssertEqual(lastRow.debugBackgroundFillColors, hoverColors,
-      "Native selection must not clear hover before the glass arrives")
+    XCTAssertNotEqual(controller.debugSelectionGlideFrame, original)
+    XCTAssertFalse(controller.debugSelectionGlideAnimating)
     let selection = try XCTUnwrap(descendants(root).first {
       $0.identifier?.rawValue == "radius.tab.selection-glide.document"
     })
     let destination = lastRow.selectionFrame(in: try XCTUnwrap(selection.superview))
-    XCTAssertNotEqual(selection.frame, destination)
-    XCTAssertFalse(selection.isHidden)
-    XCTAssertEqual(selection.alphaValue, 1)
-    XCTAssertEqual(controller.debugRowFrameInRoot(for: last.id), lastFrame)
-    time.now = 0.04; clock.advance()
-    XCTAssertNotEqual(controller.debugSelectionGlideFrame, original)
-    XCTAssertEqual(lastRow.debugBackgroundFillColors, hoverColors)
-    time.now = 0.08; clock.advance()
-    XCTAssertFalse(controller.debugSelectionGlideAnimating)
     XCTAssertEqual(selection.frame, destination)
     XCTAssertEqual(lastRow.debugBackgroundFillColors, hoverColors,
       "The landed selection must have exactly the hover fill")

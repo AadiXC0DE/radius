@@ -117,7 +117,7 @@ final class RadiusNativeTabSelectionGlide {
     paint()
   }
 
-  private func finish() {
+  func finish() {
     clock.stop(self)
     frame = targetFrame; radius = targetRadius
     paint()
