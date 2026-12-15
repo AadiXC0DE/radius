@@ -128,6 +128,8 @@ export const en = {
     tabsSplitDown: 'Add Split Below',
     tabsFocusPreviousPane: 'Focus Previous Split Pane',
     tabsFocusNextPane: 'Focus Next Split Pane',
+    tabsFocusPaneAbove: 'Focus Split Pane Above',
+    tabsFocusPaneBelow: 'Focus Split Pane Below',
     tabsSearch: 'Search Tabs',
     worktreesNew: 'New Worktree',
     sidebarToggle: 'Toggle Sidebar',
@@ -146,8 +148,8 @@ export const en = {
     devToolsToggle: 'Toggle Developer Tools',
     devToolsToggleRampartPreview: 'Toggle Rampart Redaction Preview',
     themeToggle: 'Toggle Dark Mode',
-    spacesPrevious: 'Previous Space',
-    spacesNext: 'Next Space',
+    spacesPrevious: 'Previous Pane or Space',
+    spacesNext: 'Next Pane or Space',
   },
   contextMenu: {
     text: {

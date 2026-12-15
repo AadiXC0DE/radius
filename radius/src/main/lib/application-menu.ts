@@ -136,6 +136,8 @@ const SHORTCUT_MENU_LABEL_KEYS: Partial<Record<BrowserShortcutId, RadiusPlainTra
   'tabs.split-down': 'shortcuts.tabsSplitDown',
   'tabs.focus-previous-pane': 'shortcuts.tabsFocusPreviousPane',
   'tabs.focus-next-pane': 'shortcuts.tabsFocusNextPane',
+  'tabs.focus-pane-above': 'shortcuts.tabsFocusPaneAbove',
+  'tabs.focus-pane-below': 'shortcuts.tabsFocusPaneBelow',
   'tabs.search': 'shortcuts.tabsSearch',
   'worktrees.new': 'shortcuts.worktreesNew',
   'sidebar.toggle': 'shortcuts.sidebarToggle',

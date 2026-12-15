@@ -66,10 +66,12 @@ function loadModule(path, mocks = {}, platform = 'darwin', globals = {}) {
 }
 
 const presentationModule = loadModule('shared/updates/native-update-presentation.ts')
+const localeModule = loadModule('shared/i18n/locale.ts')
 const enModule = loadModule('shared/i18n/locales/en.ts')
 const zhCNModule = loadModule('shared/i18n/locales/zh-CN.ts')
 const i18nModule = loadModule('shared/i18n/i18n.ts', {
   i18next: { default: i18next, ...i18next },
+  './locale': localeModule,
   './locales/en': enModule,
   './locales/zh-CN': zhCNModule,
 })

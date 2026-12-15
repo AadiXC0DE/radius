@@ -138,6 +138,8 @@ export const zhCN: TranslationCatalogShape<RadiusEnCatalog> = {
     tabsSplitDown: '向下添加分屏',
     tabsFocusPreviousPane: '聚焦上一个分屏窗格',
     tabsFocusNextPane: '聚焦下一个分屏窗格',
+    tabsFocusPaneAbove: '聚焦上方分屏窗格',
+    tabsFocusPaneBelow: '聚焦下方分屏窗格',
     tabsSearch: '搜索标签页',
     worktreesNew: '新建 Worktree',
     sidebarToggle: '显示或隐藏侧边栏',
@@ -156,8 +158,8 @@ export const zhCN: TranslationCatalogShape<RadiusEnCatalog> = {
     devToolsToggle: '开发者工具',
     devToolsToggleRampartPreview: '切换 Rampart 脱敏预览',
     themeToggle: '切换深色模式',
-    spacesPrevious: '上一个空间',
-    spacesNext: '下一个空间',
+    spacesPrevious: '上一个窗格或空间',
+    spacesNext: '下一个窗格或空间',
   },
   contextMenu: {
     text: {

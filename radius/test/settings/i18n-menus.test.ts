@@ -293,6 +293,8 @@ test('application menu leaves Electron role labels unset in English and includes
 
   const viewSubmenu = (zhMenu[3].submenu ?? []) as Array<{ label?: string }>
   assert.ok(viewSubmenu.some((item) => item.label === '显示或隐藏侧边栏'))
+  assert.ok(viewSubmenu.some((item) => item.label === '聚焦上方分屏窗格'))
+  assert.ok(viewSubmenu.some((item) => item.label === '聚焦下方分屏窗格'))
   assert.ok(viewSubmenu.some((item) => item.label === '进入全屏'))
 
   const historySubmenu = (zhMenu[4].submenu ?? []) as Array<{ label?: string; submenu?: Array<{ label?: string }> }>
@@ -308,7 +310,7 @@ test('application menu leaves Electron role labels unset in English and includes
   const windowSubmenu = (zhMenu[7].submenu ?? []) as Array<{ label?: string }>
   assert.deepEqual(
     windowSubmenu.map((item) => item.label).filter(Boolean),
-    ['最小化', '缩放', '上一个空间', '下一个空间', '前置全部窗口'],
+    ['最小化', '缩放', '上一个窗格或空间', '下一个窗格或空间', '前置全部窗口'],
   )
 
   const zhDock = harness.getDockMenu()
@@ -706,4 +708,41 @@ test('bookmark, extension, navigation-history, and text context menus localize c
     textItems.map((item) => (item.type === 'separator' ? '-' : item.label)),
     ['在新标签页中打开链接', '复制链接', '-', '撤销', '重做', '-', '剪切', '复制', '粘贴', '全选'],
   )
+})
+
+test('every menu-bearing shortcut stays aligned with English catalog and translates in zh-CN', (context) => {
+  context.after(() => {
+    syncRadiusLanguage('en')
+  })
+
+  const shortcutSnapshot = buildTestShortcutSnapshot().filter((entry) => Boolean(entry.menu))
+  const harness = loadApplicationMenuHarness(shortcutSnapshot)
+  const deps = createMenuDeps()
+
+  const collectLabels = (items: Array<Record<string, unknown>>): string[] =>
+    items.flatMap((item) => [
+      ...(typeof item.label === 'string' ? [item.label] : []),
+      ...(Array.isArray(item.submenu) ? collectLabels(item.submenu as Array<Record<string, unknown>>) : []),
+    ])
+
+  syncRadiusLanguage('en')
+  harness.installApplicationMenu(deps)
+  const enLabels = new Set(collectLabels(harness.getAppMenu()))
+
+  syncRadiusLanguage('zh-CN')
+  harness.refreshApplicationMenu()
+  const zhLabels = new Set(collectLabels(harness.getAppMenu()))
+
+  assert.ok(shortcutSnapshot.length >= 40)
+  for (const shortcut of shortcutSnapshot) {
+    assert.ok(
+      enLabels.has(shortcut.label),
+      `expected English application menu to include shortcut "${shortcut.id}" (${shortcut.label})`,
+    )
+    assert.equal(
+      zhLabels.has(shortcut.label),
+      false,
+      `shortcut "${shortcut.id}" (${shortcut.label}) stayed untranslated in zh-CN application menu`,
+    )
+  }
 })
