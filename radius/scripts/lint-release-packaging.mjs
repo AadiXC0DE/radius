@@ -129,6 +129,9 @@ function validateAppIcons({ projectRoot, builderConfig, errors }) {
     ['mac.icon', readNestedScalar(builderConfig, 'mac', 'icon')],
     ['dmg.icon', readNestedScalar(builderConfig, 'dmg', 'icon')],
   ]
+  // Windows packaging is optional, but when configured it must use the same production icon rules.
+  const winIcon = readNestedScalar(builderConfig, 'win', 'icon')
+  if (winIcon !== null) iconFields.push(['win.icon', winIcon])
 
   for (const [fieldName, iconPath] of iconFields) {
     if (!iconPath) {

@@ -60,9 +60,10 @@ files:
   - '!node_modules/onnxruntime-web/dist/!(ort.node.min.js|ort.node.min.mjs|ort-wasm-simd-threaded.mjs|ort-wasm-simd-threaded.wasm)'
   - '!node_modules/onnxruntime-web/lib/**'
   - '!node_modules/onnxruntime-web/types/**'
-  # Native CPU provider (Apple Silicon). The x64 Mac worker uses WASM because
-  # ORT 1.30 has no darwin/x64 binary. afterPack prunes the other architectures.
-  - '!node_modules/onnxruntime-node/bin/napi-v6/{win32,linux}/**'
+  # Native CPU provider (Apple Silicon and Windows x64). The x64 Mac worker uses
+  # WASM because ORT 1.30 has no darwin/x64 binary. The mac and win sections
+  # drop the other platform's binding; macOS afterPack prunes architectures.
+  - '!node_modules/onnxruntime-node/bin/napi-v6/linux/**'
   # Byte-identical duplicate; the N-API binding links libonnxruntime.1.dylib.
   - '!node_modules/onnxruntime-node/bin/napi-v6/darwin/*/libonnxruntime.1.30.0.dylib'
   - '!node_modules/onnxruntime-node/{lib,script}/**'
@@ -153,6 +154,7 @@ asarUnpack:
   - 'node_modules/@img/sharp-darwin-x64/**'
   - 'node_modules/@img/sharp-libvips-darwin-arm64/**'
   - 'node_modules/@img/sharp-libvips-darwin-x64/**'
+  - 'node_modules/@img/sharp-win32-x64/**'
   - 'node_modules/koffi/**'
   - 'node_modules/node-pty/**'
   # Pi loads the runtime extension via `createRequire(...).require()` from a child Node
@@ -173,6 +175,8 @@ mac:
   # Default, Dark, Clear and Tinted icon styles. Rebuild it with
   # `pnpm generate:app-icon-catalog` after changing resources/build/icons/AppIcon.icon.
   icon: resources/build/icons/radius-prod.icns
+  files:
+    - '!node_modules/onnxruntime-node/bin/napi-v6/win32/**'
   extraResources:
     - from: resources/build/icons/Assets.car
       to: Assets.car
@@ -310,6 +314,29 @@ dmg:
   window:
     width: 640
     height: 450
+# Windows is unsigned until the Authenticode key exists. Signing must not run
+# here: like macOS notarization, it belongs to ReleaseKit's trusted post-build
+# phase, which signs the unpacked app, rebuilds the installer from it with
+# --prepackaged, then signs the installer and regenerates latest.yml hashes.
+win:
+  icon: resources/build/icons/radius-prod.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+  files:
+    - '!node_modules/onnxruntime-node/bin/napi-v6/darwin/**'
+  # Keep version info and the icon in Radius.exe even when unsigned.
+  signAndEditExecutable: true
+  # Add publisherName only once the certificate is issued: electron-updater
+  # rejects updates whose signer does not match it, so setting it on unsigned
+  # builds would break their updates.
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+  differentialPackage: true
+  deleteAppDataOnUninstall: false
 publish:
   - provider: generic
     url: https://radiusbrowser.com/updates/stable
