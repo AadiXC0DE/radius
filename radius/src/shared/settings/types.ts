@@ -312,7 +312,6 @@ export type NativeSettingsTabLayoutOptionSnapshot = {
 }
 
 export type NativeSettingsTabsPaneSnapshot = {
-  layoutOptions: NativeSettingsTabLayoutOptionSnapshot[]
   appIconOptions?: NativeSettingsTabLayoutOptionSnapshot[]
 }
 
@@ -454,6 +453,7 @@ export type NativeSettingsAction =
         | 'keepMacAwake'
         | 'warnBeforeQuitting'
         | 'spaceSwipeHaptics'
+        | 'sidebarOnRight'
         | 'stackSplitTabFavicons'
         | 'fitPdfsInSplitView'
         | 'updateAutomatically'

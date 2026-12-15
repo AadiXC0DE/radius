@@ -2841,7 +2841,7 @@ function syncMainRadiusLanguage(): void {
   )
 }
 
-let sidebarPreferences: Pick<NativeSettingsPreferences, 'spaceSwipeHaptics' | 'stackSplitTabFavicons'> | undefined
+let sidebarPreferences: Pick<NativeSettingsPreferences, 'spaceSwipeHaptics' | 'stackSplitTabFavicons' | 'sidebarOnRight'> | undefined
 function nativeSidebarPreferences() {
   return sidebarPreferences ??= getNativeSettingsPreferences()
 }
@@ -2854,7 +2854,7 @@ function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPref
     refreshSettingsWindow()
   }
   if ('appIcon' in updates) applySelectedAppIcon()
-  if ('spaceSwipeHaptics' in updates || 'stackSplitTabFavicons' in updates) {
+  if ('sidebarOnRight' in updates || 'spaceSwipeHaptics' in updates || 'stackSplitTabFavicons' in updates) {
     sidebarPreferences = undefined
     publishNativeProfileSpaces()
   }
@@ -8805,6 +8805,7 @@ app.whenReady().then(async () => {
     selectSpace: async (source, spaceId) => { await selectBrowserSpace(source, spaceId) },
     createSpace: async (source, input, draftId, signal) => { await createBrowserSpace(source, input, draftId, signal) },
     spaceSwipeHaptics: () => nativeSidebarPreferences().spaceSwipeHaptics,
+    sidebarOnRight: () => nativeSidebarPreferences().sidebarOnRight,
     stackSplitTabFavicons: () => nativeSidebarPreferences().stackSplitTabFavicons,
     spacesForSender: sender => {
       const window = BrowserWindow.fromWebContents(sender)

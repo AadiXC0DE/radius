@@ -48,7 +48,7 @@ static void UpdateFixture(id object, NSDictionary* action) {
         }
       }
     }
-    for (NSString* key in @[ @"menuOptions", @"segmentOptions", @"layoutOptions", @"appIconOptions" ]) {
+    for (NSString* key in @[ @"menuOptions", @"segmentOptions", @"appIconOptions" ]) {
       for (NSMutableDictionary* option in NativeArray(row[key]) ?: @[]) {
         if (SamePreference(option[@"actionPayload"], action)) {
           option[@"selected"] = @([option[@"actionPayload"][@"value"] isEqual:action[@"value"]]);
