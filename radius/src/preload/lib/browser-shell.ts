@@ -418,7 +418,6 @@ import {
   CHAT_QUESTION_RESOLVE_CHANNEL,
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
-  CHAT_PREWARM_CHANNEL,
   CHAT_BLOB_GET_CHANNEL,
   CHAT_TURN_CANCEL_CHANNEL,
   CHAT_CONVERSATION_CANCEL_CHANNEL,
@@ -458,8 +457,6 @@ import {
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
   type BrowserShellPickFilesResponse,
-  type BrowserShellChatPrewarmRequest,
-  type BrowserShellChatPrewarmResponse,
   type BrowserShellPickProjectDirectoryResponse,
   type BrowserShellChatConversationCancelRequest,
   type BrowserShellChatTurnCancelRequest,
@@ -1228,10 +1225,32 @@ function invokeNativeBrowserCurrentWindow(
         setHighlighted?: (highlighted: boolean) => boolean
         stop: () => void
       }
+      type CurrentWindowLayoutLeaf = {
+        kind: 'leaf'
+        id: string
+        tabId: number
+      }
+      type CurrentWindowLayoutSplit = {
+        kind: 'split'
+        id: string
+        children: readonly CurrentWindowLayoutNode[]
+      }
+      type CurrentWindowLayoutNode = CurrentWindowLayoutLeaf | CurrentWindowLayoutSplit
+      type CurrentWindowLayoutSlot = {
+        id: string
+        root: CurrentWindowLayoutNode
+      }
+      type CurrentWindowLayoutState = {
+        slots: readonly CurrentWindowLayoutSlot[]
+        activeSlotId: string | null
+        focusedCellId: string | null
+      }
       type CurrentWindowSnapshot = {
+        activeTabId?: number | null
         ids: number[]
         states: CurrentWindowTabState[]
         groups: CurrentWindowTabGroup[]
+        layout?: CurrentWindowLayoutState | null
       }
       type CurrentWindowNamespace = {
         closeTabs: (
@@ -1434,11 +1453,69 @@ function invokeNativeBrowserCurrentWindow(
         title: group.title ?? '',
         windowId: group.windowId,
       })
+      const findLayoutLeaf = (
+        node: CurrentWindowLayoutNode | null | undefined,
+        cellId: string | null | undefined,
+      ): CurrentWindowLayoutLeaf | null => {
+        if (!node || !cellId) return null
+        if (node.kind === 'leaf') return node.id === cellId ? node : null
+        if (!Array.isArray(node.children)) return null
+        for (const child of node.children) {
+          const found = findLayoutLeaf(child, cellId)
+          if (found) return found
+        }
+        return null
+      }
+      const firstLayoutLeaf = (
+        node: CurrentWindowLayoutNode | null | undefined,
+      ): CurrentWindowLayoutLeaf | null => {
+        if (!node) return null
+        if (node.kind === 'leaf') return node
+        if (!Array.isArray(node.children)) return null
+        for (const child of node.children) {
+          const found = firstLayoutLeaf(child)
+          if (found) return found
+        }
+        return null
+      }
+      const focusedLayoutTabId = (
+        layout: CurrentWindowLayoutState | null | undefined,
+      ): number | null => {
+        if (!layout || !Array.isArray(layout.slots)) return null
+        const focusedCellId = typeof layout.focusedCellId === 'string' ? layout.focusedCellId : null
+        const focusedSlot = focusedCellId
+          ? layout.slots.find((candidate) => Boolean(findLayoutLeaf(candidate.root, focusedCellId))) ?? null
+          : null
+        const activeSlot = typeof layout.activeSlotId === 'string'
+          ? layout.slots.find((candidate) => candidate.id === layout.activeSlotId) ?? null
+          : null
+        const slot = focusedSlot ?? activeSlot
+        if (!slot) return null
+        const leaf = findLayoutLeaf(slot.root, focusedCellId) ?? firstLayoutLeaf(slot.root)
+        return leaf && typeof leaf.tabId === 'number' ? leaf.tabId : null
+      }
+      const activeTabIdFromSnapshot = (snapshot: CurrentWindowSnapshot): number | null => {
+        if (typeof snapshot.activeTabId === 'number' && snapshot.ids.includes(snapshot.activeTabId)) {
+          return snapshot.activeTabId
+        }
+        const highlightedStates = snapshot.states.filter((state) => state.highlighted === true)
+        const focusedSlotTabId = focusedLayoutTabId(snapshot.layout)
+        if (
+          highlightedStates.length > 1 &&
+          focusedSlotTabId !== null &&
+          highlightedStates.some((state) => state.id === focusedSlotTabId)
+        ) {
+          return focusedSlotTabId
+        }
+        return highlightedStates[0]?.id ?? null
+      }
       const tabSnapshotFromState = (
         snapshot: CurrentWindowSnapshot,
         state: CurrentWindowTabState,
+        activeTabId: number | null = activeTabIdFromSnapshot(snapshot),
       ): NativeBrowserTabSnapshot => {
-        const active = state.highlighted === true
+        const highlighted = state.highlighted === true
+        const active = activeTabId !== null && state.id === activeTabId
         return {
           active,
           audible: state.audible === true,
@@ -1449,7 +1526,7 @@ function invokeNativeBrowserCurrentWindow(
           focused: active,
           frozen: state.frozen === true,
           groupId: typeof state.groupId === 'number' ? state.groupId : -1,
-          highlighted: active,
+          highlighted,
           id: browserTabIdFromState(state),
           index: snapshot.ids.indexOf(state.id),
           loading: state.loading === true,
@@ -1466,10 +1543,11 @@ function invokeNativeBrowserCurrentWindow(
       }
       const tabsSnapshot = (): NativeBrowserTabsSnapshot => {
         const snapshot = namespace.getCurrentWindowSnapshot()
+        const activeTabId = activeTabIdFromSnapshot(snapshot)
         return {
           groups: snapshot.groups.map((group) => groupSnapshot(snapshot, group)),
           surfaceTabs: [],
-          tabs: snapshot.states.map((state) => tabSnapshotFromState(snapshot, state)),
+          tabs: snapshot.states.map((state) => tabSnapshotFromState(snapshot, state, activeTabId)),
           windowId: snapshot.states.find((state) => typeof state.browserWindowId === 'number')?.browserWindowId ?? 0,
         }
       }
@@ -3205,9 +3283,6 @@ export const browserShell = {
   },
   chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_STEER_CHANNEL, request) as Promise<BrowserShellChatTurnSteerResponse>
-  },
-  chatPrewarm: (request: BrowserShellChatPrewarmRequest) => {
-    return ipcRenderer.invoke(CHAT_PREWARM_CHANNEL, request) as Promise<BrowserShellChatPrewarmResponse>
   },
   pickAgentProjectDirectory: () => {
     return ipcRenderer.invoke(CHAT_PICK_PROJECT_DIRECTORY_CHANNEL) as Promise<BrowserShellPickProjectDirectoryResponse>

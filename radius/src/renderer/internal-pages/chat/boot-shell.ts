@@ -276,7 +276,7 @@ function composerCardMarkup(presentationSeed?: BootRuntimePresentation | null, p
     + `style="min-height:${COMPOSER_BASE_HEIGHT_PX}px;max-height:${COMPOSER_MAX_HEIGHT_PX}px" `
     + `placeholder="${COMPOSER_PLACEHOLDER}" aria-label="Message" autocomplete="off" spellcheck="true"></textarea>`
     + `</div></div>`
-    + `<div class="overflow-visible transition-all duration-120 ease-in-out mt-1.5 max-h-10 opacity-100">`
+    + `<div class="overflow-visible transition-all duration-120 ease-in-out mt-1.5 opacity-100">`
     + `<div class="chat-input-toolbar flex items-center justify-between gap-3 px-0.5">`
     + `<div class="chat-input-toolbar-leading flex min-w-0 items-center gap-2">`
     + `<div class="-ml-1 shrink-0">`
@@ -418,7 +418,13 @@ function wireComposerTextarea(container: HTMLElement, initialComposerFocus: bool
     if (document.activeElement !== textarea) textarea.focus({ preventScroll: true })
     return document.activeElement === textarea
   })
-  onPrelaunchBootShellDismiss(unbindFocus)
+  onPrelaunchBootShellDismiss(() => {
+    // These listeners retain the boot textarea after its container is removed.
+    // Only retire this shell's handlers; pageFocus may already own the editor.
+    window.removeEventListener('focus', syncFocusHint)
+    window.removeEventListener('blur', syncFocusHint)
+    unbindFocus()
+  })
   if (initialComposerFocus) pageFocus.requestInitialComposerFocus()
   syncFocusHint()
 }
