@@ -17,6 +17,7 @@ import {
   type AgentRunEntry,
 } from '@inspector/chat-core'
 
+import { FileChangesSummaryCard } from '../ChatFileChangesSummary'
 import { SystemNoticeView } from '../../components/SystemNoticeView'
 import { UserMessage } from '../../UserMessage/UserMessage'
 import { CHAT_TURN_LAYOUT_PLAN_VERSION, getCachedChatTurnLayoutPlanFromSource, getCachedChatUserMessageHeight } from '../chatTurnDeterministicLayout'
@@ -3391,6 +3392,30 @@ describe('ChatScrollableTranscript assistant actions', () => {
 
     const shell = divider?.parentElement
     expect(shell?.className).toContain('py-4')
+  })
+
+  it('hides zero-change counts in the summary and individual rows while retaining one-sided counts', async () => {
+    const run = assistantRunWithPiEditFileList('run-1', 0, 2)
+    const image = { path: 'overview.png', additions: 0, deletions: 0 }
+    const onReviewFileChanges = vi.fn()
+    await act(async () => root.render(
+      <FileChangesSummaryCard run={run} files={[image]} onReviewFileChanges={onReviewFileChanges} />,
+    ))
+
+    expect(container.textContent).toContain('Edited 1 file')
+    expect(container.textContent).toContain(image.path)
+    expect(container.querySelector('.chat-diff-stat-values')).toBeNull()
+
+    const text = { path: 'notes.md', additions: 2, deletions: 0 }
+    await act(async () => root.render(
+      <FileChangesSummaryCard run={run} files={[image, text]} onReviewFileChanges={onReviewFileChanges} />,
+    ))
+
+    expect(container.querySelector('[aria-label="Review changes in overview.png"]')?.textContent).toBe(image.path)
+    expect(Array.from(
+      container.querySelectorAll('.chat-diff-stat-rolling-number'),
+      (element) => element.getAttribute('aria-label'),
+    )).toEqual(['2', '0', '2', '0'])
   })
 
   it('uses Pi edit details for file summary diff totals', async () => {

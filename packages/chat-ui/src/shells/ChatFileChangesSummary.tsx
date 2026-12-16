@@ -394,9 +394,10 @@ function pluralFiles(count: number): string {
 
 const FILE_CHANGE_SUMMARY_EXPAND_TRANSITION = { duration: 0.15, ease: 'easeOut' } as const
 
-const FileDeltaText: React.FC<{ additions?: number; deletions?: number }> = ({ additions = 0, deletions = 0 }) => (
-  <RollingDiffStats linesAdded={additions} linesRemoved={deletions} className="font-normal" />
-)
+const FileDeltaText: React.FC<{ additions?: number; deletions?: number }> = ({ additions = 0, deletions = 0 }) => {
+  if (additions === 0 && deletions === 0) return null
+  return <RollingDiffStats linesAdded={additions} linesRemoved={deletions} className="font-normal" />
+}
 
 export const FileChangesSummaryCard: React.FC<{
   run: AgentRunEntry
