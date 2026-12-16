@@ -516,6 +516,169 @@ test('a refresh whose save fails is reported and keeps the stored session', asyn
   assert.match(String((refreshFailures[0].error as Error).message), /ENOSPC/)
 })
 
+test('a refresh that succeeds after a newer sign-in finished does not replace it', async () => {
+  const refreshing = gate()
+  const loginJwt = makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-new-login' })
+  const harness = loadAuthModule({
+    initialState: { session: expiredSession(), pkce: null },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/refresh')) {
+        await refreshing.wait()
+        return jsonResponse(200, {
+          accessToken: makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-old-refreshed' }),
+          refreshToken: 'refresh-old-rotated',
+          user: { id: 'user_1', email: 'user@example.com' },
+        })
+      }
+      return jsonResponse(200, {
+        accessToken: loginJwt,
+        refreshToken: 'refresh-login',
+        user: { id: 'user_2', email: 'new@example.com' },
+      })
+    },
+  })
+
+  const staleRefresh = harness.auth.getSession()
+  await refreshing.reached
+  assert.equal((await harness.auth.passwordSignIn({ email: 'new@example.com', password: 'pw' })).success, true)
+  refreshing.open()
+
+  assert.equal((await staleRefresh).sessionId, 'sid-new-login')
+  assert.equal(harness.getState()?.session?.sessionId, 'sid-new-login')
+  assert.equal(harness.saveCount.value, 1)
+})
+
+test('a rejected refresh that lands while a newer sign-in is still saving cannot clear it', async () => {
+  const refreshing = gate()
+  const saving = gate()
+  const loginJwt = makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-new-login' })
+  const harness = loadAuthModule({
+    initialState: { session: expiredSession(), pkce: null },
+    saveHook: () => saving.wait(),
+    fetchImpl: async (url) => {
+      if (url.endsWith('/refresh')) {
+        await refreshing.wait()
+        return jsonResponse(401, { error: 'invalid refresh token' })
+      }
+      return jsonResponse(200, {
+        accessToken: loginJwt,
+        refreshToken: 'refresh-login',
+        user: { id: 'user_2', email: 'new@example.com' },
+      })
+    },
+  })
+
+  const staleRefresh = harness.auth.getSession()
+  await refreshing.reached
+  const signIn = harness.auth.passwordSignIn({ email: 'new@example.com', password: 'pw' })
+  await saving.reached
+
+  // The 401 arrives before the sign-in has been written. Its clear has to
+  // wait for that write and then stand down.
+  refreshing.open()
+  await settle()
+  saving.open()
+
+  assert.equal((await signIn).success, true)
+  assert.equal((await staleRefresh).sessionId, 'sid-new-login')
+  assert.equal(harness.getState()?.session?.sessionId, 'sid-new-login')
+  assert.equal(harness.clearCount.value, 0)
+})
+
+test('an old refresh that settles does not detach the refresh that replaced it', async () => {
+  const oldRefresh = gate()
+  const newRefresh = gate()
+  const refreshTokensSent: string[] = []
+  // The sign-in hands back a token that is already expired, so the session it
+  // stores needs a refresh of its own while the old one is still out.
+  const expiredLoginJwt = makeJwt({ exp: Math.floor((Date.now() - 60_000) / 1000), sid: 'sid-new-login' })
+  const harness = loadAuthModule({
+    initialState: { session: expiredSession(), pkce: null },
+    fetchImpl: async (url, init) => {
+      if (!url.endsWith('/refresh')) {
+        return jsonResponse(200, {
+          accessToken: expiredLoginJwt,
+          refreshToken: 'refresh-login',
+          user: { id: 'user_2', email: 'new@example.com' },
+        })
+      }
+      const { refreshToken } = JSON.parse(init.body) as { refreshToken: string }
+      refreshTokensSent.push(refreshToken)
+      if (refreshToken === 'refresh-old') {
+        await oldRefresh.wait()
+        return jsonResponse(401, { error: 'invalid refresh token' })
+      }
+      await newRefresh.wait()
+      return jsonResponse(200, {
+        accessToken: makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-new-login-refreshed' }),
+        refreshToken: 'refresh-login-rotated',
+        user: { id: 'user_2', email: 'new@example.com' },
+      })
+    },
+  })
+
+  const first = harness.auth.getSession()
+  await oldRefresh.reached
+  assert.equal((await harness.auth.passwordSignIn({ email: 'new@example.com', password: 'pw' })).success, true)
+  const second = harness.auth.getSession()
+  await newRefresh.reached
+
+  oldRefresh.open()
+  await first
+  // The newer refresh is still out. A caller now must join it, not send the
+  // same refresh token a second time.
+  const third = harness.auth.getSession()
+  await settle()
+  newRefresh.open()
+
+  assert.equal((await second).sessionId, 'sid-new-login-refreshed')
+  assert.equal((await third).sessionId, 'sid-new-login-refreshed')
+  assert.deepEqual(refreshTokensSent, ['refresh-old', 'refresh-login'])
+  assert.equal(harness.getState()?.session?.refreshToken, 'refresh-login-rotated')
+})
+
+test('a failed store write does not block the sign-out and sign-in that follow', async () => {
+  let saves = 0
+  const loginJwt = makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-new-login' })
+  const harness = loadAuthModule({
+    initialState: { session: expiredSession(), pkce: null },
+    saveHook: async () => {
+      saves += 1
+      if (saves === 1) throw new Error('ENOSPC: no space left on device')
+    },
+    fetchImpl: async () => jsonResponse(200, {
+      accessToken: loginJwt,
+      refreshToken: 'refresh-login',
+      user: { id: 'user_2', email: 'new@example.com' },
+    }),
+  })
+
+  assert.equal((await harness.auth.passwordSignIn({ email: 'new@example.com', password: 'pw' })).success, false)
+  await harness.auth.clearSession()
+  assert.equal(harness.getState(), null)
+  assert.equal((await harness.auth.passwordSignIn({ email: 'new@example.com', password: 'pw' })).success, true)
+  assert.equal(harness.getState()?.session?.sessionId, 'sid-new-login')
+})
+
+test('callers that ask together share one failed refresh', async () => {
+  let refreshRequests = 0
+  const harness = loadAuthModule({
+    initialState: { session: expiredSession(), pkce: null },
+    fetchImpl: async () => {
+      refreshRequests += 1
+      throw new Error('net::ERR_NETWORK_CHANGED')
+    },
+  })
+
+  const sessions = await Promise.all(Array.from({ length: 5 }, () => harness.auth.getSession()))
+
+  assert.equal(refreshRequests, 1)
+  assert.equal(harness.reported.filter((report) => report.context.scope === 'workos-auth:refresh-failed').length, 1)
+  // A transport failure keeps the user signed in on the stored session.
+  assert.deepEqual(sessions.map((session) => session.sessionId), Array(5).fill('sid-old'))
+  assert.equal(harness.getState()?.session?.refreshToken, 'refresh-old')
+})
+
 test('with the real store, a getSession during sign-out cannot bring the session back', async (t) => {
   const userData = mkdtempSync(join(tmpdir(), 'radius-workos-auth-'))
   t.after(() => rmSync(userData, { recursive: true, force: true }))

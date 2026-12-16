@@ -147,17 +147,31 @@ function noteStoredSessionReplaced(): void {
   inflightRefresh = null
 }
 
+type StoredSessionSnapshot = {
+  session: WorkOSAuthStoreSchema['session']
+  generation: number
+}
+
+let inflightSessionSnapshot: Promise<StoredSessionSnapshot> | null = null
+
 // Reads the stored session together with its generation. It runs on the
 // mutation queue, so it waits for any save or clear already under way and the
 // two values always describe the same stored state.
-function readSessionSnapshot(): Promise<{
-  session: WorkOSAuthStoreSchema['session']
-  generation: number
-}> {
-  return enqueueStoreMutation(async () => {
-    const { session } = await loadWorkOSAuthStore()
-    return { session, generation: sessionGeneration }
-  })
+//
+// Callers that ask while a read is pending share it. They then continue
+// together, so the first one starts the refresh and the rest join it before
+// that refresh can fail, instead of each retrying after it does.
+function readSessionSnapshot(): Promise<StoredSessionSnapshot> {
+  if (!inflightSessionSnapshot) {
+    const read = enqueueStoreMutation(async () => {
+      const { session } = await loadWorkOSAuthStore()
+      return { session, generation: sessionGeneration }
+    }).finally(() => {
+      if (inflightSessionSnapshot === read) inflightSessionSnapshot = null
+    })
+    inflightSessionSnapshot = read
+  }
+  return inflightSessionSnapshot
 }
 
 function emptyWorkOSAuthStore(): WorkOSAuthStoreSchema {
@@ -981,7 +995,7 @@ export async function getSession(options: { rejectIfUnavailable?: boolean } = {}
   // Refreshing that one would bring a signed-out session back or overwrite
   // the new sign-in. Read again behind any write under way, and refresh only
   // the session that is really stored, with the generation that belongs to it.
-  let snapshot: Awaited<ReturnType<typeof readSessionSnapshot>>
+  let snapshot: StoredSessionSnapshot
   try {
     snapshot = await readSessionSnapshot()
   } catch (error) {
