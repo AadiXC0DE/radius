@@ -87,6 +87,7 @@ export default {
     'packages/chat-core/src/__tests__/chat-turn-render-manifest.test.ts',
     'packages/chat-core/src/__tests__/canonical-radius-events.test.ts',
     'packages/chat-core/src/__tests__/plan-step-status.test.ts',
+    'packages/chat-core/src/__tests__/shell-command-summary.test.ts',
     'packages/chat-ui/src/shells/__tests__/chatTurnDeterministicLayout.test.ts',
     'packages/chat-ui/src/shells/__tests__/chatTurnSteeringPresentation.test.ts',
     'packages/chat-ui/src/markdown/__tests__/normalizeCodeFences.test.ts',
