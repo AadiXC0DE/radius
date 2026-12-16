@@ -136,9 +136,10 @@ function compactModelLabel(label: string): string {
 function isModelSelectorShortcut(event: KeyboardEvent): boolean {
   return !event.defaultPrevented
     && !event.isComposing
-    && event.metaKey
+    // Same platform choice as the hint: ⌘P on Mac keyboards, Ctrl+P elsewhere.
+    && event.metaKey === MODEL_SELECTOR_MAC_KEYBOARD
+    && event.ctrlKey === !MODEL_SELECTOR_MAC_KEYBOARD
     && !event.altKey
-    && !event.ctrlKey
     && !event.shiftKey
     && (event.code === 'KeyP' || event.key.toLowerCase() === 'p')
 }
