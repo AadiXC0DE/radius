@@ -73,11 +73,12 @@ function harness({ count = 5, cancelled = false, focusedProfileId = 'default' } 
     getHarnessSetupLaneCredentialSnapshots: () => credentials(),
     NATIVE_PANE_DEFINITIONS: [{ sectionId: 'profiles', toolbarLabel: 'Profiles', toolbarIcon: 'person' }],
     NATIVE_TOOLBAR_SECTION_ORDER: ['profiles'], SETTINGS_SECTION_LABELS: { profiles: 'Profiles' },
-    getProfileRegistry: () => ({ listProfiles: () => profiles, getDefaultProfileId: () => 'default' }),
+    getProfileRegistry: () => ({ listProfiles: () => profiles, getDefaultProfileId: () => 'default', getProfile: id => profiles.find(p => p.id === id) }),
+    siteSearchStore: () => ({ space: null, sites: [] }), builtInSites: [], siteKeywords: () => [], resolveBrowserShellAssetPath: path => path,
     getSpaceRegistry: () => ({ list: () => profiles.map(p => ({ id: `space-${p.id}`, profileId: p.id, name: p.name })) }),
     resolveProfileColor: () => ({ hex: '#000000', id: 'blue' }), PROFILE_COLOR_PALETTE: [],
     infoRow: (id, label, rest) => ({ id, label, ...rest }),
-    generalDownloadSession: () => ({ getDownloadPrefs: () => ({}) }), buildGeneralSettingsRows: () => [],
+    generalDownloadSession: () => ({ getDownloadPrefs: () => ({}), storagePath: '/synthetic/profile' }), buildGeneralSettingsRows: () => [],
     arrangeNativeSettingsPanes() {}, buildSavedDataPane: id => ({ id }), getSavedDataLibrarySnapshot: () => ({}),
     arrangeSettingsImports() {}, getSettingsImportFlow: () => ({}), buildSettingsImportPane: () => ({}),
     removeUnavailableSettingsPanes: (_panes, selected) => selected,
@@ -301,7 +302,7 @@ test('current credential rejection clears cached protection and later direct ref
   h.setCredentials(() => credentials.promise)
   await h.importProfiles(); await h.fire()
   credentials.reject(new Error('Current credential read')); await tick()
-  assert.deepEqual(h.errors, ['bridge-unavailable']); assert.equal(h.updates.length, 0)
+  assert.deepEqual(h.errors.map(e => Array.isArray(e) ? e[0] : e), ['[settings] Failed to refresh the native settings window:', 'bridge-unavailable']); assert.equal(h.updates.length, 0)
   h.setCredentials(async () => ({})); h.setProbe(() => auth.promise)
   h.refreshDirect(); await tick()
   assert.equal(h.updates.length, 0, 'No pending cached publication: full refresh still waits for auth')
@@ -314,7 +315,7 @@ test('failed owner releases protection before an unavailable callback can start 
   h.setOnUnavailable(() => { h.setCredentials(async () => ({})); h.refreshDirect() })
   await h.importProfiles(); await h.fire()
   credentials.reject(new Error('Current credential read')); await tick()
-  assert.deepEqual(h.errors, ['bridge-unavailable']); assert.equal(h.updates.length, 0)
+  assert.deepEqual(h.errors.map(e => Array.isArray(e) ? e[0] : e), ['[settings] Failed to refresh the native settings window:', 'bridge-unavailable']); assert.equal(h.updates.length, 0)
   auth.resolve(connected); await tick(); assert.equal(h.updates.length, 1)
 })
 

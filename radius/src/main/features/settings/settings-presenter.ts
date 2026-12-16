@@ -97,8 +97,10 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
         return
       }
       void this.refreshHarnessAuthAfterUpdate(this.latestOptions, generation)
-    } catch {
-      if (generation === this.snapshotGeneration) this.deps.onBridgeUnavailable?.()
+    } catch (error) {
+      if (generation !== this.snapshotGeneration) return
+      console.warn('[settings] Failed to open the native settings window:', error)
+      this.deps.onBridgeUnavailable?.()
     }
   }
 
@@ -139,10 +141,13 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
       if (harnessAuthMode === 'cached') {
         void this.refreshHarnessAuthAfterUpdate(this.latestOptions, generation)
       }
-    } catch {
+    } catch (error) {
       // An obsolete/closed request failing must not tear down the newer presenter.
       if (this.pendingCachedRefreshGeneration === generation) this.pendingCachedRefreshGeneration = undefined
-      if (generation === this.snapshotGeneration) this.deps.onBridgeUnavailable?.()
+      if (generation === this.snapshotGeneration) {
+        console.warn('[settings] Failed to refresh the native settings window:', error)
+        this.deps.onBridgeUnavailable?.()
+      }
     } finally {
       if (this.pendingCachedRefreshGeneration === generation) this.pendingCachedRefreshGeneration = undefined
     }
