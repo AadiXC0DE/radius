@@ -127,6 +127,9 @@ export function isWorkOSAuthSavedSignInUnreadable(): boolean {
 }
 
 let inflightRefresh: Promise<BrowserShellWorkOSAuthSession> | null = null
+// Counts completed changes to the stored session: a sign-in, a refresh, or a
+// sign-out. A refresh remembers the count it started from, and its result is
+// dropped if the count has moved by the time it comes back.
 let sessionGeneration = 0
 let storeMutationQueue: Promise<void> = Promise.resolve()
 
@@ -134,6 +137,27 @@ function enqueueStoreMutation<T>(operation: () => Promise<T>): Promise<T> {
   const run = storeMutationQueue.then(operation)
   storeMutationQueue = run.then(() => undefined, () => undefined)
   return run
+}
+
+// Call only after the save or clear has finished. Counting earlier would let a
+// failed write look like a newer session, and would let a read that still sees
+// the old session pair it with the new count.
+function noteStoredSessionReplaced(): void {
+  sessionGeneration += 1
+  inflightRefresh = null
+}
+
+// Reads the stored session together with its generation. It runs on the
+// mutation queue, so it waits for any save or clear already under way and the
+// two values always describe the same stored state.
+function readSessionSnapshot(): Promise<{
+  session: WorkOSAuthStoreSchema['session']
+  generation: number
+}> {
+  return enqueueStoreMutation(async () => {
+    const { session } = await loadWorkOSAuthStore()
+    return { session, generation: sessionGeneration }
+  })
 }
 
 function emptyWorkOSAuthStore(): WorkOSAuthStoreSchema {
@@ -216,6 +240,7 @@ function scheduleStoreReadRetry(): void {
 
 async function updateWorkOSAuthStore(
   updater: (current: WorkOSAuthStoreSchema) => WorkOSAuthStoreSchema | null,
+  onSaved?: () => void,
 ): Promise<WorkOSAuthStoreSchema> {
   return await enqueueStoreMutation(async () => {
     const startedAt = Date.now()
@@ -234,6 +259,7 @@ async function updateWorkOSAuthStore(
         nextPkceProvider: next.pkce?.provider,
       })
       await workOSAuthStore.save(next)
+      onSaved?.()
       authDebug('store:update:complete', {
         elapsedMs: Date.now() - startedAt,
         hasSession: Boolean(next.session),
@@ -450,16 +476,12 @@ async function persistTokenResponse(
       skippedStaleRefresh = true
       return null
     }
-    sessionGeneration += 1
-    if (options.expectedGeneration === undefined) {
-      inflightRefresh = null
-    }
     return {
       ...current,
       session,
       pkce: null,
     }
-  })
+  }, noteStoredSessionReplaced)
   if (skippedStaleRefresh) {
     return toPublicSession(stored.session)
   }
@@ -933,20 +955,7 @@ export async function getSession(options: { rejectIfUnavailable?: boolean } = {}
   try {
     session = (await loadWorkOSAuthStore()).session
   } catch (error) {
-    if (error instanceof SecureJsonStoreTransientCryptoError) {
-      // Diagnostic consumers must distinguish a failed read from a sign-out.
-      if (options.rejectIfUnavailable) throw error
-      // The keychain was too slow or too unhealthy to decrypt the stored
-      // session (Sentry: workos-auth:store-read-timeout /
-      // workos-auth:store-decrypt-blocked, reported by the store hook).
-      // Answer "signed out" for THIS call only — nothing is cached or
-      // cleared, so a later getSession() retries the decrypt and recovers
-      // the session without the user re-authenticating. The flag lets the
-      // sign-in screen say what happened instead of asking for credentials.
-      authDebug('session:get', { authenticated: false, storeReadTransientFailure: true })
-      return { ...toPublicSession(null), savedSignInUnreadable: true }
-    }
-    throw error
+    return sessionForUnreadableStore(error, options)
   }
   if (!session?.accessToken) {
     authDebug('session:get', { authenticated: false })
@@ -955,7 +964,7 @@ export async function getSession(options: { rejectIfUnavailable?: boolean } = {}
   assertStoredSession(session)
 
   const expiresAt = session.expiresAt
-  const tokenExpired = Date.now() > expiresAt - TOKEN_REFRESH_BUFFER_MS
+  const tokenExpired = isSessionTokenExpired(session)
   authDebug('session:get', {
     authenticated: true,
     sessionId: session.sessionId,
@@ -965,15 +974,37 @@ export async function getSession(options: { rejectIfUnavailable?: boolean } = {}
   if (!tokenExpired) {
     return toPublicSession(session)
   }
+  if (inflightRefresh) return inflightRefresh
+
+  // The read above does not wait for a sign-in or sign-out that is still
+  // writing, so the session it returned may be about to be replaced.
+  // Refreshing that one would bring a signed-out session back or overwrite
+  // the new sign-in. Read again behind any write under way, and refresh only
+  // the session that is really stored, with the generation that belongs to it.
+  let snapshot: Awaited<ReturnType<typeof readSessionSnapshot>>
+  try {
+    snapshot = await readSessionSnapshot()
+  } catch (error) {
+    return sessionForUnreadableStore(error, options)
+  }
+  const current = snapshot.session
+  if (!current?.accessToken) {
+    authDebug('session:get', { authenticated: false, replacedDuringRead: true })
+    return toPublicSession(null)
+  }
+  assertStoredSession(current)
+  if (!isSessionTokenExpired(current)) {
+    return toPublicSession(current)
+  }
 
   // Failure handling lives INSIDE the shared inflight promise (which therefore
   // never rejects) so that concurrent getSession() callers awaiting the same
   // refresh produce exactly one warn / Sentry event / clearSession per logical
   // failure, not one per awaiter.
   if (!inflightRefresh) {
-    const refreshGeneration = sessionGeneration
-    const refreshPromise = refreshSession(session, refreshGeneration)
-      .catch((error) => handleRefreshFailure(session, error, refreshGeneration))
+    const refreshGeneration = snapshot.generation
+    const refreshPromise = refreshSession(current, refreshGeneration)
+      .catch((error) => handleRefreshFailure(current, error, refreshGeneration))
       .finally(() => {
         if (inflightRefresh === refreshPromise) {
           inflightRefresh = null
@@ -982,6 +1013,28 @@ export async function getSession(options: { rejectIfUnavailable?: boolean } = {}
     inflightRefresh = refreshPromise
   }
   return inflightRefresh
+}
+
+function isSessionTokenExpired(session: StoredWorkOSAuthSession): boolean {
+  return Date.now() > session.expiresAt - TOKEN_REFRESH_BUFFER_MS
+}
+
+function sessionForUnreadableStore(
+  error: unknown,
+  options: { rejectIfUnavailable?: boolean },
+): BrowserShellWorkOSAuthSession {
+  if (!(error instanceof SecureJsonStoreTransientCryptoError)) throw error
+  // Diagnostic consumers must distinguish a failed read from a sign-out.
+  if (options.rejectIfUnavailable) throw error
+  // The keychain was too slow or too unhealthy to decrypt the stored
+  // session (Sentry: workos-auth:store-read-timeout /
+  // workos-auth:store-decrypt-blocked, reported by the store hook).
+  // Answer "signed out" for THIS call only — nothing is cached or
+  // cleared, so a later getSession() retries the decrypt and recovers
+  // the session without the user re-authenticating. The flag lets the
+  // sign-in screen say what happened instead of asking for credentials.
+  authDebug('session:get', { authenticated: false, storeReadTransientFailure: true })
+  return { ...toPublicSession(null), savedSignInUnreadable: true }
 }
 
 async function readCurrentPublicSession(): Promise<BrowserShellWorkOSAuthSession> {
@@ -1155,10 +1208,9 @@ async function clearStoredSession(expectedGeneration?: number): Promise<boolean>
     if (expectedGeneration !== undefined && expectedGeneration !== sessionGeneration) {
       return false
     }
-    sessionGeneration += 1
-    inflightRefresh = null
     authDebug('session:clear')
     await workOSAuthStore.clear()
+    noteStoredSessionReplaced()
     return true
   })
 }

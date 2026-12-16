@@ -48,6 +48,7 @@ function loadAuthModule(options: {
   initialState?: StoredState | null
   loadHook?: (attempt: number, current: StoredState | null) => Promise<StoredState | null>
   saveHook?: (next: StoredState) => Promise<void>
+  clearHook?: () => Promise<void>
   fetchImpl?: (url: string, init: { body: string }) => Promise<{
     ok: boolean
     status: number
@@ -59,6 +60,7 @@ function loadAuthModule(options: {
   let loadAttempt = 0
   const saveCount = { value: 0 }
   const clearCount = { value: 0 }
+  const reported: { error: unknown; context: Record<string, unknown> }[] = []
 
   const { code } = transformSync(
     readFileSync(new URL('../../src/main/lib/workos-auth/auth.ts', import.meta.url), 'utf8'),
@@ -104,7 +106,11 @@ function loadAuthModule(options: {
     './callback-url': {},
     './protocol': { WORKOS_AUTH_REDIRECT_URI: 'radius://auth/callback' },
     './debug': { workOSAuthDebug: () => {} },
-    '../observability/sentry-platform': { captureMainException: () => {} },
+    '../observability/sentry-platform': {
+      captureMainException: (error: unknown, context: Record<string, unknown> = {}) => {
+        reported.push({ error, context })
+      },
+    },
     '../storage/secure-json-store-errors': { SecureJsonStoreTransientCryptoError },
     '../storage/secure-json-store': {
       SecureJsonStore: class {
@@ -122,8 +128,13 @@ function loadAuthModule(options: {
           }
           state = structuredClone(next)
         }
+        // Like the real store, a read keeps returning the old state until the
+        // write has finished.
         async clear() {
           clearCount.value += 1
+          if (options.clearHook) {
+            await options.clearHook()
+          }
           state = null
         }
       },
@@ -148,50 +159,89 @@ function loadAuthModule(options: {
     getState: () => (state ? structuredClone(state) : null),
     saveCount,
     clearCount,
+    reported,
   }
 }
 
-test('getAccessToken returns null cleanly when SecureJsonStore throws transient crypto errors', async () => {
-  let mode: 'fail-initial' | 'fail-post-refresh' = 'fail-initial'
-  const freshExpSec = Math.floor((Date.now() + 300_000) / 1000)
-  const freshJwt = makeJwt({ exp: freshExpSec, sid: 'sid-fresh' })
-  const expiredSession = {
-    accessToken: makeJwt({ exp: Math.floor((Date.now() - 60_000) / 1000), sid: 'sid-old' }),
+function expiredSession(sid = 'sid-old') {
+  return {
+    accessToken: makeJwt({ exp: Math.floor((Date.now() - 60_000) / 1000), sid }),
     refreshToken: 'refresh-old',
     user: { id: 'user_1', email: 'user@example.com' },
-    sessionId: 'sid-old',
+    sessionId: sid,
     expiresAt: Date.now() - 60_000,
   }
+}
 
+function jsonResponse(status: number, body: unknown) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => 'application/json' },
+    text: async () => JSON.stringify(body),
+  }
+}
+
+/** A promise the test settles by hand, to hold a store write or a request open. */
+function gate() {
+  let open!: () => void
+  let markReached!: () => void
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  const reached = new Promise<void>((resolve) => {
+    markReached = resolve
+  })
+  return {
+    /** Resolves once something is waiting at the gate. */
+    reached,
+    open,
+    async wait() {
+      markReached()
+      await opened
+    },
+  }
+}
+
+/** Lets already-queued promise callbacks and store reads run. */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 20))
+}
+
+test('getAccessToken returns null when the first read of the store fails transiently', async () => {
   const harness = loadAuthModule({
-    initialState: { session: expiredSession, pkce: null },
-    loadHook: async (attempt, current) => {
-      if (mode === 'fail-initial') {
-        throw new SecureJsonStoreTransientCryptoError('Keychain timeout on initial read')
-      }
-      // Attempt 1 (initial getAccessToken) and Attempt 2 (getSession) and Attempt 3 (persist update) succeed;
-      // Attempt 4 (getAccessToken post-refresh re-read) hits a transient keychain error.
-      if (attempt >= 4) {
+    initialState: { session: expiredSession(), pkce: null },
+    loadHook: async () => {
+      throw new SecureJsonStoreTransientCryptoError('Keychain timeout on initial read')
+    },
+  })
+
+  assert.equal(await harness.auth.getAccessToken(), null)
+  assert.equal(harness.saveCount.value, 0)
+})
+
+test('getAccessToken returns null when the read after a saved refresh fails transiently', async () => {
+  const freshJwt = makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-fresh' })
+  const harness = loadAuthModule({
+    initialState: { session: expiredSession(), pkce: null },
+    // Every read works until the refreshed tokens are stored; the read that
+    // follows hits a locked keychain.
+    loadHook: async (_attempt, current) => {
+      if (current?.session?.refreshToken === 'refresh-new') {
         throw new SecureJsonStoreTransientCryptoError('Keychain locked after refresh')
       }
       return current
     },
-    fetchImpl: async () => ({
-      ok: true,
-      status: 200,
-      headers: { get: () => 'application/json' },
-      text: async () => JSON.stringify({
-        accessToken: freshJwt,
-        refreshToken: 'refresh-new',
-        user: { id: 'user_1', email: 'user@example.com' },
-      }),
+    fetchImpl: async () => jsonResponse(200, {
+      accessToken: freshJwt,
+      refreshToken: 'refresh-new',
+      user: { id: 'user_1', email: 'user@example.com' },
     }),
   })
 
   assert.equal(await harness.auth.getAccessToken(), null)
-
-  mode = 'fail-post-refresh'
-  assert.equal(await harness.auth.getAccessToken(), null)
+  assert.equal(harness.saveCount.value, 1)
+  assert.equal(harness.getState()?.session?.refreshToken, 'refresh-new')
 })
 
 test('clearSession prevents an in-flight refresh from resurrecting a signed-out session', async () => {
@@ -351,4 +401,112 @@ test('concurrent updateWorkOSAuthStore calls serialize without overwriting the s
   const finalState = harness.getState()
   assert.equal(finalState?.session?.sessionId, 'sid-concurrent')
   assert.equal(finalState?.pkce?.provider, 'GoogleOAuth')
+})
+
+test('a getSession that starts while sign-out is still clearing cannot bring the session back', async () => {
+  const clearing = gate()
+  let refreshRequests = 0
+  const harness = loadAuthModule({
+    initialState: { session: expiredSession(), pkce: null },
+    clearHook: () => clearing.wait(),
+    fetchImpl: async () => {
+      refreshRequests += 1
+      return jsonResponse(200, {
+        accessToken: makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-resurrected' }),
+        refreshToken: 'refresh-new',
+        user: { id: 'user_1', email: 'user@example.com' },
+      })
+    },
+  })
+
+  const signOut = harness.auth.clearSession()
+  await clearing.reached
+
+  // The store still returns the old, expired session here.
+  const sessionDuringSignOut = harness.auth.getSession()
+  await settle()
+  clearing.open()
+  await signOut
+
+  assert.equal((await sessionDuringSignOut).authenticated, false)
+  assert.equal(refreshRequests, 0)
+  assert.equal(harness.getState(), null)
+  assert.equal(harness.saveCount.value, 0)
+})
+
+for (const refreshStatus of [200, 401]) {
+  test(`a getSession that starts while a new sign-in is still saving cannot replace it (old refresh would answer ${refreshStatus})`, async () => {
+    const saving = gate()
+    let refreshRequests = 0
+    let saves = 0
+    const loginJwt = makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-new-login' })
+    const harness = loadAuthModule({
+      initialState: { session: expiredSession(), pkce: null },
+      saveHook: async () => {
+        saves += 1
+        if (saves === 1) await saving.wait()
+      },
+      fetchImpl: async (url) => {
+        if (url.endsWith('/refresh')) {
+          refreshRequests += 1
+          return refreshStatus === 200
+            ? jsonResponse(200, {
+                accessToken: makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-old-refreshed' }),
+                refreshToken: 'refresh-old-rotated',
+                user: { id: 'user_1', email: 'user@example.com' },
+              })
+            : jsonResponse(401, { error: 'invalid refresh token' })
+        }
+        return jsonResponse(200, {
+          accessToken: loginJwt,
+          refreshToken: 'refresh-login',
+          user: { id: 'user_2', email: 'new@example.com' },
+        })
+      },
+    })
+
+    const signIn = harness.auth.passwordSignIn({ email: 'new@example.com', password: 'secret-password' })
+    await saving.reached
+
+    // The store still returns the previous account's expired session here.
+    const sessionDuringSignIn = harness.auth.getSession()
+    await settle()
+    saving.open()
+
+    assert.equal((await signIn).success, true)
+    const seen = await sessionDuringSignIn
+    assert.equal(seen.authenticated, true)
+    assert.equal(seen.sessionId, 'sid-new-login')
+    assert.equal(refreshRequests, 0)
+    assert.equal(harness.getState()?.session?.sessionId, 'sid-new-login')
+    assert.equal(harness.clearCount.value, 0)
+  })
+}
+
+test('a refresh whose save fails is reported and keeps the stored session', async () => {
+  const stored = expiredSession()
+  const harness = loadAuthModule({
+    initialState: { session: stored, pkce: null },
+    saveHook: async () => {
+      throw new Error('ENOSPC: no space left on device')
+    },
+    fetchImpl: async () => jsonResponse(200, {
+      accessToken: makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-fresh' }),
+      refreshToken: 'refresh-new',
+      user: { id: 'user_1', email: 'user@example.com' },
+    }),
+  })
+
+  const session = await harness.auth.getSession()
+
+  // The write failed, so nothing newer exists: this is a failed refresh, not
+  // a refresh that lost to a newer session.
+  assert.equal(session.authenticated, true)
+  assert.equal(session.sessionId, 'sid-old')
+  assert.equal(harness.getState()?.session?.refreshToken, 'refresh-old')
+  const refreshFailures = harness.reported.filter((report) => report.context.scope === 'workos-auth:refresh-failed')
+  assert.equal(refreshFailures.length, 1)
+  assert.equal(refreshFailures[0].context.transient, true)
+  assert.equal(refreshFailures[0].context.sessionCleared, false)
+  assert.match(String((refreshFailures[0].error as Error).message), /ENOSPC/)
 })
