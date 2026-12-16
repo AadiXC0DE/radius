@@ -62,9 +62,9 @@ let passiveNativeUpdatePromptFocusListenerRegistered = false
 const dismissedNativeUpdatePrompts = new Set<string>()
 // Update checks report the install to Release Kit, so the telemetry switch
 // turns them off along with Sentry and product analytics.
-// Release Kit only publishes macOS update feeds for Radius so far. Elsewhere
-// the SDK rejects the product config, so keep the updater off entirely.
-const updatesSupportedOnPlatform = process.platform === 'darwin'
+// The Release Kit product declares macOS and Windows feeds. Elsewhere the SDK
+// rejects the product config, so keep the updater off entirely.
+const updatesSupportedOnPlatform = process.platform === 'darwin' || process.platform === 'win32'
 const buildMetadata = telemetryDisabled() || !updatesSupportedOnPlatform
   ? { ...getRadiusBrowserBuildMetadata(), updateChecksEnabled: false }
   : getRadiusBrowserBuildMetadata()
