@@ -857,6 +857,16 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           ) : (
             <AuthForm
               busy={checking}
+              // Signing in reads and writes the same store, so it can fail
+              // for the same reason. Keep the restart one click away.
+              description={session.savedSignInUnreadable ? (
+                <>
+                  Signing in may not work until Radius restarts.{' '}
+                  <button className="radius-auth-gate__recovery-link" onClick={() => setSignInInstead(false)} type="button">
+                    Back to restart
+                  </button>
+                </>
+              ) : null}
               error={error}
               onAuthenticated={rendererAuthSessionStore.acceptSession}
               onClearError={rendererAuthSessionStore.clearError}
