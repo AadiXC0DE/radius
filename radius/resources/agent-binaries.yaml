@@ -185,7 +185,21 @@ agents:
         package: "@anthropic-ai/claude-agent-sdk-win32-arm64"
         slug: win32-arm64
         binaryPath: claude.exe
+        download:
+          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.330.tgz
+          integrity: sha512-6jscch7vk/XBSn7mm1i6zwTeiz05q98nKrQ3HdTavQEDGvXycMcB/QxIdMrs3vrdNEjWuoxwrL1qlT1lOyAWLg==
+          executablePath: package/claude.exe
+          windowsSigner: "Anthropic, PBC"
+          fileIntegrities:
+            package/claude.exe: sha512-8Y4DFH7CbdHsqTOpijiMzmnoAZXL9Wtg/EEoRrNZG9D/s0LxA+uOyjMKNAKHoUo62DZ0GtKq802+ssfKR0odNw==
       win32-x64:
         package: "@anthropic-ai/claude-agent-sdk-win32-x64"
         slug: win32-x64
         binaryPath: claude.exe
+        download:
+          url: https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.330.tgz
+          integrity: sha512-ooThWbUXlXKTDgj2VgWBXQ/6vSOTaAbBDWPvvCGNHi20haoSkw4uPX9gczkX+HJuVTslvvLiYIfe8zleVPzi7A==
+          executablePath: package/claude.exe
+          windowsSigner: "Anthropic, PBC"
+          fileIntegrities:
+            package/claude.exe: sha512-MU9h8KGrtIcLl/Og72D8N42EnLwVtx0AmhaW6Ke9XSDQWBzJtBjLhyhta796kIzuQIKFP6Ju1OVER4/Hlds2/A==
