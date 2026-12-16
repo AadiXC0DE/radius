@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
+import { SecureJsonStore, type SecureJsonStoreRuntime } from '../../src/main/lib/storage/secure-json-store'
 import { SecureJsonStoreTransientCryptoError } from '../../src/main/lib/storage/secure-json-store-errors'
 import type {
   BrowserShellWorkOSAuthPasswordResult,
@@ -49,6 +52,8 @@ function loadAuthModule(options: {
   loadHook?: (attempt: number, current: StoredState | null) => Promise<StoredState | null>
   saveHook?: (next: StoredState) => Promise<void>
   clearHook?: () => Promise<void>
+  /** Replaces the in-memory store double, e.g. with the real SecureJsonStore. */
+  storeModule?: { SecureJsonStore: unknown }
   fetchImpl?: (url: string, init: { body: string }) => Promise<{
     ok: boolean
     status: number
@@ -112,7 +117,7 @@ function loadAuthModule(options: {
       },
     },
     '../storage/secure-json-store-errors': { SecureJsonStoreTransientCryptoError },
-    '../storage/secure-json-store': {
+    '../storage/secure-json-store': options.storeModule ?? {
       SecureJsonStore: class {
         async load() {
           loadAttempt += 1
@@ -509,4 +514,75 @@ test('a refresh whose save fails is reported and keeps the stored session', asyn
   assert.equal(refreshFailures[0].context.transient, true)
   assert.equal(refreshFailures[0].context.sessionCleared, false)
   assert.match(String((refreshFailures[0].error as Error).message), /ENOSPC/)
+})
+
+test('with the real store, a getSession during sign-out cannot bring the session back', async (t) => {
+  const userData = mkdtempSync(join(tmpdir(), 'radius-workos-auth-'))
+  t.after(() => rmSync(userData, { recursive: true, force: true }))
+  const storePath = join(userData, 'workos-auth-session.json')
+
+  // The real store answers reads from its cache until a clear has unlinked
+  // the file. Holding the app "not ready" parks the clear before the unlink.
+  let appReady = true
+  const clearing = gate()
+  const runtime: SecureJsonStoreRuntime = {
+    app: {
+      getPath: () => userData,
+      isPackaged: false,
+      isReady: () => appReady,
+      whenReady: async () => {
+        await clearing.wait()
+        return undefined
+      },
+    },
+    safeStorage: {
+      isAsyncEncryptionAvailable: () => true,
+      encryptStringAsync: async (plaintext) => Buffer.from(plaintext),
+      decryptStringAsync: async (buffer) => ({ result: buffer.toString('utf8') }),
+    },
+  }
+  class TestRuntimeStore<T> extends SecureJsonStore<T> {
+    constructor(options: ConstructorParameters<typeof SecureJsonStore<T>>[0]) {
+      super(options, runtime)
+    }
+  }
+
+  let refreshRequests = 0
+  const loginJwt = makeJwt({ exp: Math.floor((Date.now() - 60_000) / 1000), sid: 'sid-old' })
+  const harness = loadAuthModule({
+    storeModule: { SecureJsonStore: TestRuntimeStore },
+    fetchImpl: async (url) => {
+      if (url.endsWith('/refresh')) {
+        refreshRequests += 1
+        return jsonResponse(200, {
+          accessToken: makeJwt({ exp: Math.floor((Date.now() + 300_000) / 1000), sid: 'sid-resurrected' }),
+          refreshToken: 'refresh-new',
+          user: { id: 'user_1', email: 'user@example.com' },
+        })
+      }
+      // The sign-in stores a session whose access token has already expired.
+      return jsonResponse(200, {
+        accessToken: loginJwt,
+        refreshToken: 'refresh-old',
+        user: { id: 'user_1', email: 'user@example.com' },
+      })
+    },
+  })
+  assert.equal((await harness.auth.passwordSignIn({ email: 'user@example.com', password: 'pw' })).success, true)
+  assert.equal(existsSync(storePath), true)
+
+  appReady = false
+  const signOut = harness.auth.clearSession()
+  await clearing.reached
+
+  const sessionDuringSignOut = harness.auth.getSession()
+  await settle()
+  appReady = true
+  clearing.open()
+  await signOut
+
+  assert.equal((await sessionDuringSignOut).authenticated, false)
+  assert.equal(refreshRequests, 0)
+  assert.equal(existsSync(storePath), false)
+  assert.equal((await harness.auth.getSession()).authenticated, false)
 })
