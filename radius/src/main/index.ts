@@ -1927,7 +1927,6 @@ const appQuitLifecycle = new AppQuitLifecycle({
   cancelled: () => {
     quitDiagnostics.finish('cancelled')
     appQuitRequested = false
-    keychainRecoveryRestartRequested = false
     cancelProfileSurfaceClosePasses()
     const cancel = cancelAppQuitWindowCloseTransaction
     cancelAppQuitWindowCloseTransaction = null
@@ -1947,7 +1946,10 @@ const appQuitLifecycle = new AppQuitLifecycle({
 let updateRestartWindowCloseGuarded = false
 // The user pressed "Restart Radius" on the sign-in screen because the saved
 // sign-in could not be read. They already chose to restart, so the quit
-// warning would only ask the same question again.
+// warning would only ask the same question again. It stays set until the
+// process exits: a quit from the gated window is cancelled once while its
+// surface is still starting and then requested again, and that second
+// request must not stop on the warning with no window left to show it in.
 let keychainRecoveryRestartRequested = false
 const updateRestartExitGuard = new UpdateRestartExitGuard({
   readProof: createShipItProofReader({
