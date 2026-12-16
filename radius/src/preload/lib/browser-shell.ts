@@ -148,6 +148,7 @@ import {
   type WarmNewtabPromotionRejectedPayload,
   type WarmNewtabStagePresentationSeedPayload,
 } from '@shared/tabs/warm-newtab-surface'
+import type { NewtabPresentationSeed } from '@shared/internal-pages/newtab-presentation-seed'
 import {
   WINDOW_CONTROLS_FULLSCREEN_STATE_CHANGED_CHANNEL,
   WINDOW_CONTROLS_GET_FULLSCREEN_STATE_CHANNEL,
@@ -1725,24 +1726,30 @@ const captureProductAnalyticsEvent: ProductAnalyticsCapture = (
   ipcRenderer.send(PRODUCT_ANALYTICS_CAPTURE_CHANNEL, event, properties)
 }
 
+// Annotated (not `satisfies`) so the invoke results take the contract's return
+// types instead of `Promise<any>`.
+const windowSessionApi: WindowSessionTransport = {
+  connect: token => ipcRenderer.invoke(WINDOW_SESSION_CONNECT, token),
+  disconnect: token => ipcRenderer.invoke(WINDOW_SESSION_DISCONNECT, token),
+  command: (token, command) => ipcRenderer.invoke(WINDOW_SESSION_COMMAND, token, command),
+  subscribe: listener => {
+    const receive = (_event: IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value)
+    ipcRenderer.on(WINDOW_SESSION_EVENT, receive)
+    return () => { ipcRenderer.removeListener(WINDOW_SESSION_EVENT, receive) }
+  },
+}
+
+const visualizationsApi: ChatVisualizationApi = {
+  load: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_LOAD, request),
+  saveState: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_SAVE_STATE, request),
+  prepareFrame: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_PREPARE_FRAME, request),
+  releaseFrame: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_RELEASE_FRAME, request),
+}
+
 export const browserShell = {
-  windowSession: {
-    connect: token => ipcRenderer.invoke(WINDOW_SESSION_CONNECT, token),
-    disconnect: token => ipcRenderer.invoke(WINDOW_SESSION_DISCONNECT, token),
-    command: (token, command) => ipcRenderer.invoke(WINDOW_SESSION_COMMAND, token, command),
-    subscribe: listener => {
-      const receive = (_event: IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value)
-      ipcRenderer.on(WINDOW_SESSION_EVENT, receive)
-      return () => { ipcRenderer.removeListener(WINDOW_SESSION_EVENT, receive) }
-    },
-  } satisfies WindowSessionTransport,
+  windowSession: windowSessionApi,
   rampartPreview: createRampartPreviewBridge(),
-  visualizations: {
-    load: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_LOAD, request),
-    saveState: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_SAVE_STATE, request),
-    prepareFrame: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_PREPARE_FRAME, request),
-    releaseFrame: (request) => ipcRenderer.invoke(CHAT_VISUALIZATION_RELEASE_FRAME, request),
-  } satisfies ChatVisualizationApi,
+  visualizations: visualizationsApi,
   automation: {
     onRequest: (callback: (request: RadiusAutomationRendererRequest) => void) => {
       const listener = (_event: IpcRendererEvent, request: RadiusAutomationRendererRequest) => {

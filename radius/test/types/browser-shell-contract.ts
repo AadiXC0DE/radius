@@ -40,7 +40,32 @@ type Undeclared = {
     : K
 }[keyof HostPreload]
 
+type IsAny<T> = 0 extends 1 & T ? true : false
+type HasAnyParam<A extends readonly unknown[]> = true extends { [I in keyof A]: IsAny<A[I]> }[number] ? true : false
+/** `any` passes every `extends` check above, so an `any` member is unchecked. */
+type IsLoose<V> = IsAny<V> extends true
+  ? true
+  : V extends (...args: infer A) => infer R
+    ? IsAny<R> extends true
+      ? true
+      : HasAnyParam<A> extends true
+        ? true
+        : R extends Promise<infer P> ? IsAny<P> : false
+    : false
+
+/** Preload members (top level, or one level into a namespace) typed `any`, taking `any`, or returning `any`/`Promise<any>`. */
+type Loose = {
+  [K in keyof HostPreload & string]: IsLoose<HostPreload[K]> extends true
+    ? K
+    : HostPreload[K] extends (...args: never[]) => unknown
+      ? never
+      : HostPreload[K] extends object
+        ? { [M in keyof HostPreload[K] & string]: IsLoose<HostPreload[K][M]> extends true ? `${K}.${M}` : never }[keyof HostPreload[K] & string]
+        : never
+}[keyof HostPreload & string]
+
 // On failure the error names the offending keys.
 export const noMismatchedNamespaces: IsNever<Mismatched> extends true ? true : Mismatched = true
 export const noMissingMembers: IsNever<MissingFromPreload> extends true ? true : MissingFromPreload = true
 export const noUndeclaredMembers: IsNever<Undeclared> extends true ? true : Undeclared = true
+export const noLooselyTypedMembers: IsNever<Loose> extends true ? true : Loose = true

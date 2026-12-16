@@ -1,7 +1,9 @@
 // Fails when the host preload object (src/preload/lib/browser-shell.ts) drifts
 // from the `window.browserShell` declaration in src/renderer/global.d.ts.
-// The wider tree still has unrelated type errors, so only diagnostics in the
-// contract file count.
+// The wider tree still has unrelated type errors, so only diagnostics that can
+// weaken this comparison count: anything in the contract file, the preload, or
+// global.d.ts; syntax errors anywhere; and unresolved names or modules anywhere
+// (an unresolved type silently becomes `any`, which satisfies every check).
 import { spawnSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +11,10 @@ import { fileURLToPath } from 'node:url'
 const radiusRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const tscPath = resolve(radiusRoot, 'node_modules/typescript/bin/tsc')
 const contractFile = 'test/types/browser-shell-contract.ts'
+const checkedPaths = [contractFile, 'src/preload/', 'src/renderer/global.d.ts']
+// TS1xxx syntax; 2304/2552 cannot find name; 2305/2614/2694/2724 missing export;
+// 2307/2792 cannot find module.
+const weakeningCode = /error TS(1\d{3}|2304|2305|2307|2552|2614|2694|2724|2792):/
 
 const result = spawnSync(
   process.execPath,
@@ -18,13 +24,13 @@ const result = spawnSync(
 if (result.error) throw result.error
 
 const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-// Syntax errors (TS1xxx) anywhere would silently weaken the inferred preload
-// type, so they count too.
 const contractDiagnostics = output
   .split(/\r?\n/)
-  .filter((line) => line.includes('error TS') && (
-    line.replaceAll('\\', '/').startsWith(contractFile) || /error TS1\d{3}:/.test(line)
-  ))
+  .filter((line) => {
+    if (!line.includes('error TS')) return false
+    const normalized = line.replaceAll('\\', '/')
+    return checkedPaths.some((path) => normalized.startsWith(path)) || weakeningCode.test(line)
+  })
 
 if (contractDiagnostics.length > 0) {
   console.error(contractDiagnostics.join('\n'))
