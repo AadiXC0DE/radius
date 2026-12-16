@@ -1,4 +1,5 @@
 import { creationBranchLabel, type ChatCreationSeed } from '@shared/chat/chat-creation-seed'
+import { formatShortcutById } from '@shared/shortcuts/contracts'
 import type { ChatRuntimePresentation } from '@shared/chat/chat-runtime-presentation-memory'
 import { isWorktreeWorkspace } from '@renderer/features/workspaces/lib/workspace-metadata'
 /**
@@ -60,7 +61,7 @@ const COMPOSER_PLACEHOLDER = 'Plan, @ for context, / for skills, ...'
 // the composer is empty and the guest document does not own keyboard focus —
 // the same condition ChatInput uses (its editor-focus event only fires once
 // the document has focus, and Cmd+T focuses the address bar in the chrome).
-const COMPOSER_FOCUS_HINT = '⌘E to focus'
+const COMPOSER_FOCUS_HINT = `${formatShortcutById('chat.focus-composer') ?? '⌘E'} to focus`
 
 // Static replicas of the settled composer toolbar's runtime controls
 // (ModelSelector pill + speed toggle + thinking-level indicator in

@@ -39,6 +39,7 @@ globals.requestAnimationFrame = (callback: () => void) => setTimeout(callback, 0
 globals.cancelAnimationFrame = (id: ReturnType<typeof setTimeout>) => clearTimeout(id)
 
 const { mountChatBootShell } = await import('../../src/renderer/internal-pages/chat/boot-shell')
+const { formatShortcutForDisplay } = await import('../../src/shared/shortcuts/contracts')
 
 function seed(runtime: Partial<NewtabPresentationSeed['runtime']> = {}, selection: Partial<NewtabPresentationSeed['runtime']['selection']> = {}): NewtabPresentationSeed {
   return {
@@ -87,7 +88,7 @@ test('boot shell shows the seeded model, effort and focus hint', () => {
   const shell = mount({ startSurface: true, presentationSeed: seed() })
   assert.equal(label(shell, 'Select model'), 'Sonnet')
   assert.equal(label(shell, 'Reasoning effort'), 'High')
-  assert.equal(shell.querySelector('[data-radius-boot-composer-focus-hint]')?.textContent, '⌘E to focus')
+  assert.equal(shell.querySelector('[data-radius-boot-composer-focus-hint]')?.textContent, `${formatShortcutForDisplay('CommandOrControl+E')} to focus`)
   assert.ok(shell.querySelector('[data-radius-boot-composer-input]'), 'composer textarea is present')
 })
 

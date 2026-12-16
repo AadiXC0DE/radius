@@ -807,7 +807,7 @@ const ELECTRON_MODIFIER_ORDER = ['Control', 'Alt', 'Shift', 'Command'] as const
 const NORMALIZED_MODIFIER_ORDER = ['control', 'alt', 'shift', 'command'] as const
 type NormalizedModifier = (typeof NORMALIZED_MODIFIER_ORDER)[number]
 
-function getRuntimePlatform(): NodeJS.Platform {
+export function getRuntimePlatform(): NodeJS.Platform {
   const maybeProcess = typeof globalThis === 'object'
     ? (globalThis as typeof globalThis & { process?: { platform?: NodeJS.Platform } }).process
     : undefined
@@ -1013,7 +1013,53 @@ export function isAcceleratorBareModifier(
     /^(commandorcontrol|cmdorctrl|command|cmd|meta|super|control|ctrl|alt|option|opt|shift)(\+.*)?$/i.test(accelerator)
 }
 
-export function formatShortcutForDisplay(accelerator: string): string {
+// Windows and Linux spell shortcuts out ("Ctrl+Shift+T") instead of macOS glyphs.
+const PC_TOKEN_DISPLAY_MAP: Record<string, string> = {
+  commandorcontrol: 'Ctrl',
+  cmdorctrl: 'Ctrl',
+  control: 'Ctrl',
+  ctrl: 'Ctrl',
+  command: 'Win',
+  cmd: 'Win',
+  meta: 'Win',
+  super: 'Win',
+  shift: 'Shift',
+  alt: 'Alt',
+  option: 'Alt',
+  opt: 'Alt',
+  esc: 'Esc',
+  escape: 'Esc',
+  return: 'Enter',
+  enter: 'Enter',
+  tab: 'Tab',
+  backspace: 'Backspace',
+  delete: 'Del',
+  space: 'Space',
+  up: '↑',
+  down: '↓',
+  left: '←',
+  right: '→',
+  pageup: 'PgUp',
+  pagedown: 'PgDn',
+  home: 'Home',
+  end: 'End',
+  plus: '+',
+}
+
+const PC_MODIFIER_ORDER: Record<string, number> = {
+  Ctrl: 0,
+  Alt: 1,
+  Shift: 2,
+  Win: 3,
+}
+
+export function formatShortcutForDisplay(
+  accelerator: string,
+  platform: NodeJS.Platform = getRuntimePlatform(),
+): string {
+  const mac = platform === 'darwin'
+  const displayMap = mac ? TOKEN_DISPLAY_MAP : PC_TOKEN_DISPLAY_MAP
+  const modifierOrder = mac ? MODIFIER_ORDER : PC_MODIFIER_ORDER
   const tokens = accelerator
     .split('+')
     .map((t) => t.trim())
@@ -1022,8 +1068,8 @@ export function formatShortcutForDisplay(accelerator: string): string {
   const keys: string[] = []
   for (const token of tokens) {
     const lower = token.toLowerCase()
-    const mapped = TOKEN_DISPLAY_MAP[lower]
-    if (mapped && Object.prototype.hasOwnProperty.call(MODIFIER_ORDER, mapped)) {
+    const mapped = displayMap[lower]
+    if (mapped && Object.prototype.hasOwnProperty.call(modifierOrder, mapped)) {
       if (!modifiers.includes(mapped)) modifiers.push(mapped)
       continue
     }
@@ -1037,8 +1083,13 @@ export function formatShortcutForDisplay(accelerator: string): string {
       keys.push(token)
     }
   }
-  modifiers.sort((a, b) => MODIFIER_ORDER[a] - MODIFIER_ORDER[b])
-  return [...modifiers, ...keys].join('')
+  modifiers.sort((a, b) => modifierOrder[a] - modifierOrder[b])
+  return [...modifiers, ...keys].join(mac ? '' : '+')
+}
+
+/** The platform's primary shortcut modifier as shown in hints: "⌘" on macOS, "Ctrl+" elsewhere. */
+export function primaryModifierDisplayPrefix(platform: NodeJS.Platform = getRuntimePlatform()): string {
+  return platform === 'darwin' ? '⌘' : 'Ctrl+'
 }
 
 export function formatShortcutById(id: BrowserShortcutId): string | null {
