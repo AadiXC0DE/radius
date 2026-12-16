@@ -133,10 +133,88 @@ agents:
         package: "@openai/codex-win32-arm64"
         vendorTriple: aarch64-pc-windows-msvc
         binaryPath: bin/codex.exe
+        download:
+          url: https://registry.npmjs.org/@openai/codex/-/codex-0.177.1-win32-arm64.tgz
+          integrity: sha512-RZx+8fRCLE6Da1bUq4ZjmpuaE2N7s07VE0syr2BlRH5YeGiykDFJ52tTu9Sg8ZVe+dfhX3B2nDUT3v9JLBUj6A==
+          executablePath: package/vendor/aarch64-pc-windows-msvc/bin/codex.exe
+          windowsSigner: "OpenAI OpCo, LLC"
+          fileIntegrities:
+            package/vendor/aarch64-pc-windows-msvc/bin/codex.exe: sha512-IdPBrUS+fLSOBodnVvdHBnxMngSn7CEwgzFZWcyLeZAUM+smyofLO7NvbzAkRugrxtx4h3Yq0UO7Paa18/X7fA==
+            package/vendor/aarch64-pc-windows-msvc/bin/codex-code-mode-host.exe: sha512-261+0SNtowUtvngY+MDNQGVim4+6qizHQuvaQb0WNTMbmcfRffMvJ47uW4bLD8VZGcwOqCZrGd44fh7OHgFkNQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-path/rg.exe: sha512-rGbCkFQ1lY5pCjyjV7fL6keMwLuE71uVkwWWQAem2E6L5bDE2tHw2z7oS4ywNXEMw3dRRVbscFGVOojzDP8r2w==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/codex-command-runner.exe: sha512-diH0uQWe3M53u7cTJI/9jpN4ggE8dKmygohaOHulw5F2qcZPElEnUdrXzu1Dg19+JCNxb+B28Wn9mKDJngiYkQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/codex-windows-sandbox-setup.exe: sha512-c4bt2RU96JbpBROGCmjwLzfGv1T2jIDBsF6pw/EnhgUlow1gIWKR4Jg0NGk/iLNevlQ+GK0BUX17Nx+jmD4T/Q==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/codex-voice-host.exe: sha512-O9ie5P4OIhLMed41Oi+VrmnzJ41IY7XNzGxzqPzuvTDHjjGWI8sbopsjN1wtYnKisMlilnqERUCfI3nNGfqiVQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gio-2.0-0.dll: sha512-rvvhNP9HnnoyLahqOtwqcRgOZnomdTeXZZegu8OB/O2Hfn3MaE10iV64iTq8NhCR78eyLl3Fnu7q8eYc9o9L1g==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/glib-2.0-0.dll: sha512-QFLhzdFdvvvz49zEe4Swc9j4knytfebOZvdJlqJxPIuVSQlO0bygtgAVG3Z3DwIlPmkj+OIhbkxMjmQ9K9g+jw==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gmodule-2.0-0.dll: sha512-VBVwsNmsym7/V3Hy1owTMIWcyp2MdBvNzGrWlzd3EK9nSC/sQ3EBhIXNsyFFo88AqoEVOpyLE5hP854K8EkDeA==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gobject-2.0-0.dll: sha512-m44eHDpj/lJ0iRIgohGcTHTAvok+5Rja3dlge15eKK9txmFAZ6kA1XmW/YTBZ4k6RjEW7AUdzRm13hpxDEB8nQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstapp-1.0-0.dll: sha512-4FnZYerkAZTe7cDCcKTGafFolLXsMLBIyVIVecEYgDUAFBrOOh6TaMtvp0ghE9D+tL95EQ9DxMgZ/QS8t7HvgQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstapp.dll: sha512-C/1lYgkR+7nLmRbYM8jL+qZieszg0OvPOEUL9U1Iy47ofgI100TB/og+SNxeGWUa9xclvc+pxJaZ4zidR3nDhA==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstaudio-1.0-0.dll: sha512-Z4CK9yYSefs0nx8GJ+WFMG4P287NqjcHZrdPgatcfNdplJgX9foKVfBB3azkEPzWrV61N8JCMkhOF0oTubp7fw==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstaudioconvert.dll: sha512-cdOj5poJWpoTD+wfmIi2NDapNuWanJ7yvSisJpKbMrHZY39nkUVKMfybjRN4bV0mP+enOgM+Uf1BKa2L02M8Lg==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstaudioresample.dll: sha512-LZwsOF5MoqJItXturXMHM27SWu/+0zSNFQdHKE3+YetbCIg7rLNdoJza3phZXI4JOxQYxXF5kM2sjfERogPh+A==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstbase-1.0-0.dll: sha512-x5UpUoIb/zgQN4rf/KpFhQFU4ayaG24FPr2R8OQM55RnQLXESU1CyNrkLZNk10PPtZ7E2G4QRuijKwZuG5McUQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstcoreelements.dll: sha512-U144jy6UnNDjwukSJilRDi/KdB3dhjAXkTSLdkZzau0kLiBNgEwkShdRxJrrXLo4qOVwxMc2lnvp/puCrG6tYQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstnet-1.0-0.dll: sha512-WxGjbXgEDD6AwCLzMb9pDGuS0Y52ibDKkOR4WJSZHLdesb/EoTFvXgSOMwz3ma3zRVh1TLi+tVjeoVM/q0KeLA==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstopus.dll: sha512-8eJ2M2/AT2OQ7SE9VgqfQRC7OkEQwbDNsO8W79kpTZC6Qpi9+5twE9nE9W0NeAaJ2KO46ydb4yodyHRdf+vuqg==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstpbutils-1.0-0.dll: sha512-Dtivy3YK/EQ8c7yf7cT0NN7ra9hhqQFQGtFHSoXoF26pETU5nAa1WqcwLlFMDCyjzkOToLhRQ2/PqHObzsc8+g==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstreamer-1.0-0.dll: sha512-PuS+/dAu+5HTT6iE0tXWJTIfI6siooDLy9tjUUK4V2J/IQbfaDT9ZfPX5s0sMiiWrSZdAorQuQFKyhgp8POaYA==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstrtp-1.0-0.dll: sha512-Iktgp5H7h1fEpP5XWTf7/FnlgIKpFll1YP+CXlMy7qugOwqt2fta+WxRXhYI5vTGIhdgad744VEFQJ4WHgo2mA==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstrtp.dll: sha512-A6E8GhlYPzqJXrR9EyRCDSY3O3xUqZw3pY6sy4JieFgmNn8nTQtoCTvWFVETdEed/Ss00sJnxOVvYA7Pc2naqA==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstrtpmanager.dll: sha512-itrvN9+0WV+gWvmCFP5kRmTb1vJFWu8MXqx0TkblU/8xcIUfqUf83Vd85Qpu5bLJkVgPvPGYi2Ci0RLCqfOHYQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gsttag-1.0-0.dll: sha512-gN+XnaW0VcTgWeRGYXIZcKLrdE0xDuIZgP81I8ihq9d/fBxhlUslDucNpe0WLc3Av2Vq7HfbkrXhmU805rhMDQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/gstvideo-1.0-0.dll: sha512-+4jABehFdDZVwt9KEmjT9n+XF0UXEjiPgY6LFfo1GW2rYyWUp9cFcpYFij+pZsScyCK0rGM51uCEYFr4HkkGbQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/intl-8.dll: sha512-COj4JF/XNVfs30tcDKJdixkmPdEualEfDM0UgDcUQDNrbsGFiewPd/Lgq/gv2FhhE+2vLkvr3IzeXU9ktWDjhQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/libffi-8.dll: sha512-GGWUWvJ8ylR8u65k3fRWWkrOcZxREYCtOoR4wLOk4RuzfRIdBwrY4SZMzxCsAJrxZSi0uQUrluo4uwq6SWbvqg==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/opus.dll: sha512-0M3XADw8pUmA0jV+yJoW5XWehU3peqbDi0AlsvifcqHD13dd1MlALhBoxOff6ydqmrYVjQ4ZT4+6e3f5vI9n4w==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/pcre2-8.dll: sha512-3NXiB5QclXSkEuM/eLQm4tMMlOiv3INT7gfYLdMbK0GokmOxIizNzej8onQsDsMUtitEh/4da49xucXEFtxxVQ==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/vcruntime140.dll: sha512-RMyFkBZRQI2nJDYbOmvvCYFJXiND4rvRe9PARgqlE321dG4mrwGXwbCYqYcLyN1ZA2I/WJrT0fTyig4rjsx7AA==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/bin/z.dll: sha512-7Lg1DKAn4iKpz4SnldBRdDYz8oCLzafD1CEXCi8VxZTdKRK8x8R1EykPFsZURLLU97PlRi0eT3nTJ3JHI/1I2A==
+            package/vendor/aarch64-pc-windows-msvc/codex-resources/voice/runtime.json: sha512-jPv1X2eTkfTevtLJ2crqnXAVjNWvVwlc/LUEaWj4Fuy1+nkNb/8UbwgfiWUNAiLAylnhbHDsR9j32TP4KSqs0w==
       win32-x64:
         package: "@openai/codex-win32-x64"
         vendorTriple: x86_64-pc-windows-msvc
         binaryPath: bin/codex.exe
+        download:
+          url: https://registry.npmjs.org/@openai/codex/-/codex-0.177.1-win32-x64.tgz
+          integrity: sha512-o/nWFQg8XjCLOZh+VU4iISUlZcosDO1kxY3e58Jr7ZCzXi5NH8num7XjAUudzPsXtXOPTl1HPmzhmGMU9VrYmg==
+          executablePath: package/vendor/x86_64-pc-windows-msvc/bin/codex.exe
+          windowsSigner: "OpenAI OpCo, LLC"
+          fileIntegrities:
+            package/vendor/x86_64-pc-windows-msvc/bin/codex.exe: sha512-dKuBUv5GwR1mSklDedR/sAjRJbfWe2fdjHsjjycvOEBAUh3g1xXhlQxd9FX1UU+ik0qREJNy8LiVi4Q6oM957Q==
+            package/vendor/x86_64-pc-windows-msvc/bin/codex-code-mode-host.exe: sha512-cf0RUMbVR/f9mBLc1Db8WzO5zItJBVkOdj4WS9QWd6Mgxl+sJ+Zc3TsBYxGRPXaka9NrmiaF6u9FAV3krMKMFg==
+            package/vendor/x86_64-pc-windows-msvc/codex-path/rg.exe: sha512-Sr87jIi5Yge7qnsv9FQbCjuOLTgdIY+QXesGABqw5MS3X0mqdZwLNSfBzF6SoXB1BDqZjSslIKha7gFRmIWtpg==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/codex-command-runner.exe: sha512-JQmOb2z7pzREo8KUxjDtd1537+5tpLMUrB9SZoXqzQcMBxFkJP2Xm3NbIyY9Ph31pSn8rtdY6hbxLMTvJfS11Q==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/codex-windows-sandbox-setup.exe: sha512-YB/LLO42DLXk82w50+/BGuF0Cqz6TAlFJ5TTHglYhsp2kJIhlvJnRzMt8R+7o4KimUKaAQihOLWSWdx53Eofug==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/codex-voice-host.exe: sha512-gd01hxY8vm2yFAAtjB1GQVO6IkwTsXWMhLLmgYDkxXtoWsG6Ka+mUZ+8Nmce79KOka7qctbuUH8CjZp0h9O72Q==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gio-2.0-0.dll: sha512-Th+3Zr7oOetc8lkIkYtiY3tI8GWktqATU/GpHIhuCKb6ROLnbUkE+FykET7HdueudgCzjyIrRtXPfTiNqZevGw==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/glib-2.0-0.dll: sha512-MLCayiC0UgTxnu6jI8koxAszmnI4CvBbhAccP62MXI8ZFajlkOh1CDPvfGn/uytpO4mfKTJZfsGViOCVXhG23g==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gmodule-2.0-0.dll: sha512-eAKW0XskJSjAgz6M1TJUg1E7Tzp12mjQu7L/Dcg3IbxOThQ5Slt12BGJXhX5FvyRs5WIqZwgoj/yXU8/kZyY/g==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gobject-2.0-0.dll: sha512-UvSx1PAw1KxVFKRkysMBHHBuCJp2mJMmwlHkNSRJmeXJtMmqtrkoJtJd10hY1vrJCZQEVNjRXix7KQmMy7GRyw==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstapp-1.0-0.dll: sha512-hiuaCWodEi2l0HYtKuvO29ivA0b5OX9/QFrEmLwVPOmZ5Htes/+5tam3MeqW7ZTqp8izpAo9fHGttkRnw7HZgg==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstapp.dll: sha512-rwqB7sZxUS6eUnePVuOQ7jK5dmIT6+pjzBbCtZY3OASHruYutMlm0DOQjkzBdPaAaG/F0+RQgIgxNlmVFPQIqA==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstaudio-1.0-0.dll: sha512-k91AoEnXnS5ZnxcntAG1YXyRBZQla65EQFS7cq93YIK3l0zZW7xN46UN2O3ruw3Rrjso448FclqnpKu1Yj4YVQ==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstaudioconvert.dll: sha512-Iq372x//ob7kqiFxhIVMlw1elgmbVEzx4gXr9ztdFTDL3Cxp0oQ2HUkPdTblbebX96QpvEQe0muKtkIeXsv6Eg==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstaudioresample.dll: sha512-Vzk920Dm+Xiu5CU6GQjIQVTgGK4DuEUJMRqH0GjkWRfi0VMMWFIh7nARMqj2JXs8rj2O7Zao2gy9YG0P2mygQQ==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstbase-1.0-0.dll: sha512-otRmTIWjn3AmERFpar7rLNcrnXMSUlRHTsyJV6f8g7gfHfRe6tIzOOWWa3eyAUfONutwsG0BEk3vGCvDBDYiNw==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstcoreelements.dll: sha512-m5zRLmHlEbOG+k8bMG6PliJrVckoDeiaONJabmW1VMuR4eqca1UlCEEZJ1LLr1A6XYHKFykbI1uY3ssE52a+UQ==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstnet-1.0-0.dll: sha512-mo4avLMQgsJTjJnDWCICao2VUCNK9ax3YZQjjnB93W57sTgWHl3Pe3GPzBXLWvnzHi6nm12gTyeKczQWmIsDxw==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstopus.dll: sha512-y7BdRWF5tly3Ut6JTL21PZ1IaoNAreuemCmdIQbIv6LBqUeVn13LpyU4lG9mb/R2EZoLQdJlRJPn62z+RAUuFg==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstpbutils-1.0-0.dll: sha512-zIEtG6ejuGJsPL0CLe5dcXfWRMNJ8lW/Za8T4o6xvH+DqWxehMItt4R21ME6KQg0ZaN6eHJu0wujJ8DqX9lnFg==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstreamer-1.0-0.dll: sha512-dKlCVhbz9TuNrExn+vkf21SqBd3EY/VPWiAqEBmCCr16ti3mcIwxT9nUe9+y8NqnPUhGRxzcOf/LarO9jrvpQw==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstrtp-1.0-0.dll: sha512-Hf0JFQ7r++pvTMev0cXN4ygW5fr8nra1WEyAxGdiCNu5CAirvqdAJyL8UA+JWTXgpmpY3VApDci5wxVhjgnuDA==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstrtp.dll: sha512-kEYyCfixqOE7Nnlv9WVsTWKdnxXTikkpZ/WGGVkOwn2mBG/VHZq3SG3uDJu8kQJ3gS1dK6r2gpDqc0qyBcgLpg==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstrtpmanager.dll: sha512-pM9xB81sHRLrRCmWem4ilUiBUZ7fLzd7gb1SLywOEfDBnYtnEcbDTpGlGI+ikpHeotf8DG6Af1l+Z/j0sY2Glg==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gsttag-1.0-0.dll: sha512-i7zOCcxzVFTmtQot1cuM9+wl/l1juYu33wfmkr8fvy6iTObqq3ZyJfF7stmfZVcKNE4kb02Qrf2Nomtle0HYCw==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/gstvideo-1.0-0.dll: sha512-16ExZjcHb7RmNQACtU/sfTpayRz1RSSWf2DL5aae51E0dKYkNH5TOllKril1iPL3l1xu5t6OL06TYp55TrrjMQ==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/intl-8.dll: sha512-szLIochHcCp3f6eaxu7YWv4JGmBWqC6H0F4nvgKrS2ey1Yn17V7ZWTL6ilahelmAiWyoGN8xZLIGG+e4hj6AGg==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/libffi-8.dll: sha512-zBZy6gE+rL5TdUfxafz8ZVWRXQCF3Vys5sc0I4zdZoRc1OV3REP9YsTxnM7eZd9sjmRFfch6obU+YhFjgI8s4w==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/opus.dll: sha512-nI2AmgjX+NSwifB8Qhk/H31EZ6Xz6+VWipi31w4jZlcqyNjCPEyROgMU8Px3r70ApoxnUMf0DV7fCO81WNy6ZQ==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/pcre2-8.dll: sha512-ef5YOS3yB2aBFVwLBPZbP0TieRCCe/C31GSlnXrNz+B1YEkYd9/2S8e+ymPDB76xzFBOKcNmH9xWEVr2CKjHDw==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/vcruntime140.dll: sha512-EUvBVmVeDTJJtvlK8dqAUotmlWMPVIq1lt+0Bvb/zGUnbJ+QC2N7qcJEulpDMaoV0t4GcvbcvTjLSaIGwQBpiw==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/bin/z.dll: sha512-3aA2PEhTRZ/LbQ2gMrpcdJVQ+lR5hM+wlCz4WI0gVMrvdnZJaVIcHHWH8JNxzHg2vTs/Xy/22QPenhg21sYJpA==
+            package/vendor/x86_64-pc-windows-msvc/codex-resources/voice/runtime.json: sha512-Ela3ONPWX98b1Ph3yqb+S5VMgdX1pWaKUpKCG+o550/nI+GtGBcoSgw4U6V18JQ32ZMtGDbu7/Ht+3sf3xdzMw==
   claude-code:
     source: npm
     package: "@anthropic-ai/claude-agent-sdk"

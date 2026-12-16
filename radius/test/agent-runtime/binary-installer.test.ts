@@ -297,6 +297,19 @@ test('the shipped manifest pins a signed Claude Code download for Windows', () =
   assert.equal(manifest.match(/windowsSigner: "Anthropic, PBC"/g)?.length, 2)
 })
 
+test('the shipped manifest pins a signed Codex download for Windows', () => {
+  const manifestPath = path.resolve('resources/agent-binaries.yaml')
+  const manifest = readFileSync(manifestPath, 'utf8')
+  for (const [arch, triple] of [['x64', 'x86_64-pc-windows-msvc'], ['arm64', 'aarch64-pc-windows-msvc']]) {
+    const plan = resolveAgentRuntimeDownloadPlan({ agentId: 'codex', platform: 'win32', arch, manifestPath })
+    assert.equal(plan.target, `win32-${arch}`)
+    assert.ok(plan.url.endsWith(`/codex-${plan.version}-win32-${arch}.tgz`), plan.url)
+    assert.equal(plan.executablePath, `package/vendor/${triple}/bin/codex.exe`)
+    assert.match(plan.executableIntegrity, /^sha512-/)
+  }
+  assert.equal(manifest.match(/windowsSigner: "OpenAI OpCo, LLC"/g)?.length, 2)
+})
+
 test('agent runtime installer immediately recovers a lock owned by a dead process', async () => {
   const fixture = fixtureArchive()
   const runtimeRoot = path.join(fixture.root, 'cache')
