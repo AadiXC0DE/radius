@@ -127,6 +127,14 @@ export function isWorkOSAuthSavedSignInUnreadable(): boolean {
 }
 
 let inflightRefresh: Promise<BrowserShellWorkOSAuthSession> | null = null
+let sessionGeneration = 0
+let storeMutationQueue: Promise<void> = Promise.resolve()
+
+function enqueueStoreMutation<T>(operation: () => Promise<T>): Promise<T> {
+  const run = storeMutationQueue.then(operation)
+  storeMutationQueue = run.then(() => undefined, () => undefined)
+  return run
+}
 
 function emptyWorkOSAuthStore(): WorkOSAuthStoreSchema {
   return { session: null, pkce: null }
@@ -207,34 +215,39 @@ function scheduleStoreReadRetry(): void {
 }
 
 async function updateWorkOSAuthStore(
-  updater: (current: WorkOSAuthStoreSchema) => WorkOSAuthStoreSchema,
+  updater: (current: WorkOSAuthStoreSchema) => WorkOSAuthStoreSchema | null,
 ): Promise<WorkOSAuthStoreSchema> {
-  const startedAt = Date.now()
-  authDebug('store:update:start')
-  try {
-    const current = await loadWorkOSAuthStore()
-    const next = updater(current)
-    authDebug('store:update:save-start', {
-      currentHasSession: Boolean(current.session),
-      currentHasPkce: Boolean(current.pkce),
-      nextHasSession: Boolean(next.session),
-      nextHasPkce: Boolean(next.pkce),
-      nextPkceProvider: next.pkce?.provider,
-    })
-    await workOSAuthStore.save(next)
-    authDebug('store:update:complete', {
-      elapsedMs: Date.now() - startedAt,
-      hasSession: Boolean(next.session),
-      hasPkce: Boolean(next.pkce),
-    })
-    return next
-  } catch (error) {
-    authDebug('store:update:failed', {
-      elapsedMs: Date.now() - startedAt,
-      ...describeAuthError(error),
-    })
-    throw error
-  }
+  return await enqueueStoreMutation(async () => {
+    const startedAt = Date.now()
+    authDebug('store:update:start')
+    try {
+      const current = await loadWorkOSAuthStore()
+      const next = updater(current)
+      if (next === null) {
+        return current
+      }
+      authDebug('store:update:save-start', {
+        currentHasSession: Boolean(current.session),
+        currentHasPkce: Boolean(current.pkce),
+        nextHasSession: Boolean(next.session),
+        nextHasPkce: Boolean(next.pkce),
+        nextPkceProvider: next.pkce?.provider,
+      })
+      await workOSAuthStore.save(next)
+      authDebug('store:update:complete', {
+        elapsedMs: Date.now() - startedAt,
+        hasSession: Boolean(next.session),
+        hasPkce: Boolean(next.pkce),
+      })
+      return next
+    } catch (error) {
+      authDebug('store:update:failed', {
+        elapsedMs: Date.now() - startedAt,
+        ...describeAuthError(error),
+      })
+      throw error
+    }
+  })
 }
 
 function authDebug(event: string, detail: Record<string, unknown> = {}): void {
@@ -409,6 +422,7 @@ function createStoredSession(
 
 async function persistTokenResponse(
   response: BrowserShellWorkOSAuthBackendResponse,
+  options: { expectedGeneration?: number } = {},
 ): Promise<BrowserShellWorkOSAuthSession> {
   authDebug('token-response:received', {
     hasAccessToken: 'accessToken' in response && Boolean(response.accessToken),
@@ -427,11 +441,28 @@ async function persistTokenResponse(
     emailDomain: response.user.email.split('@')[1] || null,
   })
   const session = createStoredSession(response)
-  await updateWorkOSAuthStore((current) => ({
-    ...current,
-    session,
-    pkce: null,
-  }))
+  let skippedStaleRefresh = false
+  const stored = await updateWorkOSAuthStore((current) => {
+    if (
+      options.expectedGeneration !== undefined &&
+      options.expectedGeneration !== sessionGeneration
+    ) {
+      skippedStaleRefresh = true
+      return null
+    }
+    sessionGeneration += 1
+    if (options.expectedGeneration === undefined) {
+      inflightRefresh = null
+    }
+    return {
+      ...current,
+      session,
+      pkce: null,
+    }
+  })
+  if (skippedStaleRefresh) {
+    return toPublicSession(stored.session)
+  }
   authDebug('session:persisted', {
     userId: session.user.id,
     sessionId: session.sessionId,
@@ -873,7 +904,10 @@ export function workOSAuthUserFacingErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-async function refreshSession(session: StoredWorkOSAuthSession): Promise<BrowserShellWorkOSAuthSession> {
+async function refreshSession(
+  session: StoredWorkOSAuthSession,
+  expectedGeneration: number,
+): Promise<BrowserShellWorkOSAuthSession> {
   authDebug('session:refresh:start', {
     sessionId: session.sessionId,
     expiresAt: session.expiresAt,
@@ -881,7 +915,7 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
   const refreshed = await postAuthJson('refresh', {
     refreshToken: session.refreshToken,
   })
-  return persistTokenResponse(refreshed)
+  return persistTokenResponse(refreshed, { expectedGeneration })
 }
 
 export async function getSession(options: { rejectIfUnavailable?: boolean } = {}): Promise<BrowserShellWorkOSAuthSession> {
@@ -937,19 +971,36 @@ export async function getSession(options: { rejectIfUnavailable?: boolean } = {}
   // refresh produce exactly one warn / Sentry event / clearSession per logical
   // failure, not one per awaiter.
   if (!inflightRefresh) {
-    inflightRefresh = refreshSession(session)
-      .catch((error) => handleRefreshFailure(session, error))
+    const refreshGeneration = sessionGeneration
+    const refreshPromise = refreshSession(session, refreshGeneration)
+      .catch((error) => handleRefreshFailure(session, error, refreshGeneration))
       .finally(() => {
-        inflightRefresh = null
+        if (inflightRefresh === refreshPromise) {
+          inflightRefresh = null
+        }
       })
+    inflightRefresh = refreshPromise
   }
   return inflightRefresh
+}
+
+async function readCurrentPublicSession(): Promise<BrowserShellWorkOSAuthSession> {
+  try {
+    return toPublicSession((await loadWorkOSAuthStore()).session)
+  } catch (loadError) {
+    if (loadError instanceof SecureJsonStoreTransientCryptoError) return toPublicSession(null)
+    throw loadError
+  }
 }
 
 async function handleRefreshFailure(
   session: StoredWorkOSAuthSession,
   error: unknown,
+  expectedGeneration: number,
 ): Promise<BrowserShellWorkOSAuthSession> {
+  if (expectedGeneration !== sessionGeneration) {
+    return await readCurrentPublicSession()
+  }
   const transient = isTransientRefreshError(error)
   // Log unconditionally (not just under RADIUS_WORKOS_AUTH_DEBUG): this is the
   // exact moment a user silently loses their session, and a post-auto-update
@@ -979,8 +1030,10 @@ async function handleRefreshFailure(
   }
   // The backend actively rejected the refresh token (revoked / expired /
   // invalid) — a real, unrecoverable sign-out. Only now do we clear it.
-  await clearSession()
-  return toPublicSession(null)
+  if (await clearStoredSession(expectedGeneration)) {
+    return toPublicSession(null)
+  }
+  return await readCurrentPublicSession()
 }
 
 function isTransientRefreshError(error: unknown): boolean {
@@ -1097,9 +1150,21 @@ export async function verifyEmail(
   }
 }
 
+async function clearStoredSession(expectedGeneration?: number): Promise<boolean> {
+  return await enqueueStoreMutation(async () => {
+    if (expectedGeneration !== undefined && expectedGeneration !== sessionGeneration) {
+      return false
+    }
+    sessionGeneration += 1
+    inflightRefresh = null
+    authDebug('session:clear')
+    await workOSAuthStore.clear()
+    return true
+  })
+}
+
 export async function clearSession(): Promise<void> {
-  authDebug('session:clear')
-  await workOSAuthStore.clear()
+  await clearStoredSession()
 }
 
 export async function getLogoutUrl(sessionId: string, returnTo?: string): Promise<string> {
