@@ -267,10 +267,16 @@ function collectFileChangeTools(items: AgentEventItem[]): ToolItem[] {
   return tools
 }
 
+function trimTrailingSlashes(path: string): string {
+  let end = path.length
+  while (end > 0 && path[end - 1] === '/') end -= 1
+  return path.slice(0, end)
+}
+
 function normalizeChatFileChangePath(path: string, projectPath?: string): string | null {
   let normalized = path.trim().replace(/\\/g, '/')
   const isAbsolutePath = normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized)
-  const normalizedProjectPath = projectPath?.trim().replace(/\\/g, '/').replace(/\/+$/, '') ?? ''
+  const normalizedProjectPath = trimTrailingSlashes(projectPath?.trim().replace(/\\/g, '/') ?? '')
   if (normalizedProjectPath) {
     const comparablePath = normalized.replace(/^\/+/, '')
     const comparableProjectPath = normalizedProjectPath.replace(/^\/+/, '')
@@ -468,7 +474,7 @@ export const FileChangesSummaryCard: React.FC<{
     if (openInEditor && !hasLineChanges(file)) {
       const root = file.projectPath || workspacePath
       const filePath = root && !/^(?:[A-Za-z]:)?\//.test(file.path)
-        ? `${root.replace(/\/+$/, '')}/${file.path}`
+        ? `${trimTrailingSlashes(root)}/${file.path}`
         : file.path
       void openInEditor(filePath, { workspacePath: root })
       return

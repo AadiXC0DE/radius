@@ -3422,7 +3422,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
   it('opens files with no line changes in the viewer and keeps diff review for other rows and the card', async () => {
     const openInEditor = vi.fn()
     const onReviewFileChanges = vi.fn()
-    const image = { path: 'designs/overview.png', projectPath: '/worktree', additions: 0, deletions: 0 }
+    const image = { path: 'designs/overview.png', projectPath: '/worktree///', additions: 0, deletions: 0 }
     const text = { path: 'notes.md', additions: 0, deletions: 1 }
     await act(async () => root.render(
       <ToolHostProvider value={{
@@ -3439,7 +3439,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
 
     const [imageRow, textRow] = container.querySelectorAll<HTMLButtonElement>('[data-streaming-style-part="files-changed-row"]')
     await act(async () => imageRow.click())
-    expect(openInEditor).toHaveBeenCalledWith('/worktree/designs/overview.png', { workspacePath: '/worktree' })
+    expect(openInEditor).toHaveBeenCalledWith('/worktree/designs/overview.png', { workspacePath: image.projectPath })
     expect(onReviewFileChanges).not.toHaveBeenCalled()
     expect(imageRow.getAttribute('aria-label')).toBe('Open designs/overview.png')
 
