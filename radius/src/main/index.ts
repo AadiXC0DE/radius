@@ -1895,7 +1895,7 @@ function beginAppWindowCloseTransaction(): () => void {
 }
 const appQuitLifecycle = new AppQuitLifecycle({
   confirm: async () => {
-    if (updateRestartWindowCloseGuarded || quitConfirmationSkipped() || !getNativeSettingsPreferences().warnBeforeQuitting) {
+    if (updateRestartWindowCloseGuarded || keychainRecoveryRestartRequested || quitConfirmationSkipped() || !getNativeSettingsPreferences().warnBeforeQuitting) {
       quitDiagnostics.record('confirmation', { skipped: true, accepted: true })
       return true
     }
@@ -1927,6 +1927,7 @@ const appQuitLifecycle = new AppQuitLifecycle({
   cancelled: () => {
     quitDiagnostics.finish('cancelled')
     appQuitRequested = false
+    keychainRecoveryRestartRequested = false
     cancelProfileSurfaceClosePasses()
     const cancel = cancelAppQuitWindowCloseTransaction
     cancelAppQuitWindowCloseTransaction = null
@@ -1944,6 +1945,10 @@ const appQuitLifecycle = new AppQuitLifecycle({
   },
 })
 let updateRestartWindowCloseGuarded = false
+// The user pressed "Restart Radius" on the sign-in screen because the saved
+// sign-in could not be read. They already chose to restart, so the quit
+// warning would only ask the same question again.
+let keychainRecoveryRestartRequested = false
 const updateRestartExitGuard = new UpdateRestartExitGuard({
   readProof: createShipItProofReader({
     targetBundlePath: dirname(dirname(dirname(process.execPath))),
@@ -8483,6 +8488,11 @@ app.whenReady().then(async () => {
   registerDefaultBrowserHandlers()
   registerWorkOSAuthIpcHandlers({
     openAuthWindow: openWorkOSAuthPagePopup,
+    restartApp: () => {
+      keychainRecoveryRestartRequested = true
+      app.relaunch()
+      app.quit()
+    },
     onChanged: () => {
       browserSync.accountChanged()
       amikaAccountChanged()
