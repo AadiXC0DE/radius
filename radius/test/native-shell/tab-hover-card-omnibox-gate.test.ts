@@ -43,6 +43,7 @@ function harness(route: 'swift' | 'legacy' | 'fallback') {
   }
   const coordinator = load<typeof Coordinator>('src/main/features/browser-surfaces/native-surface-coordinator.ts', {
     electron,
+    '../../lib/app-active': { isAppActive: () => true },
     // No Space presentation installed: both helpers return the window itself.
     '../profiles/window-manager/profile-space-presentation': {
       profileSpaceHost: <W,>(window: W) => window,

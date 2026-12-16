@@ -41,6 +41,7 @@ function harness() {
     webContents: { getAllWebContents: () => [wc] }, ipcMain: { handle: (name: string, fn: Handler) => ipc.set(name, fn) },
     globalShortcut: { register: (key: string, fn: () => void) => { shortcuts.set(key, fn); return true },
       unregister: (key: string) => shortcuts.delete(key), isRegistered: (key: string) => shortcuts.has(key) } },
+    '../../lib/app-active': { isAppActive: () => app.isActive() },
     '@shared/tabs/tab-switcher': channels,
     '@main/features/tabs/native-tab-switcher-bridge': { createNativeTabSwitcherBridge: () => bridge },
     '@main/features/profiles/window-manager/profile-space-presentation': {
