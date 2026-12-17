@@ -1,5 +1,4 @@
 import { app, BrowserWindow } from 'electron'
-import { isAppActive } from '../../lib/app-active'
 import { activeProfileSpaceWindow, profileSpaceHost } from '../profiles/window-manager/profile-space-presentation'
 
 export type NativeBrowserSurfaceKind = 'find-in-page' | 'omnibar' | 'tab-switcher'
@@ -152,6 +151,7 @@ export function getActiveNativeBrowserSurfaceOwnerWindow(): BrowserWindow | null
 }
 
 export function isNativeBrowserSurfaceKeyboardScopeActive(): boolean {
-  if (app.isReady() && !isAppActive()) return false
+  const active = process.platform === 'darwin' ? app.isActive() : BrowserWindow.getFocusedWindow() !== null
+  if (app.isReady() && !active) return false
   return Boolean(getActiveNativeBrowserSurfaceOwnerWindow())
 }

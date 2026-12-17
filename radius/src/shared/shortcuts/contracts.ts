@@ -19,6 +19,11 @@ export type BrowserShortcutMenuId =
   | 'developer'
   | 'help'
 
+import {
+  formatParsedShortcut,
+  getShortcutDisplayProfile,
+} from './display'
+
 export type BrowserShortcutCategory =
   | 'radius'
   | 'file'
@@ -766,47 +771,9 @@ const SHORTCUTS_BY_ID = new Map<BrowserShortcutId, BrowserShortcutDefinition>(
   BROWSER_SHORTCUTS.map((entry) => [entry.id, entry]),
 )
 
-const TOKEN_DISPLAY_MAP: Record<string, string> = {
-  commandorcontrol: '⌘',
-  cmdorctrl: '⌘',
-  command: '⌘',
-  cmd: '⌘',
-  meta: '⌘',
-  control: '⌃',
-  ctrl: '⌃',
-  shift: '⇧',
-  alt: '⌥',
-  option: '⌥',
-  opt: '⌥',
-  esc: 'Esc',
-  escape: 'Esc',
-  return: '↩',
-  enter: '↩',
-  tab: '⇥',
-  backspace: '⌫',
-  delete: '⌦',
-  space: 'Space',
-  up: '↑',
-  down: '↓',
-  left: '←',
-  right: '→',
-  pageup: '⇞',
-  pagedown: '⇟',
-  home: '↖',
-  end: '↘',
-  plus: '+',
-}
-
-const MODIFIER_ORDER: Record<string, number> = {
-  '⌃': 0,
-  '⌥': 1,
-  '⇧': 2,
-  '⌘': 3,
-}
-
 const ELECTRON_MODIFIER_ORDER = ['Control', 'Alt', 'Shift', 'Command'] as const
 const NORMALIZED_MODIFIER_ORDER = ['control', 'alt', 'shift', 'command'] as const
-type NormalizedModifier = (typeof NORMALIZED_MODIFIER_ORDER)[number]
+export type NormalizedModifier = (typeof NORMALIZED_MODIFIER_ORDER)[number]
 
 export function getRuntimePlatform(): NodeJS.Platform {
   const maybeProcess = typeof globalThis === 'object'
@@ -1014,83 +981,30 @@ export function isAcceleratorBareModifier(
     /^(commandorcontrol|cmdorctrl|command|cmd|meta|super|control|ctrl|alt|option|opt|shift)(\+.*)?$/i.test(accelerator)
 }
 
-// Windows and Linux spell shortcuts out ("Ctrl+Shift+T") instead of macOS glyphs.
-const PC_TOKEN_DISPLAY_MAP: Record<string, string> = {
-  commandorcontrol: 'Ctrl',
-  cmdorctrl: 'Ctrl',
-  control: 'Ctrl',
-  ctrl: 'Ctrl',
-  command: 'Win',
-  cmd: 'Win',
-  meta: 'Win',
-  super: 'Win',
-  shift: 'Shift',
-  alt: 'Alt',
-  option: 'Alt',
-  opt: 'Alt',
-  esc: 'Esc',
-  escape: 'Esc',
-  return: 'Enter',
-  enter: 'Enter',
-  tab: 'Tab',
-  backspace: 'Backspace',
-  delete: 'Del',
-  space: 'Space',
-  up: '↑',
-  down: '↓',
-  left: '←',
-  right: '→',
-  pageup: 'PgUp',
-  pagedown: 'PgDn',
-  home: 'Home',
-  end: 'End',
-  plus: '+',
-}
-
-const PC_MODIFIER_ORDER: Record<string, number> = {
-  Ctrl: 0,
-  Alt: 1,
-  Shift: 2,
-  Win: 3,
-}
-
 export function formatShortcutForDisplay(
   accelerator: string,
   platform: NodeJS.Platform = getRuntimePlatform(),
 ): string {
-  const mac = platform === 'darwin'
-  const displayMap = mac ? TOKEN_DISPLAY_MAP : PC_TOKEN_DISPLAY_MAP
-  const modifierOrder = mac ? MODIFIER_ORDER : PC_MODIFIER_ORDER
+  const parsed = parseAccelerator(accelerator, platform)
+  if (parsed) {
+    return formatParsedShortcut(parsed.modifiers, parsed.key, platform)
+  }
+  const profile = getShortcutDisplayProfile(platform)
   const tokens = accelerator
     .split('+')
     .map((t) => t.trim())
     .filter((t) => t.length > 0)
-  const modifiers: string[] = []
-  const keys: string[] = []
-  for (const token of tokens) {
-    const lower = token.toLowerCase()
-    const mapped = displayMap[lower]
-    if (mapped && Object.prototype.hasOwnProperty.call(modifierOrder, mapped)) {
-      if (!modifiers.includes(mapped)) modifiers.push(mapped)
-      continue
-    }
-    if (mapped) {
-      keys.push(mapped)
-      continue
-    }
-    if (token.length === 1) {
-      keys.push(token.toUpperCase())
-    } else {
-      keys.push(token)
-    }
-  }
-  modifiers.sort((a, b) => modifierOrder[a] - modifierOrder[b])
-  return [...modifiers, ...keys].join(mac ? '' : '+')
+  return tokens
+    .map((token) => {
+      const normalized = normalizeKeyToken(token)
+      return profile.keys[normalized] ?? (token.length === 1 ? token.toUpperCase() : token)
+    })
+    .join(profile.separator)
 }
 
 /** The platform's primary shortcut modifier as shown in hints: "⌘" on macOS, "Ctrl+" elsewhere. */
 export function primaryModifierDisplayPrefix(platform: NodeJS.Platform = getRuntimePlatform()): string {
-  return platform === 'darwin' ? '⌘' : 'Ctrl+'
+  return getShortcutDisplayProfile(platform).primaryModifierPrefix
 }
 
 export function formatShortcutById(id: BrowserShortcutId): string | null {

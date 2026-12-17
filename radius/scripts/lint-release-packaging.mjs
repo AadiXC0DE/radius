@@ -129,10 +129,6 @@ function validateAppIcons({ projectRoot, builderConfig, errors }) {
     ['mac.icon', readNestedScalar(builderConfig, 'mac', 'icon')],
     ['dmg.icon', readNestedScalar(builderConfig, 'dmg', 'icon')],
   ]
-  // Windows packaging is optional, but a configured win section must carry the production icon.
-  if (hasTopLevelKey(builderConfig, 'win')) {
-    iconFields.push(['win.icon', readNestedScalar(builderConfig, 'win', 'icon')])
-  }
 
   for (const [fieldName, iconPath] of iconFields) {
     if (!iconPath) {
@@ -459,10 +455,6 @@ function readNestedScalar(source, sectionName, keyName) {
   const pattern = new RegExp(`^\\s+${escapeRegExp(keyName)}:\\s*(.+?)\\s*$`, 'm')
   const match = block.match(pattern)
   return match ? normalizeYamlScalar(match[1]) : null
-}
-
-function hasTopLevelKey(source, keyName) {
-  return new RegExp(`^${escapeRegExp(keyName)}:`, 'm').test(source)
 }
 
 function readTopLevelList(source, keyName) {

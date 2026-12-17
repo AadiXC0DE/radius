@@ -9,7 +9,6 @@ import {
   type Rectangle,
   type WebContents,
 } from 'electron'
-import { isAppActive } from '../../lib/app-active'
 import {
   TAB_SWITCHER_END_CHANNEL,
   TAB_SWITCHER_INPUT_EVENT,
@@ -115,7 +114,8 @@ function finishCtrlSwitcherSessionFromMain(
   const focusedIsBrowserShell = Boolean(browserShellWindowForWindow(focused))
   const ownerCoversNativeKeyWindowGap = Boolean(
     !focused &&
-      isAppActive() &&
+      process.platform === 'darwin' &&
+      app.isActive() &&
       owner &&
       !owner.isDestroyed() &&
       activeProfileSpaceWindow(owner) === owner && profileSpaceHost(owner).isVisible() &&
@@ -421,7 +421,7 @@ function registerGlobalCtrlTabShortcut(): void {
       !cloudVmKeyboardCaptureSuspended && (
         focusedIsBrowserShell ||
         nativeSurfaceScopeActive ||
-        (isCtrlSwitcherSessionActive && isAppActive())
+        (isCtrlSwitcherSessionActive && (process.platform === 'darwin' ? app.isActive() : Boolean(focused)))
       )
     if (shouldRegister) {
       if (!globalShortcut.isRegistered('Control+Tab')) {

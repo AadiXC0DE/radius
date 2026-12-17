@@ -108,12 +108,11 @@ test('focus composer shortcut reaches the chat page from any focus state', async
     'newtab:focus-intent must stay in the chatHost channel group',
   )
 
-  // Page: handles the focus message and derives the composer hint from the
-  // catalog so the displayed shortcut can never drift from the binding.
+  // Page: handles the focus message without rendering a stale focus-hint signpost.
   assert.match(chatPageSource, /connectPageFocus\(\)/)
   assert.match(chatPageSource, /const focusComposerFromShortcut = React\.useCallback\([\s\S]*?pageFocus\.requestComposerFocus\(\)/)
-  assert.match(chatPageSource, /formatShortcutById\('chat\.focus-composer'\)/)
   assert.doesNotMatch(chatPageSource, /'⌘E to focus'/)
+  assert.doesNotMatch(chatPageSource, /COMPOSER_FOCUS_HINT/)
 })
 
 test('new tab shortcut is neutral while command-n is group-only', async () => {
