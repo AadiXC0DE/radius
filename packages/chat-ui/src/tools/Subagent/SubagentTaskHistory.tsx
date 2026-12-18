@@ -39,7 +39,7 @@ export function SubagentTaskHistory({ entries }: { entries: SubagentTaskHistoryE
             </div>
           )
         }
-        return <div key={index} className="truncate">{entry.content}</div>
+        return <div key={index} className="whitespace-pre-wrap break-words">{entry.content}</div>
       })}
     </div>
   )

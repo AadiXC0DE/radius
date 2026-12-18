@@ -83,9 +83,9 @@ export function PlanUpdateRow({ item, isStreaming }: { item: ToolItem; isStreami
         />
       </button>
       {expanded ? (
-        <ol id={stepsId} className="mt-0.5 flex flex-col gap-0.5 pl-[1.125rem]">
+        <ol id={stepsId} className="mt-0.5 flex flex-col gap-0.5">
           {steps.map((step, index) => (
-            <li key={step.id ?? index} className="flex min-w-0 items-start gap-1.5 text-sm leading-5" data-plan-step-status={step.status}>
+            <li key={step.id ?? index} className="flex min-w-0 items-start gap-1 text-sm leading-5" data-plan-step-status={step.status}>
               <span className="flex h-5 items-center">
                 <StepIcon status={step.status} active={active} />
               </span>

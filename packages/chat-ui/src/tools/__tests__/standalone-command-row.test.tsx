@@ -103,4 +103,46 @@ describe('commands outside an interleaved group', () => {
     render(<SharedAgentItemRenderer item={{ ...journaledCommand, toolName: 'bash' }} />)
     expectRanRow('git status', 'nothing to commit')
   })
+
+  function openPanel() {
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+    return container.querySelector('[data-streaming-style-part="interleaved-command-shell"]')!
+  }
+
+  it('shows a stopped command as stopped, not successful', () => {
+    // Interrupted turns mark the command cancelled without an exit code or error.
+    render(<ToolEventRenderer item={{
+      ...approvedCommand,
+      status: 'cancelled',
+      payload: { args: { command: 'pnpm dev' }, result: { success: { stdout: 'ready on :3000\n' } } },
+    }} />)
+    const status = openPanel().querySelector('[data-streaming-style-part="interleaved-command-status"]')
+    expect(status?.textContent).toBe('Stopped')
+  })
+
+  it('still shows a finished command as successful', () => {
+    render(<ToolEventRenderer item={approvedCommand} />)
+    const status = openPanel().querySelector('[data-streaming-style-part="interleaved-command-status"]')
+    expect(status?.textContent).toBe('Success')
+  })
+
+  it('caps a large log and keeps the panel scrollable', () => {
+    const lines = Array.from({ length: 20_000 }, (_, index) => `line ${index + 1}`)
+    render(<ToolEventRenderer item={{
+      ...journaledCommand,
+      payload: { args: { command: 'cat build.log' }, result: { success: { output: lines.join('\n') } } },
+    }} />)
+    const panel = openPanel()
+    const pre = panel.querySelector('pre')!
+    expect(pre.className).toContain('max-h-72')
+    expect(pre.className).toContain('overflow-auto')
+    expect(pre.textContent).toContain('line 1\n')
+    expect(pre.textContent).toContain('line 20000')
+    expect(pre.textContent).not.toContain('line 10000\n')
+
+    const showAll = [...panel.querySelectorAll('button')].find((button) => button.textContent?.startsWith('Show full output'))
+    expect(showAll).toBeDefined()
+    act(() => showAll!.click())
+    expect(pre.textContent).toContain('line 10000\n')
+  })
 })

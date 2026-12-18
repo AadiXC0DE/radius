@@ -109,6 +109,16 @@ describe('legacy task rows', () => {
     expectTaskRow()
   })
 
+  it('wraps long tool lines instead of cutting them off', () => {
+    const command = 'Ran pnpm exec tsx --tsconfig tsconfig.test.json --test test/codex-bridge/codex-bridge.test.ts'
+    render(<ToolEventRenderer item={{ ...task, contentHistory: [{ type: 'tool', content: command }] }} />)
+    act(() => row()!.click())
+    const details = document.getElementById(row()!.getAttribute('aria-controls')!)
+    const line = [...details!.querySelectorAll('div')].findLast((element) => element.textContent === command)
+    expect(line?.className).not.toContain('truncate')
+    expect(line?.className).toContain('break-words')
+  })
+
   it('keeps a task with no recorded activity as a plain row', () => {
     render(<ToolEventRenderer item={{ ...task, contentHistory: undefined }} />)
     expect(row()).toBeNull()

@@ -1484,9 +1484,13 @@ function CommandShellPanel({
     ? panel.status
     : active
       ? 'Running'
-      : typeof commandInfo.exitCode === 'number'
-        ? commandInfo.exitCode === 0 ? 'Success' : `Exit code ${commandInfo.exitCode}`
-        : commandInfo.hasError ? 'Failed' : 'Success'
+      : tool?.status === 'cancelled'
+        ? 'Stopped'
+        : tool?.status === 'skipped'
+          ? 'Skipped'
+          : typeof commandInfo.exitCode === 'number'
+            ? commandInfo.exitCode === 0 ? 'Success' : `Exit code ${commandInfo.exitCode}`
+            : commandInfo.hasError ? 'Failed' : 'Success'
 
   const copyCommandOutput = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation()
@@ -1515,7 +1519,10 @@ function CommandShellPanel({
           {copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
         </button>
       </div>
-      <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
+      <CappedPre
+        text={shellText}
+        className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100"
+      />
       {tool && <CommandOutputArchive payload={tool.payload} />}
       <div
         data-streaming-style-part="interleaved-command-status"

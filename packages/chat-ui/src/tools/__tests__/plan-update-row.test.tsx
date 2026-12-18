@@ -82,7 +82,10 @@ describe('todo updates outside the plan pill', () => {
     expect(document.activeElement).toBe(toggle)
     act(() => toggle!.click())
     expect(toggle!.getAttribute('aria-expanded')).toBe('true')
-    expect(document.getElementById(toggle!.getAttribute('aria-controls')!)?.tagName).toBe('OL')
+    const list = document.getElementById(toggle!.getAttribute('aria-controls')!)
+    expect(list?.tagName).toBe('OL')
+    // The steps line up with the row's own icon instead of being indented.
+    expect(list?.className).not.toMatch(/\b(pl|ml|ps|ms)-/)
     expect(steps()).toEqual([
       'completed Read the issue',
       'in_progress Write the fix',
