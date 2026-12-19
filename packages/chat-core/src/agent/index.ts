@@ -41,6 +41,7 @@ export { DEFAULT_TOOL_LABELS } from './types'
 export {
   basenameFromPath,
   fileFromShellReadCommand,
+  readFromShellCommand,
   meaningfulToolLabel,
   isShellSedCommand,
   searchQueryFromShellCommand,
@@ -50,8 +51,9 @@ export {
   stripShellWrapper,
   stripToolLabelPrefix,
   summarizeShellCommand,
-  unquoteShellToken,
   type ShellCommandKind,
+  type ShellLineRange,
+  type ShellRead,
 } from './shell-command-summary'
 
 export {

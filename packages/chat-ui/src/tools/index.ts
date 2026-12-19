@@ -121,7 +121,6 @@ export {
   detectToolType,
   detectToolTypeForItem,
   extractMcpResultContent,
-  extractSearchPattern,
   extractWrappedMcpToolInfo,
   findMatchingPendingMcpToolCall,
   getCodexCommandViewKind,

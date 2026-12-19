@@ -110,13 +110,13 @@ it.each([
   ["nl -ba src/app.ts | sed -n '1,120p'", 'Readapp.tslines 1-120'],
   ["sed -n '1,40p' a.ts && sed -n '1,40p' b.ts", 'Reada.tslines 1-40'],
   ['head -c 200 notes.md', 'Readnotes.md1 line'],
-  ["sed -n -e '5,9p' src/util.ts", 'Readutil.ts1 line'],
+  ["sed -n -e '5,9p' src/util.ts", 'Readutil.tslines 5-9'],
   ['cat README.md', 'ReadREADME.md1 line'],
   ["sed -n '1p;2p' src/app.ts", 'Readapp.ts1 line'],
   ['command cat README.md', 'ReadREADME.md1 line'],
   ['env LC_ALL=C cat README.md', 'ReadREADME.md1 line'],
   ['cat < README.md', 'ReadREADME.md1 line'],
-  ['head --lines 20 README.md', 'ReadREADME.md1 line'],
+  ['head --lines 20 README.md', 'ReadREADME.mdlines 1-20'],
   ['cat README.md 2>/dev/null', 'ReadREADME.md1 line'],
   ["cat <<'EOF'\nhello\nEOF", 'Readfile1 line'],
 ])('read card names the file for %s', async (command, label) => {
@@ -127,6 +127,34 @@ it.each([
       <CodexReadTool item={item} payload={{ args: { command }, result: { success: { command, stdout: 'one line' } } }} />,
     ))
     expect(container.textContent).toBe(label)
+  } finally {
+    act(() => root.unmount())
+  }
+})
+
+it('read card uses the path codex sends before parsing the command', async () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const args = { command: "sed -n '1,40p' \"$(git ls-files | head -1)\"", path: '/repo/src/app.ts' }
+  try {
+    await act(async () => root.render(
+      <CodexReadTool item={item} payload={{ args, result: { success: { stdout: 'one line' } } }} />,
+    ))
+    expect(container.textContent).toBe('Readapp.tslines 1-40')
+  } finally {
+    act(() => root.unmount())
+  }
+})
+
+it('search card uses the query codex sends before parsing the command', async () => {
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const args = { command: 'rg -n "$(cat pattern.txt)" src', query: 'needle' }
+  try {
+    await act(async () => root.render(
+      <CodexSearchTool item={item} payload={{ args, result: { success: { stdout: 'src/a.ts:1:needle\n' } } }} />,
+    ))
+    expect(container.textContent).toContain('"needle"')
   } finally {
     act(() => root.unmount())
   }
