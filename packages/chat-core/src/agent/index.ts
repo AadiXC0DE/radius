@@ -95,6 +95,7 @@ export type {
 } from './canonical-radius-events'
 
 export { normalizePlanStepStatus, type PlanStepStatus } from './plan-step-status'
+export { countDiffLines, type DiffLineCounts } from './diff-line-counts'
 
 export type {
   RadiusAgentEventReducerState,

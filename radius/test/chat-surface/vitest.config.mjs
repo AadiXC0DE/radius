@@ -90,6 +90,8 @@ export default {
     'packages/chat-core/src/__tests__/canonical-radius-events.test.ts',
     'packages/chat-core/src/__tests__/plan-step-status.test.ts',
     'packages/chat-core/src/__tests__/shell-command-summary.test.ts',
+    'packages/chat-core/src/__tests__/diff-line-counts.test.ts',
+    'packages/chat-ui/src/agent-items/__tests__/fileChangeModel.test.ts',
     'packages/chat-ui/src/shells/__tests__/chatTurnDeterministicLayout.test.ts',
     'packages/chat-ui/src/shells/__tests__/chatTurnSteeringPresentation.test.ts',
     'packages/chat-ui/src/shells/__tests__/chatTurnVirtualization.test.ts',
